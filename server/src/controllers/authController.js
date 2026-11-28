@@ -21,7 +21,7 @@ import {
   sendWelcomeEmail,
 } from '../services/emailService.js';
 import { logAuth } from '../services/logService.js';
-import { processPartnerCommissionSplit } from '../services/partnershipService.js';
+import { processPartnerCommissionSplit, getConfiguredIkeepayProvider } from '../services/partnershipService.js';
 import { getPlanById } from '../services/planService.js';
 
 /**
@@ -439,11 +439,53 @@ export const resetPassword = asyncHandler(async (req, res) => {
  */
 const claimUnclaimedApprovedPayment = async (user) => {
   if (!user?.email) return;
+
+  const cleanEmail = user.email.toLowerCase().trim();
+  const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+
+  // 1. Reconcile any recent pending Mobile Money payment (e.g. user refreshed modal mid-payment)
+  if (user.subscription?.status !== 'active') {
+    const recentPending = await Payment.findOne({
+      $or: [{ user: user._id }, { customerEmail: cleanEmail, user: null }],
+      purpose: 'subscription',
+      status: 'pending',
+      createdAt: { $gte: twoHoursAgo },
+    }).sort({ createdAt: -1 });
+
+    if (recentPending) {
+      try {
+        const provider = getConfiguredIkeepayProvider();
+        if (provider.isConfigured()) {
+          const checkRef = recentPending.externalRef || recentPending.providerRef;
+          let ver = await provider.verifyTransaction(checkRef);
+          if (!ver.valid && ver.status !== 'approved' && recentPending.providerRef && recentPending.providerRef !== checkRef) {
+            ver = await provider.verifyTransaction(recentPending.providerRef);
+          }
+          if (ver.providerRef && !recentPending.providerRef) {
+            recentPending.providerRef = ver.providerRef;
+          }
+          if (ver.valid || ver.status === 'approved') {
+            recentPending.status = 'approved';
+            await recentPending.save();
+          } else if (ver.status === 'rejected') {
+            recentPending.status = 'rejected';
+            await recentPending.save();
+          }
+        }
+      } catch (err) {
+        logger.warn(`Pending payment reconciliation skipped for ${cleanEmail}: ${err.message}`);
+      }
+    }
+  }
+
+  // 2. Claim any approved unclaimed payment OR activate recent approved payment if user is still inactive
   const unclaimed = await Payment.findOne({
-    customerEmail: user.email.toLowerCase().trim(),
-    purpose: 'subscription',
-    status: 'approved',
-    user: null,
+    $or: [
+      { customerEmail: cleanEmail, purpose: 'subscription', status: 'approved', user: null },
+      ...(user.subscription?.status !== 'active'
+        ? [{ user: user._id, purpose: 'subscription', status: 'approved', createdAt: { $gte: twoHoursAgo } }]
+        : []),
+    ],
   }).sort({ createdAt: -1 });
   if (!unclaimed) return;
 

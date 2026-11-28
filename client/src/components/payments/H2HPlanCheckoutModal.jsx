@@ -129,10 +129,33 @@ export default function H2HPlanCheckoutModal({
       });
 
       if (d.isFree || d.status === 'approved') {
+        localStorage.removeItem('aiscanner_pending_tx');
         toast.success('Paiement confirmé avec succès !');
         setStep('success');
         onApproved?.({ orderId: d.orderId, email: email.trim(), fullName: fullName.trim(), plan });
         return;
+      }
+
+      if (d.orderId) {
+        try {
+          localStorage.setItem(
+            'aiscanner_pending_tx',
+            JSON.stringify({
+              orderId: d.orderId,
+              providerRef: d.providerRef || '',
+              planId: plan.id,
+              planName: plan.name,
+              amount: d.amount ?? effectivePrice,
+              currency: d.currency || plan.currency || 'XOF',
+              email: email.trim(),
+              fullName: fullName.trim(),
+              isAuthenticated,
+              createdAt: Date.now(),
+            })
+          );
+        } catch {
+          // ignore storage quota errors
+        }
       }
 
       setStep('pending');
@@ -159,10 +182,12 @@ export default function H2HPlanCheckoutModal({
 
       const status = res.data?.data?.status;
       if (status === 'approved') {
+        localStorage.removeItem('aiscanner_pending_tx');
         toast.success('Paiement Mobile Money validé !');
         setStep('success');
         onApproved?.({ orderId: oid, email: email.trim(), fullName: fullName.trim(), plan });
       } else if (status === 'rejected') {
+        localStorage.removeItem('aiscanner_pending_tx');
         if (!silent) toast.error('La transaction a échoué ou a été annulée.');
         setStep('form');
       } else if (!silent) {

@@ -98,6 +98,54 @@ export default function Subscription() {
 
   // H2H Plan Checkout Modal
   const [h2hCheckoutPlan, setH2hCheckoutPlan] = useState(null);
+  const [pendingTx, setPendingTx] = useState(() => {
+    try {
+      const raw = localStorage.getItem('aiscanner_pending_tx');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed?.orderId && Date.now() - Number(parsed.createdAt || 0) < 2 * 60 * 60 * 1000) {
+        return parsed;
+      }
+      localStorage.removeItem('aiscanner_pending_tx');
+    } catch {
+      // ignore
+    }
+    return null;
+  });
+  const [verifyingPending, setVerifyingPending] = useState(false);
+
+  const verifyPendingTransaction = async (tx = pendingTx, silent = false) => {
+    if (!tx?.orderId) return;
+    if (!silent) setVerifyingPending(true);
+    try {
+      const res = await paymentApi.verifyIkeepay({ orderId: tx.orderId, providerRef: tx.providerRef });
+      const status = res.data?.data?.status;
+      if (status === 'approved') {
+        localStorage.removeItem('aiscanner_pending_tx');
+        setPendingTx(null);
+        await refreshUser();
+        toast.success('Paiement confirmé ! Votre abonnement est désormais actif.');
+        navigate('/dashboard');
+      } else if (status === 'rejected') {
+        localStorage.removeItem('aiscanner_pending_tx');
+        setPendingTx(null);
+        if (!silent) toast.error('Cette transaction a été refusée ou annulée.');
+      } else if (!silent) {
+        toast('Paiement toujours en attente de confirmation...', { icon: '⏳' });
+      }
+    } catch (err) {
+      if (!silent) toast.error(getErrorMessage(err));
+    } finally {
+      if (!silent) setVerifyingPending(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!pendingTx?.orderId) return undefined;
+    verifyPendingTransaction(pendingTx, true);
+    const t = setInterval(() => verifyPendingTransaction(pendingTx, true), 5000);
+    return () => clearInterval(t);
+  }, [pendingTx?.orderId]);
 
   // Partnership Modal
   const [partnerModalOpen, setPartnerModalOpen] = useState(false);
@@ -209,6 +257,32 @@ export default function Subscription() {
 
   return (
     <div className="space-y-6 text-slate-100">
+      {/* Pending Payment Auto-Recovery Banner (survives page refresh!) */}
+      {pendingTx && (
+        <div className="rounded-2xl border-2 border-amber-500/50 bg-amber-950/30 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-lg">
+          <div>
+            <p className="text-sm font-black text-amber-300">
+              Paiement en cours de confirmation ({pendingTx.planName || pendingTx.planId})
+            </p>
+            <p className="text-xs text-slate-300 mt-0.5 font-mono">
+              Référence : {pendingTx.orderId} · {Number(pendingTx.amount || 0).toLocaleString('fr-FR')} {pendingTx.currency || 'XOF'}
+            </p>
+            <p className="text-[11px] text-slate-400 mt-1">
+              Si vous avez déjà validé le débit sur votre téléphone, cliquez sur le bouton pour activer votre accès immédiatement.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={verifyingPending}
+            onClick={() => verifyPendingTransaction(pendingTx, false)}
+            className="shrink-0 inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-xs font-black text-slate-950 hover:bg-emerald-400 transition disabled:opacity-50"
+          >
+            <RefreshCw className={`h-4 w-4 ${verifyingPending ? 'animate-spin' : ''}`} />
+            <span>{verifyingPending ? 'Vérification...' : 'Vérifier mon paiement'}</span>
+          </button>
+        </div>
+      )}
+
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <h1 className="text-2xl font-black text-white flex items-center gap-2.5">
@@ -496,7 +570,16 @@ export default function Subscription() {
                         {p.status === 'approved' ? (
                           <Badge tone="green"><CheckCircle2 className="h-3 w-3" /> Approuvé</Badge>
                         ) : p.status === 'pending' ? (
-                          <Badge tone="yellow">En attente</Badge>
+                          <div className="flex items-center gap-2">
+                            <Badge tone="yellow">En attente</Badge>
+                            <button
+                              type="button"
+                              onClick={() => verifyPendingTransaction({ orderId: p.externalRef, providerRef: p.providerRef }, false)}
+                              className="rounded-lg border border-cyan-500/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-bold text-cyan-300 hover:bg-cyan-500/25"
+                            >
+                              Vérifier
+                            </button>
+                          </div>
                         ) : (
                           <Badge tone="red">Échoué</Badge>
                         )}

@@ -314,8 +314,14 @@ export const verifyIkeepay = asyncHandler(async (req, res) => {
   }
 
   if (payment.status === 'approved') {
+    if (req.user.subscription?.status !== 'active' || !payment.splitApplied) {
+      const plan = await getPlanById(payment.planId);
+      if (plan) {
+        await activatePlan(req.user, plan, payment);
+      }
+    }
     return sendSuccess(res, {
-      message: 'Plan déjà activé avec succès.',
+      message: 'Plan activé avec succès.',
       data: { status: 'approved', paymentId: payment._id },
     });
   }
