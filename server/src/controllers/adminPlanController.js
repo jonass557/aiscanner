@@ -1,8 +1,19 @@
+import mongoose from 'mongoose';
 import { asyncHandler, ApiError } from '../utils/ApiError.js';
 import { sendSuccess } from '../utils/response.js';
 import Plan from '../models/Plan.js';
 import { listAllPlans, DEFAULT_PLANS } from '../services/planService.js';
 import { logAdmin } from '../services/logService.js';
+
+const findPlanFlexible = async (rawId) => {
+  const clean = String(rawId || '').trim();
+  const or = [{ id: clean }, { id: clean.toLowerCase() }];
+  if (mongoose.isValidObjectId(clean)) {
+    or.push({ _id: clean });
+  }
+  or.push({ id: new RegExp(`^${clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') });
+  return Plan.findOne({ $or: or });
+};
 
 /**
  * Admin plan management — full CRUD over database-backed subscription plans,
@@ -53,9 +64,9 @@ export const createPlan = asyncHandler(async (req, res) => {
 
 /** PATCH /admin/plans/:id — update a plan (price, scans, features, trial, isActive…). */
 export const updatePlan = asyncHandler(async (req, res) => {
-  let plan = await Plan.findOne({ id: req.params.id });
+  let plan = await findPlanFlexible(req.params.id);
   if (!plan) {
-    const def = DEFAULT_PLANS.find((p) => p.id === req.params.id);
+    const def = DEFAULT_PLANS.find((p) => p.id.toLowerCase() === String(req.params.id).trim().toLowerCase());
     if (!def) throw ApiError.notFound('Plan not found.');
     plan = await Plan.create(def);
   }
@@ -83,21 +94,22 @@ export const updatePlan = asyncHandler(async (req, res) => {
 
 /** POST /admin/plans/:id/toggle — enable/disable a plan. */
 export const togglePlan = asyncHandler(async (req, res) => {
-  let plan = await Plan.findOne({ id: req.params.id });
+  let plan = await findPlanFlexible(req.params.id);
   if (!plan) {
-    const def = DEFAULT_PLANS.find((p) => p.id === req.params.id);
+    const def = DEFAULT_PLANS.find((p) => p.id.toLowerCase() === String(req.params.id).trim().toLowerCase());
     if (!def) throw ApiError.notFound('Plan not found.');
-    plan = await Plan.create(def);
+    plan = await Plan.create({ ...def, isActive: false });
+  } else {
+    const nextActive = !Boolean(plan.isActive);
+    plan = await Plan.findByIdAndUpdate(plan._id, { $set: { isActive: nextActive } }, { new: true });
   }
-  plan.isActive = !plan.isActive;
-  await plan.save();
   await logAdmin('toggle_plan', { message: `Admin ${plan.isActive ? 'enabled' : 'disabled'} plan ${plan.id}`, userId: req.user._id, metadata: { planId: plan.id, isActive: plan.isActive } });
   return sendSuccess(res, { message: `Plan ${plan.isActive ? 'enabled' : 'disabled'}.`, data: { plan } });
 });
 
 /** DELETE /admin/plans/:id — delete a plan. */
 export const deletePlan = asyncHandler(async (req, res) => {
-  const plan = await Plan.findOne({ id: req.params.id });
+  const plan = await findPlanFlexible(req.params.id);
   if (!plan) throw ApiError.notFound('Plan not found.');
   await plan.deleteOne();
   await logAdmin('delete_plan', { message: `Admin deleted plan ${plan.id}`, userId: req.user._id, metadata: { planId: plan.id } });

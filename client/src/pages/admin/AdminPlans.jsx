@@ -303,17 +303,34 @@ export default function AdminPlans() {
                     )}
                   </td>
                   <td className="px-4 py-3">
-                    {plan.isActive ? <Badge tone="green">Actif</Badge> : <Badge tone="gray">Inactif</Badge>}
+                    <button
+                      type="button"
+                      onClick={() => toggle(plan)}
+                      className="cursor-pointer"
+                      title={plan.isActive ? 'Cliquer pour désactiver' : 'Cliquer pour activer'}
+                    >
+                      {plan.isActive ? <Badge tone="green">Actif</Badge> : <Badge tone="gray">Inactif</Badge>}
+                    </button>
                   </td>
                   <td className="px-4 py-3">
-                    <div className="flex items-center justify-end gap-1">
-                      <button onClick={() => toggle(plan)} className="btn-ghost !px-2" title={plan.isActive ? 'Désactiver' : 'Activer'}>
-                        <Power className={`h-4 w-4 ${plan.isActive ? 'text-green-500' : 'text-gray-400'}`} />
+                    <div className="flex items-center justify-end gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => toggle(plan)}
+                        className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
+                          plan.isActive
+                            ? 'border border-rose-500/30 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20'
+                            : 'border border-emerald-500/30 bg-emerald-500/10 text-emerald-400 hover:bg-emerald-500/20'
+                        }`}
+                        title={plan.isActive ? 'Désactiver ce plan' : 'Activer ce plan'}
+                      >
+                        <Power className="h-3.5 w-3.5" />
+                        <span>{plan.isActive ? 'Désactiver' : 'Activer'}</span>
                       </button>
-                      <button onClick={() => openEdit(plan)} className="btn-ghost !px-2" title="Modifier">
+                      <button type="button" onClick={() => openEdit(plan)} className="btn-ghost !px-2" title="Modifier">
                         <Pencil className="h-4 w-4" />
                       </button>
-                      <button onClick={() => remove(plan)} className="btn-ghost !px-2" title="Supprimer">
+                      <button type="button" onClick={() => remove(plan)} className="btn-ghost !px-2" title="Supprimer">
                         <Trash2 className="h-4 w-4 text-red-500" />
                       </button>
                     </div>
@@ -376,6 +393,25 @@ export default function AdminPlans() {
                 onChange={(e) => setFeaturesText(e.target.value)}
                 placeholder={'Scans illimités\nAnalyse SMC & Order Blocks\nAlertes temps réel'}
               />
+            </div>
+
+            {/* Statut Actif / Désactivé */}
+            <div className="flex items-center justify-between rounded-xl border border-slate-700 bg-slate-950/70 p-3.5">
+              <div>
+                <p className="text-sm font-bold text-white">Statut du plan sur le site</p>
+                <p className="text-xs text-slate-400">Décochez pour masquer et désactiver ce plan.</p>
+              </div>
+              <label className="flex items-center gap-2 text-xs font-bold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(editing.isActive)}
+                  onChange={(e) => setField('isActive', e.target.checked)}
+                  className="h-4 w-4 rounded text-emerald-500"
+                />
+                <span className={editing.isActive ? 'text-emerald-400' : 'text-rose-400'}>
+                  {editing.isActive ? 'Actif' : 'Désactivé'}
+                </span>
+              </label>
             </div>
 
             {/* Free Trial configuration */}

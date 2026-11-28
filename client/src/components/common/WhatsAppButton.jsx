@@ -1,8 +1,10 @@
 import { useState, useEffect } from 'react';
+import { useLocation } from 'react-router-dom';
 import { MessageCircle } from 'lucide-react';
 import { paymentApi } from '../../services/endpoints.js';
 
 export default function WhatsAppButton() {
+  const location = useLocation();
   const [whatsappUrl, setWhatsappUrl] = useState('https://wa.me/22900000000');
   const [isHovered, setIsHovered] = useState(false);
 
@@ -16,7 +18,7 @@ export default function WhatsAppButton() {
       .catch(() => {});
   }, []);
 
-  if (!whatsappUrl) return null;
+  if (!whatsappUrl || location.pathname.startsWith('/admin')) return null;
 
   return (
     <div className="fixed bottom-6 right-6 z-50 flex items-center gap-3">
