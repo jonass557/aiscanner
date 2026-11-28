@@ -816,15 +816,15 @@ export default function TradingDelegate() {
       </div>
 
       {/* TABS CONTAINER: FEED vs NOTIFICATIONS vs SETTINGS */}
-      <div className="rounded-2xl border border-gray-200 bg-white shadow-sm dark:border-gray-800 dark:bg-gray-900">
-        <div className="flex items-center justify-between border-b border-gray-200 dark:border-gray-800 p-3 overflow-x-auto">
+      <div className="rounded-2xl border border-[#1E2B4E] bg-[#0B1124] shadow-xl">
+        <div className="flex items-center justify-between border-b border-[#1E2B4E] p-3 overflow-x-auto">
           <div className="flex items-center gap-2">
             <button
               onClick={() => setActiveTab('feed')}
               className={`px-4 py-2 text-xs font-bold rounded-xl transition shrink-0 ${
                 activeTab === 'feed'
-                  ? 'bg-brand-50 text-brand-700 dark:bg-brand-950/60 dark:text-brand-300'
-                  : 'text-gray-500 hover:text-gray-900 dark:hover:text-white'
+                  ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-md shadow-indigo-500/20'
+                  : 'text-slate-400 hover:text-white hover:bg-[#131C3A]'
               }`}
             >
               {isEn ? `Surveillance Feed (${opportunities.length})` : `Flux d'Opportunités (${opportunities.length})`}
@@ -834,8 +834,8 @@ export default function TradingDelegate() {
               onClick={() => setActiveTab('notifications')}
               className={`px-4 py-2 text-xs font-bold rounded-xl transition shrink-0 flex items-center gap-1.5 ${
                 activeTab === 'notifications'
-                  ? 'bg-brand-50 text-brand-700 dark:bg-brand-950/60 dark:text-brand-300'
-                  : 'text-gray-500 hover:text-gray-900 dark:hover:text-white'
+                  ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-md shadow-indigo-500/20'
+                  : 'text-slate-400 hover:text-white hover:bg-[#131C3A]'
               }`}
             >
               <Bell className="h-3.5 w-3.5" />
@@ -851,8 +851,8 @@ export default function TradingDelegate() {
               onClick={() => setActiveTab('settings')}
               className={`px-4 py-2 text-xs font-bold rounded-xl transition shrink-0 flex items-center gap-1.5 ${
                 activeTab === 'settings'
-                  ? 'bg-brand-50 text-brand-700 dark:bg-brand-950/60 dark:text-brand-300'
-                  : 'text-gray-500 hover:text-gray-900 dark:hover:text-white'
+                  ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white shadow-md shadow-indigo-500/20'
+                  : 'text-slate-400 hover:text-white hover:bg-[#131C3A]'
               }`}
             >
               <Sliders className="h-3.5 w-3.5" />
@@ -898,14 +898,14 @@ export default function TradingDelegate() {
                 {opportunities.map((opp) => (
                   <div
                     key={opp._id}
-                    className="p-4 rounded-xl border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-850 shadow-sm hover:shadow-md transition flex flex-col justify-between"
+                    className="p-4 rounded-xl border border-[#1E2B4E] bg-[#0D142B] shadow-lg hover:border-indigo-500/40 transition flex flex-col justify-between"
                   >
                     <div>
                       {/* Top Symbol & Badges */}
-                      <div className="flex items-center justify-between pb-2 border-b border-gray-100 dark:border-gray-800">
+                      <div className="flex items-center justify-between pb-2 border-b border-[#1E2B4E]">
                         <div className="flex items-center gap-1.5">
-                          <span className="font-black text-sm text-gray-900 dark:text-white">{opp.symbol}</span>
-                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300">
+                          <span className="font-black text-sm text-white">{opp.symbol}</span>
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#131C3A] border border-[#1E2B4E] text-slate-300">
                             {opp.timeframe}
                           </span>
                         </div>
@@ -913,8 +913,8 @@ export default function TradingDelegate() {
                         <span
                           className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
                             opp.direction === 'BUY'
-                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                              : 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                              ? 'bg-emerald-500/20 border border-emerald-500/30 text-emerald-300'
+                              : 'bg-rose-500/20 border border-rose-500/30 text-rose-300'
                           }`}
                         >
                           {opp.direction}
@@ -926,38 +926,38 @@ export default function TradingDelegate() {
                         <span
                           className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                             opp.status === 'TRIGGERED'
-                              ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                              ? 'bg-amber-500/20 text-amber-300'
                               : opp.status === 'INVALIDATED'
-                              ? 'bg-rose-100 text-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                              ? 'bg-rose-500/20 text-rose-300'
                               : opp.status === 'CLOSED'
-                              ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
-                              : 'bg-blue-100 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300'
+                              ? 'bg-emerald-500/20 text-emerald-300'
+                              : 'bg-indigo-500/20 text-indigo-300'
                           }`}
                         >
                           ● {opp.status}
                         </span>
-                        <span className="font-mono font-bold text-indigo-600 dark:text-indigo-400">
+                        <span className="font-mono font-bold text-cyan-400">
                           {opp.confidenceScore}% Confluence
                         </span>
                       </div>
 
                       {/* Key Price Levels */}
-                      <div className="mt-3 grid grid-cols-3 gap-2 bg-gray-50 dark:bg-gray-800/60 p-2 rounded-lg font-mono text-xs">
+                      <div className="mt-3 grid grid-cols-3 gap-2 bg-[#080E20] border border-[#1E2B4E] p-2.5 rounded-lg font-mono text-xs">
                         <div>
-                          <span className="text-[10px] text-gray-400 block">Entrée</span>
-                          <span className="font-bold text-gray-900 dark:text-white truncate block">{opp.entry}</span>
+                          <span className="text-[10px] text-slate-400 block">Entrée</span>
+                          <span className="font-bold text-white truncate block">{opp.entry}</span>
                         </div>
                         <div>
-                          <span className="text-[10px] text-rose-500 block">Stop-Loss</span>
-                          <span className="font-bold text-rose-600 truncate block">{opp.stopLoss}</span>
+                          <span className="text-[10px] text-rose-400 block">Stop-Loss</span>
+                          <span className="font-bold text-rose-400 truncate block">{opp.stopLoss}</span>
                         </div>
                         <div>
-                          <span className="text-[10px] text-emerald-500 block">Take-Profit</span>
-                          <span className="font-bold text-emerald-600 truncate block">{opp.takeProfit1 || '—'}</span>
+                          <span className="text-[10px] text-emerald-400 block">Take-Profit</span>
+                          <span className="font-bold text-emerald-400 truncate block">{opp.takeProfit1 || '—'}</span>
                         </div>
                       </div>
 
-                      <p className="mt-2 text-xs text-gray-600 dark:text-gray-300 line-clamp-2 leading-relaxed">
+                      <p className="mt-2.5 text-xs text-slate-300 line-clamp-2 leading-relaxed">
                         {opp.rationale}
                       </p>
                     </div>
@@ -1000,25 +1000,25 @@ export default function TradingDelegate() {
             {notifications.length === 0 ? (
               <p className="text-center py-8 text-xs text-gray-400">{isEn ? 'No notifications yet' : 'Aucune notification reçue pour l\'instant'}</p>
             ) : (
-              <div className="space-y-2">
+              <div className="space-y-2.5">
                 {notifications.map((n) => (
                   <div
                     key={n._id}
                     className={`p-3.5 rounded-xl border transition flex items-start gap-3 ${
                       !n.isRead
-                        ? 'border-brand-300 bg-brand-50/40 dark:border-brand-900/60 dark:bg-brand-950/30'
-                        : 'border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-850'
+                        ? 'border-indigo-500/40 bg-[#121C3D]'
+                        : 'border-[#1E2B4E] bg-[#0D142B]'
                     }`}
                   >
-                    <span className="p-2 rounded-lg bg-white dark:bg-gray-800 text-brand-600 shadow-sm shrink-0">
+                    <span className="p-2 rounded-lg bg-[#131C3A] border border-[#1E2B4E] text-indigo-400 shadow-sm shrink-0">
                       <BellRing className="h-4 w-4" />
                     </span>
                     <div className="flex-1">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-gray-900 dark:text-white">{n.title}</span>
-                        <span className="text-[10px] text-gray-400">{new Date(n.createdAt).toLocaleTimeString()}</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-white">{n.title}</span>
+                        <span className="text-[10px] text-slate-400 shrink-0">{new Date(n.createdAt).toLocaleTimeString()}</span>
                       </div>
-                      <p className="text-xs text-gray-600 dark:text-gray-300 mt-1">{n.message}</p>
+                      <p className="text-xs text-slate-300 mt-1 leading-relaxed">{n.message}</p>
                     </div>
                   </div>
                 ))}
