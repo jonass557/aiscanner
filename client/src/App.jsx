@@ -5,15 +5,15 @@ import Spinner from './components/ui/Spinner.jsx';
 import PageTracker from './components/common/PageTracker.jsx';
 import WhatsAppButton from './components/common/WhatsAppButton.jsx';
 
-// Landing + auth are eager (small, first-paint critical for marketing).
+// Landing + auth are eager (small, first-paint critical for marketing & smooth auth transitions).
 import LandingPage from './pages/LandingPage.jsx';
+import Login from './pages/auth/Login.jsx';
+import Register from './pages/auth/Register.jsx';
+import ForgotPassword from './pages/auth/ForgotPassword.jsx';
+import ResetPassword from './pages/auth/ResetPassword.jsx';
+import VerifyEmail from './pages/auth/VerifyEmail.jsx';
 
 // Everything behind auth is lazy-loaded for a lean initial bundle.
-const Login = lazy(() => import('./pages/auth/Login.jsx'));
-const Register = lazy(() => import('./pages/auth/Register.jsx'));
-const ForgotPassword = lazy(() => import('./pages/auth/ForgotPassword.jsx'));
-const ResetPassword = lazy(() => import('./pages/auth/ResetPassword.jsx'));
-const VerifyEmail = lazy(() => import('./pages/auth/VerifyEmail.jsx'));
 
 const DashboardLayout = lazy(() => import('./layouts/DashboardLayout.jsx'));
 const Overview = lazy(() => import('./pages/dashboard/Overview.jsx'));

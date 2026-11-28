@@ -53,17 +53,48 @@ export const register = asyncHandler(async (req, res) => {
   if (orderId) {
     paidOrder = await Payment.findOne({ externalRef: orderId });
   }
-  if (!paidOrder && normalizedEmail) {
-    paidOrder = await Payment.findOne({
-      customerEmail: normalizedEmail,
-      purpose: 'subscription',
-      status: 'approved',
-      user: null,
-    }).sort({ createdAt: -1 });
+  const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+  if (!paidOrder) {
+    const matchOr = [];
+    if (normalizedEmail) matchOr.push({ customerEmail: normalizedEmail });
+    if (normalizedPhone && normalizedPhone.length >= 8) matchOr.push({ customerPhone: normalizedPhone });
+    if (matchOr.length > 0) {
+      paidOrder = await Payment.findOne({
+        purpose: 'subscription',
+        user: null,
+        $and: [
+          { $or: matchOr },
+          { $or: [{ status: 'approved' }, { status: 'pending', createdAt: { $gte: twoHoursAgo } }] },
+        ],
+      }).sort({ createdAt: -1 });
+    }
   }
 
   if (paidOrder && paidOrder.user) {
     throw ApiError.conflict('Ce paiement a déjà été utilisé pour activer un compte.');
+  }
+
+  // If the user closed the modal while Mobile Money was still confirming, verify immediately against gateway
+  if (paidOrder && paidOrder.status === 'pending') {
+    try {
+      const provider = getConfiguredIkeepayProvider();
+      if (provider.isConfigured()) {
+        const checkRef = paidOrder.externalRef || paidOrder.providerRef;
+        let ver = await provider.verifyTransaction(checkRef);
+        if (!ver.valid && ver.status !== 'approved' && paidOrder.providerRef && paidOrder.providerRef !== checkRef) {
+          ver = await provider.verifyTransaction(paidOrder.providerRef);
+        }
+        if (ver.providerRef && !paidOrder.providerRef) {
+          paidOrder.providerRef = ver.providerRef;
+        }
+        if (ver.valid || ver.status === 'approved') {
+          paidOrder.status = 'approved';
+          await paidOrder.save();
+        }
+      }
+    } catch (err) {
+      logger.warn(`Register payment verification skipped: ${err.message}`);
+    }
   }
 
   // Check referral code (from body OR stored on public paid order)
@@ -361,6 +392,7 @@ export const verifyEmail = asyncHandler(async (req, res) => {
   user.verificationCode = undefined;
   user.verificationCodeExpires = undefined;
   user.verificationToken = undefined;
+  await claimUnclaimedApprovedPayment(user);
   await user.save();
 
   sendWelcomeEmail(user).catch(() => {});
@@ -444,9 +476,13 @@ const claimUnclaimedApprovedPayment = async (user) => {
   const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
 
   // 1. Reconcile any recent pending Mobile Money payment (e.g. user refreshed modal mid-payment)
+  const cleanPhone = String(user.phone || '').replace(/[^\d+]/g, '');
+  const pendingMatchOr = [{ user: user._id }, { customerEmail: cleanEmail, user: null }];
+  if (cleanPhone.length >= 8) pendingMatchOr.push({ customerPhone: cleanPhone, user: null });
+
   if (user.subscription?.status !== 'active') {
     const recentPending = await Payment.findOne({
-      $or: [{ user: user._id }, { customerEmail: cleanEmail, user: null }],
+      $or: pendingMatchOr,
       purpose: 'subscription',
       status: 'pending',
       createdAt: { $gte: twoHoursAgo },

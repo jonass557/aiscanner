@@ -1,15 +1,22 @@
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import toast from 'react-hot-toast';
 import AuthShell from '../../layouts/AuthShell.jsx';
 import EmailVerification from '../../components/auth/EmailVerification.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 
 /**
- * Standalone email-verification page. Verification is now a 6-digit OTP the
- * logged-in user pastes here (or from the Scanner / Profile). If they aren't
- * logged in, we point them to log in first — the OTP endpoint is authenticated.
+ * Standalone email-verification page. After 6-digit OTP verification succeeds,
+ * logs out temporary session and redirects to /login so the user logs in with email & password.
  */
 export default function VerifyEmail() {
-  const { isAuthenticated, user } = useAuth();
+  const { isAuthenticated, user, logout } = useAuth();
+  const navigate = useNavigate();
+
+  const handleVerified = () => {
+    toast.success('Email vérifié avec succès ! Connectez-vous avec votre email et votre mot de passe.');
+    logout();
+    navigate('/login', { replace: true });
+  };
 
   if (!isAuthenticated) {
     return (
@@ -41,7 +48,7 @@ export default function VerifyEmail() {
 
   return (
     <AuthShell title="Vérification de l'email">
-      <EmailVerification onVerified={() => {}} />
+      <EmailVerification onVerified={handleVerified} />
     </AuthShell>
   );
 }
