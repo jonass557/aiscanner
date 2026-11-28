@@ -4,7 +4,7 @@ import Payment from '../models/Payment.js';
 import PayoutTransaction from '../models/PayoutTransaction.js';
 import PartnershipConfig from '../models/PartnershipConfig.js';
 import User from '../models/User.js';
-import { getPlanById } from '../services/planService.js';
+import { getPlanById, getPublicPlans } from '../services/planService.js';
 import {
   getProvider,
   IkeepayProvider,
@@ -156,9 +156,14 @@ export const getPaymentConfig = asyncHandler(async (req, res) => {
   const ikeepayMobile = settingsService.getValue('payments.ikeepay.mobileMoneyEnabled');
   const mobileMoneyEnabled = ikeepayMobile !== undefined ? Boolean(ikeepayMobile) : (config.payments.ikeepay?.mobileMoneyEnabled ?? true);
 
+  const activePlans = await getPublicPlans().catch(() => []);
+
   return sendSuccess(res, {
     data: {
       activeProvider,
+      freeTrialEnabled: config.features?.freeTrialEnabled !== false,
+      freeTrialDays: Math.max(1, Number(config.features?.freeTrialDays || 7)),
+      hasActivePlans: Array.isArray(activePlans) && activePlans.length > 0,
       ikeepay: {
         mode: 'h2h',
         configured: Boolean(ikeepaySecretKey && ikeepaySecretKey.trim()),

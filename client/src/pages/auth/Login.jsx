@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { Mail, Lock } from 'lucide-react';
@@ -6,6 +6,7 @@ import AuthShell from '../../layouts/AuthShell.jsx';
 import Input from '../../components/ui/Input.jsx';
 import Button from '../../components/ui/Button.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
+import { paymentApi } from '../../services/endpoints.js';
 import { getErrorMessage } from '../../services/api.js';
 
 export default function Login() {
@@ -16,6 +17,18 @@ export default function Login() {
 
   const [form, setForm] = useState({ email: '', password: '' });
   const [loading, setLoading] = useState(false);
+  const [mustPayFirst, setMustPayFirst] = useState(false);
+
+  useEffect(() => {
+    paymentApi.getConfig()
+      .then(({ data }) => {
+        const d = data?.data || {};
+        if (d.hasActivePlans && d.freeTrialEnabled === false) {
+          setMustPayFirst(true);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const submit = async (e) => {
     e.preventDefault();
@@ -39,9 +52,15 @@ export default function Login() {
       footer={
         <>
           Vous n&apos;avez pas encore de compte ?{' '}
-          <Link to="/register?join=true" className="font-semibold text-cyan-400 hover:underline">
-            Créer un compte
-          </Link>
+          {mustPayFirst ? (
+            <a href="/#pricing" className="font-semibold text-cyan-400 hover:underline">
+              Créer un compte
+            </a>
+          ) : (
+            <Link to="/register?join=true" className="font-semibold text-cyan-400 hover:underline">
+              Créer un compte
+            </Link>
+          )}
         </>
       }
     >

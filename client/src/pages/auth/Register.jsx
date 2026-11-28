@@ -6,6 +6,7 @@ import AuthShell from '../../layouts/AuthShell.jsx';
 import Input from '../../components/ui/Input.jsx';
 import Button from '../../components/ui/Button.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
+import { paymentApi } from '../../services/endpoints.js';
 import { getErrorMessage } from '../../services/api.js';
 
 /** Client-side password rule mirroring the backend Joi schema. */
@@ -38,15 +39,29 @@ export default function Register() {
   const storedRef = typeof window !== 'undefined' ? (localStorage.getItem('ai_scanner_ref') || '') : '';
   const referralCode = (searchParams.get('ref') || searchParams.get('referralCode') || storedRef || '').trim().toUpperCase();
 
-  // Si l'utilisateur clique directement sur le lien externe (ex: https://aiscanner-ten.vercel.app/register)
-  // sans aucun paramètre ni plan ni commande, on le redirige vers la page d'accueil pour voir les forfaits d'abord.
-  const isDirectExternalClick = !searchParams.get('join') && !searchParams.get('plan') && !orderId && !referralCode && !window.history.state?.idx;
+  const [checkingGate, setCheckingGate] = useState(!orderId);
+  const [trialDaysInfo, setTrialDaysInfo] = useState(null);
 
   useEffect(() => {
-    if (isDirectExternalClick) {
-      navigate('/', { replace: true });
+    if (orderId) {
+      setCheckingGate(false);
+      return;
     }
-  }, [isDirectExternalClick, navigate]);
+    paymentApi.getConfig()
+      .then(({ data }) => {
+        const d = data?.data || {};
+        if (d.hasActivePlans && d.freeTrialEnabled === false) {
+          toast('Veuillez choisir un forfait pour créer votre compte.', { icon: '💳' });
+          window.location.href = '/#pricing';
+          return;
+        }
+        if (d.freeTrialEnabled !== false && d.freeTrialDays) {
+          setTrialDaysInfo(d.freeTrialDays);
+        }
+        setCheckingGate(false);
+      })
+      .catch(() => setCheckingGate(false));
+  }, [orderId]);
 
   const [form, setForm] = useState({
     firstName: paramName ? paramName.split(' ')[0] : '',
@@ -58,7 +73,7 @@ export default function Register() {
   const [loading, setLoading] = useState(false);
   const [errors, setErrors] = useState({});
 
-  if (isDirectExternalClick) {
+  if (checkingGate) {
     return null;
   }
 
