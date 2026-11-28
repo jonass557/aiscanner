@@ -246,7 +246,13 @@ export default function PartnershipModal({ isOpen, config, onClose, onCompleted 
   if (!isOpen || !config) return null;
 
   const spotsRemaining = Number(config.spotsRemaining ?? config.maxPartners ?? 0);
-  const priceDisplay = `${Number(config.price || 0).toLocaleString('fr-FR')} ${config.currency || 'XOF'}`;
+  const activeCurrency = selectedCountryObj?.currency || config.currency || 'XOF';
+  const cfgCurrUpper = String(config.currency || 'XOF').toUpperCase();
+  const activePrice =
+    activeCurrency === 'USD' && ['XOF', 'XAF', 'FCFA'].includes(cfgCurrUpper)
+      ? Math.max(1, Number((Number(config.price || 0) / 655).toFixed(2)))
+      : Number(config.price || 0);
+  const priceDisplay = `${activePrice.toLocaleString('fr-FR')} ${activeCurrency}`;
 
   return (
     <AnimatePresence>

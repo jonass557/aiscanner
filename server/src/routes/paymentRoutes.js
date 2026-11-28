@@ -13,8 +13,8 @@ router.post('/webhook/sebpay', paymentController.webhook);
 router.get('/config', paymentController.getPaymentConfig);
 
 // Public checkout flow for new users paying before registering
-router.post('/ikeepay/initiate-public', authLimiter, paymentController.initiatePublicIkeepay);
-router.post('/ikeepay/verify-public', authLimiter, paymentController.verifyPublicIkeepay);
+router.post('/ikeepay/initiate-public', paymentController.initiatePublicIkeepay);
+router.post('/ikeepay/verify-public', paymentController.verifyPublicIkeepay);
 
 // Authenticated routes
 router.use(protect);

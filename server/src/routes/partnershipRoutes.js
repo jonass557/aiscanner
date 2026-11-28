@@ -7,9 +7,9 @@ const router = Router();
 
 // Public & optional-auth endpoints (supports both visitors and already-logged-in users)
 router.get('/config', partnershipController.getPublicPartnershipConfig);
-router.post('/pay', authLimiter, optionalAuth, partnershipController.initiatePartnershipPayment);
-router.post('/verify-payment', authLimiter, optionalAuth, partnershipController.verifyPartnershipPayment);
-router.post('/complete-registration', authLimiter, optionalAuth, partnershipController.completePartnershipRegistration);
+router.post('/pay', optionalAuth, partnershipController.initiatePartnershipPayment);
+router.post('/verify-payment', optionalAuth, partnershipController.verifyPartnershipPayment);
+router.post('/complete-registration', optionalAuth, partnershipController.completePartnershipRegistration);
 
 // Partner Dashboard endpoints (auth required)
 router.get('/my-dashboard', protect, partnershipController.getMyPartnerDashboard);

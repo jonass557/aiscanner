@@ -148,7 +148,14 @@ export class IkeepayProvider extends BasePaymentProvider {
     }
 
     const inner = data?.data && typeof data.data === 'object' ? data.data : data;
-    const providerRef = inner.provider_reference || data.provider_reference || null;
+    const providerRef =
+      inner.provider_reference ||
+      inner.reference ||
+      inner.transaction_reference ||
+      inner.transaction_id ||
+      data.provider_reference ||
+      data.reference ||
+      null;
     const paymentLink = inner.payment_link || data.payment_link || inner.checkout_url || data.checkout_url || '';
     const rawStatus = inner.status || data.status || 'pending';
     const normalized = this.normalizeStatus(rawStatus);
@@ -252,7 +259,14 @@ export class IkeepayProvider extends BasePaymentProvider {
     }
 
     const inner = data?.data && typeof data.data === 'object' ? data.data : data;
-    const providerRef = inner.provider_reference || data.provider_reference || null;
+    const providerRef =
+      inner.provider_reference ||
+      inner.reference ||
+      inner.transaction_reference ||
+      inner.transaction_id ||
+      data.provider_reference ||
+      data.reference ||
+      null;
     const rawStatus = inner.status || (data.status === 'success' ? 'pending' : data.status) || 'pending';
 
     return {
@@ -289,7 +303,7 @@ export class IkeepayProvider extends BasePaymentProvider {
       if (res.ok) {
         const tx = body?.data && typeof body.data === 'object' ? body.data : body;
         const rawStatus = tx?.status || body?.status || 'pending';
-        const normalized = this.normalizeStatus(rawStatus);
+        const normalized = (tx?.is_paid === true || tx?.paid === true) ? 'approved' : this.normalizeStatus(rawStatus);
         const isApproved = normalized === 'approved';
 
         return {
@@ -365,7 +379,7 @@ export class IkeepayProvider extends BasePaymentProvider {
    */
   normalizeStatus(providerStatus) {
     const s = String(providerStatus || '').toLowerCase().trim();
-    if (['completed', 'success', 'successful', 'approved', 'paid'].includes(s)) {
+    if (['completed', 'success', 'successful', 'succeeded', 'approved', 'paid', 'validated', 'confirmed', 'settled', 'done', 'ok'].includes(s)) {
       return 'approved';
     }
     if (['failed', 'rejected', 'cancelled', 'canceled', 'expired', 'error'].includes(s)) {

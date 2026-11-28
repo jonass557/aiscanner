@@ -575,7 +575,11 @@ export const verifyPublicIkeepay = asyncHandler(async (req, res) => {
   }
 
   const provider = getConfiguredIkeepayProvider();
-  const verification = await provider.verifyTransaction(payment.externalRef || payment.providerRef);
+  const checkRef = payment.externalRef || payment.providerRef;
+  let verification = await provider.verifyTransaction(checkRef);
+  if (!verification.valid && verification.status !== 'approved' && payment.providerRef && payment.providerRef !== checkRef) {
+    verification = await provider.verifyTransaction(payment.providerRef);
+  }
 
   if (verification.providerRef && !payment.providerRef) {
     payment.providerRef = verification.providerRef;
@@ -584,6 +588,49 @@ export const verifyPublicIkeepay = asyncHandler(async (req, res) => {
   if (verification.valid || verification.status === 'approved') {
     payment.status = 'approved';
     await payment.save();
+
+    // Immediately credit Admin Wallet (and Partner if referralCodeUsed) on public payment approval
+    if (!payment.splitApplied && Number(payment.amount) > 0 && payment.purpose === 'subscription') {
+      const gross = Number(payment.amount);
+      let partner = null;
+      if (payment.referralCodeUsed) {
+        partner = await User.findOne({
+          referralCode: payment.referralCodeUsed.toUpperCase(),
+          'partnership.isActive': true,
+          'partnership.status': 'active',
+        });
+      }
+      if (partner) {
+        const cfg = await PartnershipConfig.findOne({ key: 'default' });
+        const partnerRate = Number(cfg?.commissionRate || 30);
+        const partnerShare = Math.round((gross * partnerRate) / 100);
+        const adminShare = Math.max(0, gross - partnerShare);
+        await User.findByIdAndUpdate(partner._id, {
+          $inc: { 'partnership.balance': partnerShare, 'partnership.totalEarned': partnerShare },
+          $set: { 'partnership.lastAffiliateAt': new Date() },
+        });
+        await PartnershipConfig.findOneAndUpdate(
+          { key: 'default' },
+          { $inc: { adminPoolBalance: adminShare, adminPoolTotalEarned: adminShare, adminSubscriptionEarned: adminShare } },
+          { upsert: true }
+        );
+        payment.splitApplied = true;
+        payment.partnerShare = partnerShare;
+        payment.adminShare = adminShare;
+        payment.referredByPartner = partner._id;
+        await payment.save();
+      } else {
+        await PartnershipConfig.findOneAndUpdate(
+          { key: 'default' },
+          { $inc: { adminPoolBalance: gross, adminPoolTotalEarned: gross, adminSubscriptionEarned: gross } },
+          { upsert: true }
+        );
+        payment.splitApplied = true;
+        payment.adminShare = gross;
+        await payment.save();
+      }
+    }
+
     return sendSuccess(res, {
       message: 'Paiement validé avec succès !',
       data: {
@@ -728,6 +775,16 @@ export const ikeepayWebhook = asyncHandler(async (req, res) => {
       if (plan && payment.user) {
         const user = await User.findById(payment.user);
         if (user) await activatePlan(user, plan, payment);
+      } else if (!payment.splitApplied && Number(payment.amount) > 0) {
+        const gross = Number(payment.amount);
+        await PartnershipConfig.findOneAndUpdate(
+          { key: 'default' },
+          { $inc: { adminPoolBalance: gross, adminPoolTotalEarned: gross, adminSubscriptionEarned: gross } },
+          { upsert: true }
+        );
+        payment.splitApplied = true;
+        payment.adminShare = gross;
+        await payment.save();
       }
     }
 

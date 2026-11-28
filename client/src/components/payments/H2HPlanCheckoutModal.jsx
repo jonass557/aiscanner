@@ -80,6 +80,12 @@ export default function H2HPlanCheckoutModal({
   const effectivePrice = plan
     ? (plan.promo?.enabled && Number(plan.promo?.price) > 0 ? Number(plan.promo.price) : Number(plan.price || 0))
     : 0;
+  const displayCurrency = selectedCountryObj?.currency || plan?.currency || 'XOF';
+  const planCurrUpper = String(plan?.currency || 'XOF').toUpperCase();
+  const displayAmount =
+    displayCurrency === 'USD' && ['XOF', 'XAF', 'FCFA'].includes(planCurrUpper)
+      ? Math.max(1, Number((effectivePrice / 655).toFixed(2)))
+      : effectivePrice;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -231,7 +237,7 @@ export default function H2HPlanCheckoutModal({
                   <p className="text-xs text-slate-400">
                     Forfait : <span className="font-bold text-cyan-300">{plan.name}</span> ·{' '}
                     <span className="font-bold text-emerald-400">
-                      {effectivePrice.toLocaleString('fr-FR')} {plan.currency || 'XOF'}
+                      {displayAmount.toLocaleString('fr-FR')} {displayCurrency}
                     </span>
                   </p>
                 </div>
@@ -360,7 +366,7 @@ export default function H2HPlanCheckoutModal({
                   ) : (
                     <>
                       <Lock className="h-4 w-4" />
-                      <span>Payer {effectivePrice.toLocaleString('fr-FR')} {plan.currency || 'XOF'} via Mobile Money</span>
+                      <span>Payer {displayAmount.toLocaleString('fr-FR')} {displayCurrency} via Mobile Money</span>
                     </>
                   )}
                 </button>
