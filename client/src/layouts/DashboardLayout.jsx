@@ -34,25 +34,14 @@ const NAV_ITEMS = [
   { to: '/dashboard/settings', key: 'settings', icon: Settings },
 ];
 
-/** Authenticated dashboard shell: responsive sidebar + top bar + outlet. */
-export default function DashboardLayout() {
-  const { user, logout, isAdmin, freeTrialEnabled, canScan } = useAuth();
-  const { t, lang, toggleLanguage } = useLanguage();
-  const { branding } = useTheme();
-  const navigate = useNavigate();
-  const location = useLocation();
-  const [open, setOpen] = useState(false);
+/** Isolated 1-second countdown widget so DashboardLayout & Sidebar never re-render every second. */
+function SubscriptionCountdown({ user, isLifetime, canScan, lang, variant = 'pill' }) {
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
-
-  const isLifetime =
-    isAdmin ||
-    (user?.partnership?.isActive && user?.partnership?.status === 'active' && user?.partnership?.lifetimeAccess) ||
-    user?.subscription?.plan === 'partner_lifetime';
 
   const targetEndDate = user?.subscription?.endDate || (user?.trial?.isActive ? user?.trial?.endsAt : null);
   const diffMs = targetEndDate ? new Date(targetEndDate).getTime() - nowMs : 0;
@@ -72,6 +61,58 @@ export default function DashboardLayout() {
     const dUnit = lang === 'fr' ? 'j' : 'd';
     countdownText = `${days}${dUnit} ${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
   }
+
+  if (variant === 'sidebar') {
+    return (
+      <div
+        className={`flex items-center justify-between rounded-lg px-2 py-1 text-[11px] font-bold ${
+          isExpiredCountdown
+            ? 'bg-rose-500/15 text-rose-400'
+            : isLifetime
+            ? 'bg-amber-500/15 text-amber-400'
+            : 'bg-emerald-500/15 text-emerald-400'
+        }`}
+      >
+        <span className="flex items-center gap-1">
+          <Clock className="h-3 w-3" />
+          {lang === 'fr' ? 'Expiration' : 'Expires'}
+        </span>
+        <span className="font-mono tabular-nums">{countdownText}</span>
+      </div>
+    );
+  }
+
+  return (
+    <Link
+      to="/dashboard/subscription"
+      title={lang === 'fr' ? 'Temps restant avant expiration de votre abonnement' : 'Remaining time before subscription expiration'}
+      className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold transition shadow-sm ${
+        isExpiredCountdown
+          ? 'border-rose-500/40 bg-rose-500/10 text-rose-400 animate-pulse'
+          : isLifetime
+          ? 'border-amber-500/40 bg-amber-500/10 text-amber-400'
+          : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
+      }`}
+    >
+      <Clock className="h-3.5 w-3.5 shrink-0" />
+      <span className="font-mono tabular-nums">{countdownText}</span>
+    </Link>
+  );
+}
+
+/** Authenticated dashboard shell: responsive sidebar + top bar + outlet. */
+export default function DashboardLayout() {
+  const { user, logout, isAdmin, freeTrialEnabled, canScan } = useAuth();
+  const { t, lang, toggleLanguage } = useLanguage();
+  const { branding } = useTheme();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [open, setOpen] = useState(false);
+
+  const isLifetime =
+    isAdmin ||
+    (user?.partnership?.isActive && user?.partnership?.status === 'active' && user?.partnership?.lifetimeAccess) ||
+    user?.subscription?.plan === 'partner_lifetime';
 
   const isSubscriptionAllowedRoute =
     location.pathname.startsWith('/dashboard/subscription') ||
@@ -96,7 +137,7 @@ export default function DashboardLayout() {
       ? '∞'
       : Math.max(0, (user?.subscription?.scansPerMonth || 0) - (user?.subscription?.scansUsed || 0));
 
-  const SidebarInner = () => (
+  const renderSidebar = () => (
     <div className="flex h-full flex-col overflow-hidden bg-[#0B1124] text-slate-200">
       <Link to="/dashboard" onClick={() => setOpen(false)} className="flex shrink-0 items-center gap-3 px-5 py-5 border-b border-[#1E2B4E]/80">
         {branding?.logoUrl ? (
@@ -229,19 +270,7 @@ export default function DashboardLayout() {
               </p>
             </div>
           </div>
-          <div className={`flex items-center justify-between rounded-lg px-2 py-1 text-[11px] font-bold ${
-            isExpiredCountdown
-              ? 'bg-rose-500/15 text-rose-400'
-              : isLifetime
-              ? 'bg-amber-500/15 text-amber-400'
-              : 'bg-emerald-500/15 text-emerald-400'
-          }`}>
-            <span className="flex items-center gap-1">
-              <Clock className="h-3 w-3" />
-              {lang === 'fr' ? 'Expiration' : 'Expires'}
-            </span>
-            <span className="font-mono tabular-nums">{countdownText}</span>
-          </div>
+          <SubscriptionCountdown user={user} isLifetime={isLifetime} canScan={canScan} lang={lang} variant="sidebar" />
         </div>
 
         <button
@@ -261,7 +290,7 @@ export default function DashboardLayout() {
     <div className="flex min-h-screen bg-[#070B1A] text-slate-100">
       {/* Persistent Desktop Left Sidebar */}
       <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 lg:flex lg:w-64 lg:flex-col border-r border-[#1E2B4E] bg-[#0B1124]">
-        <SidebarInner />
+        {renderSidebar()}
       </aside>
 
       {/* Mobile Sliding Drawer Menu */}
@@ -282,7 +311,7 @@ export default function DashboardLayout() {
               >
                 <X className="h-5 w-5" />
               </button>
-              <SidebarInner />
+              {renderSidebar()}
             </div>
           </aside>
         </div>
@@ -326,20 +355,7 @@ export default function DashboardLayout() {
 
           <div className="flex items-center gap-2.5 sm:gap-3">
             {/* Live Subscription Countdown Pill */}
-            <Link
-              to="/dashboard/subscription"
-              title={lang === 'fr' ? 'Temps restant avant expiration de votre abonnement' : 'Remaining time before subscription expiration'}
-              className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold transition shadow-sm ${
-                isExpiredCountdown
-                  ? 'border-rose-500/40 bg-rose-500/10 text-rose-600 dark:text-rose-400 animate-pulse'
-                  : isLifetime
-                  ? 'border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400'
-                  : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
-              }`}
-            >
-              <Clock className="h-3.5 w-3.5 shrink-0" />
-              <span className="font-mono tabular-nums">{countdownText}</span>
-            </Link>
+            <SubscriptionCountdown user={user} isLifetime={isLifetime} canScan={canScan} lang={lang} variant="pill" />
 
             {/* Language Switcher Button */}
             <button
