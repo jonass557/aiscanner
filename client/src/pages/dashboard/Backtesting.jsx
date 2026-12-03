@@ -2262,7 +2262,7 @@ export default function Backtesting() {
         isFullscreen={isFullscreen}
         onToggleFullscreen={handleToggleFullscreen}
         onTakeSnapshot={handleTakeSnapshot}
-        candles={visibleCandles}
+        candles={allCandles.slice(0, replayIndex)}
         currentPrice={currentPrice}
         activeBroker={activeBroker}
         onSelectBroker={(id) => setActiveBroker(id)}
