@@ -1,0 +1,727 @@
+import { useState, useRef, useEffect } from 'react';
+import {
+  Crosshair,
+  TrendingUp,
+  AlignJustify,
+  Share2,
+  SlidersHorizontal,
+  Paintbrush,
+  Type,
+  Smile,
+  Sparkles,
+  Ruler,
+  ZoomIn,
+  Magnet,
+  Lock,
+  Unlock,
+  Eye,
+  EyeOff,
+  Trash2,
+  ChevronRight,
+  PenTool,
+  Check,
+  MousePointer,
+  CircleDot,
+  Eraser,
+  PlayCircle,
+} from 'lucide-react';
+import {
+  TV_CURSOR_TOOLS,
+  TV_LINE_TOOLS,
+  TV_FIB_GANN_TOOLS,
+  TV_PATTERN_TOOLS,
+  TV_FORECAST_TOOLS,
+  TV_BRUSH_SHAPE_TOOLS,
+  TV_TEXT_TOOLS,
+  TV_STICKERS,
+  TV_EMOJI_CATEGORIES,
+  TV_ICONS_LIST,
+} from './tradingViewSidebarConstants.js';
+
+export default function TradingViewLeftSidebar({
+  activeTool = 'none',
+  cursorMode = 'cross',
+  onSelectCursor,
+  onSelectTool,
+  onSelectEmojiOrSticker,
+  magnetMode = 'off', // 'off' | 'weak' | 'strong'
+  onChangeMagnetMode,
+  keepDrawing = false,
+  onToggleKeepDrawing,
+  lockState = { drawings: false, indicators: false },
+  onChangeLockState,
+  hideState = { drawings: false, indicators: false, positions: false },
+  onChangeHideState,
+  drawingsCount = 0,
+  indicatorsCount = 0,
+  onRemoveDrawings,
+  onRemoveIndicators,
+  onRemoveAll,
+  alwaysRemoveDrawings = false,
+  onToggleAlwaysRemove,
+  onAiRange,
+  topSlot = null,
+}) {
+  const [openFlyout, setOpenFlyout] = useState(null); // 'cursor'|'lines'|'fib'|'patterns'|'forecast'|'brush'|'text'|'emoji'|'magnet'|'lock'|'hide'|'remove'
+  const [longPressTooltip, setLongPressTooltip] = useState(true);
+  const [emojiTab, setEmojiTab] = useState('emojis'); // 'emojis' | 'stickers' | 'icons'
+  const [emojiCat, setEmojiCat] = useState('smiles');
+  const railRef = useRef(null);
+
+  useEffect(() => {
+    const handleOutside = (e) => {
+      if (railRef.current && !railRef.current.contains(e.target)) {
+        setOpenFlyout(null);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
+
+  const isToolInGroup = (groupObj) =>
+    Object.values(groupObj).some((arr) => arr.some((t) => t.id === activeTool));
+
+  const renderGroupedMenu = (groupObj, titleKey) => (
+    <div className="w-64 max-h-[440px] overflow-y-auto rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl text-xs">
+      {Object.entries(groupObj).map(([section, items], idx) => (
+        <div key={section} className={idx > 0 ? 'mt-1.5 border-t border-[#1e2b4e] pt-1.5' : ''}>
+          <div className="px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            {section}
+          </div>
+          {items.map((item) => {
+            const active = activeTool === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  onSelectTool?.(item.id, item.label);
+                  setOpenFlyout(null);
+                }}
+                className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition ${
+                  active
+                    ? 'bg-white text-slate-900 font-bold'
+                    : 'text-slate-200 hover:bg-[#182342]'
+                }`}
+              >
+                <span className="truncate">{item.label}</span>
+                {item.shortcut && (
+                  <span className="ml-2 shrink-0 text-[10px] text-slate-400">{item.shortcut}</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      ))}
+    </div>
+  );
+
+  const railBtnClass = (isActive) =>
+    `group relative flex h-9 w-9 items-center justify-center rounded-lg transition ${
+      isActive
+        ? 'bg-[#1f2b4d] text-white shadow-sm ring-1 ring-indigo-500/40'
+        : 'text-slate-300 hover:bg-[#161f38] hover:text-white'
+    }`;
+
+  const activeEmojiCatObj =
+    TV_EMOJI_CATEGORIES.find((c) => c.id === emojiCat) || TV_EMOJI_CATEGORIES[0];
+
+  return (
+    <aside
+      ref={railRef}
+      className="relative w-12 shrink-0 border-r border-[#1e2b4e] bg-[#0d1322] flex flex-col items-center py-2 z-30 select-none gap-0.5"
+    >
+      {/* Optional Backtesting Quick Slots (Order / Positions / History) */}
+      {topSlot && (
+        <div className="flex flex-col items-center gap-1 pb-1.5 mb-1 border-b border-[#1e2b4e] w-full">
+          {topSlot}
+        </div>
+      )}
+
+      {/* 1. CROSS / CURSOR */}
+      <div className="relative flex items-center">
+        <button
+          type="button"
+          onClick={() => setOpenFlyout(openFlyout === 'cursor' ? null : 'cursor')}
+          className={railBtnClass(activeTool === 'none' || openFlyout === 'cursor')}
+          title="Cross / Cursor"
+        >
+          {cursorMode === 'dot' ? (
+            <CircleDot className="h-4 w-4" />
+          ) : cursorMode === 'arrow' ? (
+            <MousePointer className="h-4 w-4" />
+          ) : cursorMode === 'eraser' ? (
+            <Eraser className="h-4 w-4" />
+          ) : (
+            <Crosshair className="h-4 w-4" />
+          )}
+          <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
+        </button>
+        {openFlyout === 'cursor' && (
+          <div className="absolute left-full top-0 ml-1.5 w-56 rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl text-xs z-50">
+            {TV_CURSOR_TOOLS.map((c) => {
+              const active = cursorMode === c.id;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => {
+                    onSelectCursor?.(c.id);
+                    onSelectTool?.('none');
+                    setOpenFlyout(null);
+                  }}
+                  className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition ${
+                    active ? 'bg-white text-slate-900 font-bold' : 'text-slate-200 hover:bg-[#182342]'
+                  }`}
+                >
+                  {c.id === 'cross' && <Crosshair className="h-3.5 w-3.5" />}
+                  {c.id === 'dot' && <CircleDot className="h-3.5 w-3.5" />}
+                  {c.id === 'arrow' && <MousePointer className="h-3.5 w-3.5" />}
+                  {c.id === 'demonstration' && <PlayCircle className="h-3.5 w-3.5" />}
+                  {c.id === 'eraser' && <Eraser className="h-3.5 w-3.5" />}
+                  <span>{c.label}</span>
+                </button>
+              );
+            })}
+            <div className="my-1 border-t border-[#1e2b4e]" />
+            <div className="flex items-center justify-between px-2.5 py-1.5 text-[11px] text-slate-300">
+              <span>Values tooltip on long press</span>
+              <button
+                type="button"
+                onClick={() => setLongPressTooltip((v) => !v)}
+                className={`h-4 w-7 rounded-full p-0.5 transition ${
+                  longPressTooltip ? 'bg-emerald-500' : 'bg-slate-700'
+                }`}
+              >
+                <div
+                  className={`h-3 w-3 rounded-full bg-white transition ${
+                    longPressTooltip ? 'translate-x-3' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 2. TRENDLINE / LINES & CHANNELS */}
+      <div className="relative flex items-center">
+        <button
+          type="button"
+          onClick={() => setOpenFlyout(openFlyout === 'lines' ? null : 'lines')}
+          className={railBtnClass(isToolInGroup(TV_LINE_TOOLS) || openFlyout === 'lines')}
+          title="Trendline, Ray, Channels, Pitchfork"
+        >
+          <TrendingUp className="h-4 w-4" />
+          <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
+        </button>
+        {openFlyout === 'lines' && (
+          <div className="absolute left-full top-0 ml-1.5 z-50">
+            {renderGroupedMenu(TV_LINE_TOOLS)}
+          </div>
+        )}
+      </div>
+
+      {/* 3. FIB RETRACEMENT & GANN */}
+      <div className="relative flex items-center">
+        <button
+          type="button"
+          onClick={() => setOpenFlyout(openFlyout === 'fib' ? null : 'fib')}
+          className={railBtnClass(isToolInGroup(TV_FIB_GANN_TOOLS) || openFlyout === 'fib')}
+          title="Fibonacci & Gann Tools"
+        >
+          <AlignJustify className="h-4 w-4" />
+          <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
+        </button>
+        {openFlyout === 'fib' && (
+          <div className="absolute left-full top-0 ml-1.5 z-50">
+            {renderGroupedMenu(TV_FIB_GANN_TOOLS)}
+          </div>
+        )}
+      </div>
+
+      {/* 4. XABCD PATTERN / ELLIOTT / CYCLES */}
+      <div className="relative flex items-center">
+        <button
+          type="button"
+          onClick={() => setOpenFlyout(openFlyout === 'patterns' ? null : 'patterns')}
+          className={railBtnClass(isToolInGroup(TV_PATTERN_TOOLS) || openFlyout === 'patterns')}
+          title="Chart Patterns, Elliott Waves, Cycles"
+        >
+          <Share2 className="h-4 w-4" />
+          <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
+        </button>
+        {openFlyout === 'patterns' && (
+          <div className="absolute left-full top-0 ml-1.5 z-50">
+            {renderGroupedMenu(TV_PATTERN_TOOLS)}
+          </div>
+        )}
+      </div>
+
+      {/* 5. LONG POSITION / FORECASTING / VOLUME / MEASURERS */}
+      <div className="relative flex items-center">
+        <button
+          type="button"
+          onClick={() => setOpenFlyout(openFlyout === 'forecast' ? null : 'forecast')}
+          className={railBtnClass(isToolInGroup(TV_FORECAST_TOOLS) || openFlyout === 'forecast')}
+          title="Long/Short Position, Forecasting, Volume Profile, Measurers"
+        >
+          <SlidersHorizontal className="h-4 w-4" />
+          <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
+        </button>
+        {openFlyout === 'forecast' && (
+          <div className="absolute left-full top-0 ml-1.5 z-50">
+            {renderGroupedMenu(TV_FORECAST_TOOLS)}
+          </div>
+        )}
+      </div>
+
+      {/* 6. BRUSH / ARROWS / SHAPES */}
+      <div className="relative flex items-center">
+        <button
+          type="button"
+          onClick={() => setOpenFlyout(openFlyout === 'brush' ? null : 'brush')}
+          className={railBtnClass(isToolInGroup(TV_BRUSH_SHAPE_TOOLS) || openFlyout === 'brush')}
+          title="Brush, Highlighter, Arrows, Shapes"
+        >
+          <Paintbrush className="h-4 w-4" />
+          <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
+        </button>
+        {openFlyout === 'brush' && (
+          <div className="absolute left-full top-0 ml-1.5 z-50">
+            {renderGroupedMenu(TV_BRUSH_SHAPE_TOOLS)}
+          </div>
+        )}
+      </div>
+
+      {/* 7. TEXT & NOTES */}
+      <div className="relative flex items-center">
+        <button
+          type="button"
+          onClick={() => setOpenFlyout(openFlyout === 'text' ? null : 'text')}
+          className={railBtnClass(isToolInGroup(TV_TEXT_TOOLS) || openFlyout === 'text')}
+          title="Text, Notes, Callout, Pin, Flag"
+        >
+          <Type className="h-4 w-4" />
+          <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
+        </button>
+        {openFlyout === 'text' && (
+          <div className="absolute left-full top-0 ml-1.5 z-50">
+            {renderGroupedMenu(TV_TEXT_TOOLS)}
+          </div>
+        )}
+      </div>
+
+      {/* 8. ICONS / EMOJIS / STICKERS */}
+      <div className="relative flex items-center">
+        <button
+          type="button"
+          onClick={() => setOpenFlyout(openFlyout === 'emoji' ? null : 'emoji')}
+          className={railBtnClass(activeTool === 'sticker' || openFlyout === 'emoji')}
+          title="Emojis, Stickers & Icons"
+        >
+          <Smile className="h-4 w-4" />
+          <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
+        </button>
+        {openFlyout === 'emoji' && (
+          <div className="absolute left-full top-0 ml-1.5 w-80 rounded-xl border border-[#26355c] bg-[#0f1629] shadow-2xl z-50 flex flex-col overflow-hidden">
+            {emojiTab === 'emojis' && (
+              <>
+                <div className="flex items-center justify-between border-b border-[#1e2b4e] px-2 py-1.5 bg-[#0b1120]">
+                  {TV_EMOJI_CATEGORIES.map((cat) => (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setEmojiCat(cat.id)}
+                      className={`rounded-md px-1.5 py-1 text-sm transition ${
+                        emojiCat === cat.id
+                          ? 'bg-[#1f2b4d] ring-1 ring-indigo-500'
+                          : 'opacity-70 hover:opacity-100'
+                      }`}
+                      title={cat.label}
+                    >
+                      {cat.icon}
+                    </button>
+                  ))}
+                </div>
+                <div className="px-3 pt-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  {activeEmojiCatObj.label}
+                </div>
+                <div className="grid grid-cols-8 gap-1 p-2.5 max-h-64 overflow-y-auto">
+                  {activeEmojiCatObj.emojis.map((em, idx) => (
+                    <button
+                      key={`${em}-${idx}`}
+                      type="button"
+                      onClick={() => {
+                        onSelectEmojiOrSticker?.(em, 'emoji');
+                        setOpenFlyout(null);
+                      }}
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-lg hover:bg-[#182342] transition"
+                    >
+                      {em}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+
+            {emojiTab === 'stickers' && (
+              <div className="p-2.5 max-h-72 overflow-y-auto">
+                <div className="px-1 pb-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  TRADINGVIEW STICKERS
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {TV_STICKERS.map((st) => (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() => {
+                        onSelectEmojiOrSticker?.(st.emoji, 'sticker', st.label);
+                        setOpenFlyout(null);
+                      }}
+                      className="flex flex-col items-center justify-center rounded-xl border border-[#1e2b4e] bg-[#161f38] p-2.5 hover:border-indigo-500 transition"
+                    >
+                      <span className="text-lg">{st.emoji}</span>
+                      <span className="text-[10px] font-bold text-slate-300 mt-1 truncate w-full text-center">
+                        {st.label}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {emojiTab === 'icons' && (
+              <div className="p-2.5 max-h-72 overflow-y-auto">
+                <div className="px-1 pb-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  TRADINGVIEW ICONS
+                </div>
+                <div className="grid grid-cols-8 gap-1">
+                  {TV_ICONS_LIST.map((ic, idx) => (
+                    <button
+                      key={`${ic}-${idx}`}
+                      type="button"
+                      onClick={() => {
+                        onSelectEmojiOrSticker?.(ic, 'icon');
+                        setOpenFlyout(null);
+                      }}
+                      className="flex h-8 w-8 items-center justify-center rounded-lg text-lg hover:bg-[#182342] transition"
+                    >
+                      {ic}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Bottom Tabs: Emojis | Stickers | Icons */}
+            <div className="grid grid-cols-3 border-t border-[#1e2b4e] bg-[#0b1120] text-xs font-semibold">
+              {[
+                { id: 'emojis', label: 'Emojis' },
+                { id: 'stickers', label: 'Stickers' },
+                { id: 'icons', label: 'Icons' },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setEmojiTab(t.id)}
+                  className={`py-2 transition border-b-2 ${
+                    emojiTab === t.id
+                      ? 'border-indigo-500 text-white font-bold'
+                      : 'border-transparent text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="my-1 h-[1px] w-7 bg-[#1e2b4e]" />
+
+      {/* 9. AI RANGE */}
+      <button
+        type="button"
+        onClick={() => {
+          onAiRange?.();
+          onSelectTool?.('ai_range', 'AI Range');
+        }}
+        className={railBtnClass(activeTool === 'ai_range')}
+        title="AI Range"
+      >
+        <Sparkles className="h-4 w-4 text-indigo-400" />
+      </button>
+
+      {/* 10. MEASURE */}
+      <button
+        type="button"
+        onClick={() => onSelectTool?.('measure', 'Measure')}
+        className={railBtnClass(activeTool === 'measure')}
+        title="Measure (Prix / Pips / Temps)"
+      >
+        <Ruler className="h-4 w-4" />
+      </button>
+
+      {/* 11. ZOOM */}
+      <button
+        type="button"
+        onClick={() => onSelectTool?.('zoom', 'Zoom In')}
+        className={railBtnClass(activeTool === 'zoom')}
+        title="Zoom In"
+      >
+        <ZoomIn className="h-4 w-4" />
+      </button>
+
+      <div className="my-1 h-[1px] w-7 bg-[#1e2b4e]" />
+
+      {/* 12. MAGNETS */}
+      <div className="relative flex items-center">
+        <button
+          type="button"
+          onClick={() => setOpenFlyout(openFlyout === 'magnet' ? null : 'magnet')}
+          className={railBtnClass(magnetMode !== 'off' || openFlyout === 'magnet')}
+          title={`Magnet (${magnetMode})`}
+        >
+          <Magnet className="h-4 w-4" />
+          <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
+        </button>
+        {openFlyout === 'magnet' && (
+          <div className="absolute left-full top-0 ml-1.5 w-44 rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl text-xs z-50">
+            {[
+              { id: 'weak', label: 'Weak magnet' },
+              { id: 'strong', label: 'Strong magnet' },
+              { id: 'off', label: 'Magnet Off' },
+            ].map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => {
+                  onChangeMagnetMode?.(m.id);
+                  setOpenFlyout(null);
+                }}
+                className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 ${
+                  magnetMode === m.id
+                    ? 'bg-white text-slate-900 font-bold'
+                    : 'text-slate-200 hover:bg-[#182342]'
+                }`}
+              >
+                <span>{m.label}</span>
+                {magnetMode === m.id && <Check className="h-3.5 w-3.5" />}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* 13. KEEP DRAWING */}
+      <button
+        type="button"
+        onClick={onToggleKeepDrawing}
+        className={railBtnClass(keepDrawing)}
+        title="Stay in Drawing Mode (Keep drawing)"
+      >
+        <PenTool className="h-4 w-4" />
+      </button>
+
+      {/* 14. LOCK DRAWINGS AND INDICATORS */}
+      <div className="relative flex items-center">
+        <button
+          type="button"
+          onClick={() => setOpenFlyout(openFlyout === 'lock' ? null : 'lock')}
+          className={railBtnClass(
+            lockState.drawings || lockState.indicators || openFlyout === 'lock'
+          )}
+          title="Lock Drawings & Indicators"
+        >
+          {lockState.drawings || lockState.indicators ? (
+            <Lock className="h-4 w-4 text-amber-400" />
+          ) : (
+            <Unlock className="h-4 w-4" />
+          )}
+          <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
+        </button>
+        {openFlyout === 'lock' && (
+          <div className="absolute left-full top-0 ml-1.5 w-48 rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl text-xs z-50">
+            <button
+              type="button"
+              onClick={() =>
+                onChangeLockState?.({ ...lockState, drawings: !lockState.drawings })
+              }
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-slate-200 hover:bg-[#182342]"
+            >
+              <span>Lock drawings</span>
+              {lockState.drawings && <Check className="h-3.5 w-3.5 text-emerald-400" />}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onChangeLockState?.({ ...lockState, indicators: !lockState.indicators })
+              }
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-slate-200 hover:bg-[#182342]"
+            >
+              <span>Lock indicators</span>
+              {lockState.indicators && <Check className="h-3.5 w-3.5 text-emerald-400" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const allLocked = !(lockState.drawings && lockState.indicators);
+                onChangeLockState?.({ drawings: allLocked, indicators: allLocked });
+                setOpenFlyout(null);
+              }}
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-slate-200 hover:bg-[#182342]"
+            >
+              <span>Lock all</span>
+              {lockState.drawings && lockState.indicators && (
+                <Check className="h-3.5 w-3.5 text-emerald-400" />
+              )}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* 15. HIDE ALL DRAWING */}
+      <div className="relative flex items-center">
+        <button
+          type="button"
+          onClick={() => setOpenFlyout(openFlyout === 'hide' ? null : 'hide')}
+          className={railBtnClass(
+            hideState.drawings ||
+              hideState.indicators ||
+              hideState.positions ||
+              openFlyout === 'hide'
+          )}
+          title="Hide Drawings, Indicators, Positions"
+        >
+          {hideState.drawings || hideState.indicators ? (
+            <EyeOff className="h-4 w-4 text-amber-400" />
+          ) : (
+            <Eye className="h-4 w-4" />
+          )}
+          <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
+        </button>
+        {openFlyout === 'hide' && (
+          <div className="absolute left-full top-0 ml-1.5 w-56 rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl text-xs z-50">
+            <button
+              type="button"
+              onClick={() =>
+                onChangeHideState?.({ ...hideState, drawings: !hideState.drawings })
+              }
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-slate-200 hover:bg-[#182342]"
+            >
+              <span>Hide drawings</span>
+              {hideState.drawings && <Check className="h-3.5 w-3.5 text-emerald-400" />}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onChangeHideState?.({ ...hideState, indicators: !hideState.indicators })
+              }
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-slate-200 hover:bg-[#182342]"
+            >
+              <span>Hide indicators</span>
+              {hideState.indicators && <Check className="h-3.5 w-3.5 text-emerald-400" />}
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onChangeHideState?.({ ...hideState, positions: !hideState.positions })
+              }
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-slate-200 hover:bg-[#182342]"
+            >
+              <span>Hide positions and orders</span>
+              {hideState.positions && <Check className="h-3.5 w-3.5 text-emerald-400" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const hideAll = !(
+                  hideState.drawings &&
+                  hideState.indicators &&
+                  hideState.positions
+                );
+                onChangeHideState?.({
+                  drawings: hideAll,
+                  indicators: hideAll,
+                  positions: hideAll,
+                });
+                setOpenFlyout(null);
+              }}
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-slate-200 hover:bg-[#182342]"
+            >
+              <span>Hide all</span>
+              {hideState.drawings && hideState.indicators && hideState.positions && (
+                <Check className="h-3.5 w-3.5 text-emerald-400" />
+              )}
+            </button>
+          </div>
+        )}
+      </div>
+
+      <div className="my-1 h-[1px] w-7 bg-[#1e2b4e]" />
+
+      {/* 16. REMOVE */}
+      <div className="relative flex items-center">
+        <button
+          type="button"
+          onClick={() => setOpenFlyout(openFlyout === 'remove' ? null : 'remove')}
+          className={railBtnClass(openFlyout === 'remove')}
+          title="Remove Drawings / Indicators"
+        >
+          <Trash2 className="h-4 w-4" />
+          <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
+        </button>
+        {openFlyout === 'remove' && (
+          <div className="absolute left-full bottom-0 ml-1.5 w-60 rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl text-xs z-50">
+            <button
+              type="button"
+              onClick={() => {
+                onRemoveDrawings?.();
+                setOpenFlyout(null);
+              }}
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-slate-200 hover:bg-rose-600/20 hover:text-rose-300"
+            >
+              <span>Remove {drawingsCount} drawings</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onRemoveIndicators?.();
+                setOpenFlyout(null);
+              }}
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-slate-200 hover:bg-rose-600/20 hover:text-rose-300"
+            >
+              <span>Remove {indicatorsCount} indicators</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onRemoveAll?.();
+                setOpenFlyout(null);
+              }}
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-slate-200 hover:bg-rose-600/20 hover:text-rose-300"
+            >
+              <span>
+                Remove {drawingsCount} drawings and {indicatorsCount} indicators
+              </span>
+            </button>
+            <div className="my-1 border-t border-[#1e2b4e]" />
+            <button
+              type="button"
+              onClick={() => {
+                onToggleAlwaysRemove?.();
+                setOpenFlyout(null);
+              }}
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-slate-200 hover:bg-[#182342]"
+            >
+              <span>Always remove drawings</span>
+              {alwaysRemoveDrawings && <Check className="h-3.5 w-3.5 text-emerald-400" />}
+            </button>
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+}

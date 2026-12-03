@@ -67,6 +67,7 @@ import { formatPrice } from '../../utils/format.js';
 import { sanitizeCandles, generateRealisticCandles, getDecimals } from '../../utils/candleSanitizer.js';
 import { useLanguage } from '../../context/LanguageContext.jsx';
 import TradingViewNavbar from '../../components/chart/TradingViewNavbar.jsx';
+import TradingViewLeftSidebar from '../../components/chart/TradingViewLeftSidebar.jsx';
 import { DEFAULT_TV_SETTINGS } from '../../components/chart/tradingViewConstants.js';
 
 const INITIAL_CAPITAL = 10000;
@@ -416,6 +417,12 @@ export default function Backtesting() {
   const [activeBroker, setActiveBroker] = useState('aiscanner_paper');
   const [tvAlerts, setTvAlerts] = useState([]);
   const [redoDrawings, setRedoDrawings] = useState([]);
+  const [cursorMode, setCursorMode] = useState('cross');
+  const [magnetMode, setMagnetMode] = useState('off');
+  const [keepDrawing, setKeepDrawing] = useState(false);
+  const [lockState, setLockState] = useState({ drawings: false, indicators: false });
+  const [hideState, setHideState] = useState({ drawings: false, indicators: false, positions: false });
+  const [alwaysRemoveDrawings, setAlwaysRemoveDrawings] = useState(false);
   const [tvSettings, setTvSettings] = useState(() => {
     try {
       const saved = localStorage.getItem('tv_chart_settings_backtest');
@@ -2295,193 +2302,205 @@ export default function Backtesting() {
         }
       />
 
-      {/* 2. MAIN WORKSPACE: Left Sidebar Toolbar + Central Chart Canvas + Side Drawers */}
+      {/* 2. MAIN WORKSPACE: TradingView Left Sidebar + Central Chart Canvas + Side Drawers */}
       <div className="flex flex-1 relative overflow-hidden">
-        {/* LEFT VERTICAL TOOLBAR (TradingView Style Icon Rail - Full Mobile & PC Parity) */}
-        <aside className="w-12 sm:w-14 shrink-0 border-r border-gray-800 bg-[#0d1322] flex flex-col items-center py-2 sm:py-3 z-20 overflow-y-auto overflow-x-hidden scrollbar-none gap-2 select-none touch-pan-y">
-          {/* Top Actions: Fullscreen, Order, Positions, History, TradingView Tools */}
-          <div className="flex flex-col items-center gap-2 sm:gap-2.5 w-full">
-            {/* Fullscreen Icon */}
-            <button
-              onClick={handleToggleFullscreen}
-              className="p-2 sm:p-2.5 rounded-xl text-gray-400 hover:bg-gray-800 hover:text-white transition group relative"
-              title="Graphique Plein Écran (TradingView)"
-            >
-              {isFullscreen ? <Minimize2 className="h-4 w-4 sm:h-5 sm:w-5" /> : <Maximize2 className="h-4 w-4 sm:h-5 sm:w-5" />}
-            </button>
-
-            {/* Passer un Ordre Icon */}
-            <button
-              onClick={() => setActiveDrawer(activeDrawer === 'order' ? null : 'order')}
-              className={`p-2 sm:p-2.5 rounded-xl transition relative group ${
-                activeDrawer === 'order'
-                  ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/30'
-                  : 'text-gray-400 hover:bg-gray-800 hover:text-blue-400'
-              }`}
-              title="Passer un Ordre (Achat / Vente / Différé)"
-            >
-              <PlusCircle className="h-4 w-4 sm:h-5 sm:w-5" />
-            </button>
-
-            {/* Positions Ouvertes Icon with Badge */}
-            <button
-              onClick={() => setActiveDrawer(activeDrawer === 'positions' ? null : 'positions')}
-              className={`p-2 sm:p-2.5 rounded-xl transition relative group ${
-                activeDrawer === 'positions'
-                  ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/30'
-                  : 'text-gray-400 hover:bg-gray-800 hover:text-emerald-400'
-              }`}
-              title="Positions en cours et PnL flottant"
-            >
-              <Briefcase className="h-4 w-4 sm:h-5 sm:w-5" />
-              {activePositions.length > 0 && (
-                <span className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-emerald-500 text-[10px] font-black text-black">
-                  {activePositions.length}
-                </span>
-              )}
-            </button>
-
-            {/* Historique des Trades Icon */}
-            <button
-              onClick={() => setActiveDrawer(activeDrawer === 'history' ? null : 'history')}
-              className={`p-2 sm:p-2.5 rounded-xl transition group ${
-                activeDrawer === 'history'
-                  ? 'bg-purple-600 text-white shadow-lg shadow-purple-600/30'
-                  : 'text-gray-400 hover:bg-gray-800 hover:text-purple-400'
-              }`}
-              title="Historique des trades et statistiques"
-            >
-              <HistoryIcon className="h-4 w-4 sm:h-5 sm:w-5" />
-            </button>
-
-            <div className="w-7 sm:w-8 h-[1px] bg-gray-800 my-0.5" />
-
-            {/* TradingView Drawing Tools Menu Button */}
-            <button
-              onClick={() => setActiveDrawer(activeDrawer === 'tools' ? null : 'tools')}
-              className={`p-2 sm:p-2.5 rounded-xl transition group relative ${
-                activeDrawer === 'tools' || drawings.length > 0
-                  ? 'bg-amber-600/20 text-amber-400 border border-amber-500/40'
-                  : 'text-gray-400 hover:bg-gray-800 hover:text-amber-400'
-              }`}
-              title="Outils d'analyse TradingView (Lignes, Fib, Supply/Demand, Règle)"
-            >
-              <PenTool className="h-4 w-4 sm:h-5 sm:w-5" />
-              {drawings.length > 0 && (
-                <span className="absolute bottom-1 right-1 h-2 w-2 rounded-full bg-amber-400" />
-              )}
-            </button>
-
-            {/* Quick Text / Annotation Tool */}
-            <button
-              onClick={() => {
-                const next = activeDrawingTool === 'text' ? 'none' : 'text';
-                setActiveDrawingTool(next);
-                setPendingPoints([]);
-                if (next === 'text') {
-                  toast('Outil Texte sélectionné : cliquez sur le graphique pour placer votre note.', { icon: '📝' });
-                }
-              }}
-              className={`p-2 sm:p-2.5 rounded-xl transition ${
-                activeDrawingTool === 'text'
-                  ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/30 font-bold'
-                  : 'text-gray-400 hover:bg-gray-800 hover:text-blue-400'
-              }`}
-              title="Outil Texte (Annotation sur le graphique)"
-            >
-              <Type className="h-4 w-4 sm:h-5 sm:w-5" />
-            </button>
-          </div>
-
-          {/* Bottom Actions: Replay Toolbar Group (Cut, Play, Step, Speed, Restart, Reset) */}
-          <div className="flex flex-col items-center gap-2 w-full border-t border-gray-800 pt-2 pb-2">
-            {/* Cut Tool (Ciseaux) */}
-            <button
-              onClick={() => {
-                setCutMode(!cutMode);
-                if (!cutMode) {
-                  toast('Cliquez sur une bougie pour couper le graphique et démarrer le Replay.', {
-                    icon: '✂️',
-                  });
-                }
-              }}
-              className={`p-2 sm:p-2.5 rounded-xl transition ${
-                cutMode
-                  ? 'bg-amber-500 text-black font-black animate-pulse shadow-lg shadow-amber-500/30'
-                  : 'text-gray-400 hover:bg-gray-800 hover:text-amber-400'
-              }`}
-              title={cutMode ? 'Mode Découpage Actif (Cliquez une bougie)' : 'Découper le graphique (Mode Cut)'}
-            >
-              <Scissors className="h-4 w-4 sm:h-5 sm:w-5" />
-            </button>
-
-            {/* Play / Pause */}
-            <button
-              onClick={() => setIsPlaying(!isPlaying)}
-              className={`p-2 sm:p-2.5 rounded-xl transition ${
-                isPlaying
-                  ? 'bg-rose-600 text-white shadow-lg shadow-rose-600/30'
-                  : 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/30'
-              }`}
-              title={isPlaying ? 'Pause Replay' : 'Lancer le Replay automatique'}
-            >
-              {isPlaying ? <Pause className="h-4 w-4 sm:h-5 sm:w-5" /> : <Play className="h-4 w-4 sm:h-5 sm:w-5" />}
-            </button>
-
-            {/* Step Forward (Avancer d'une bougie) */}
-            <button
-              onClick={stepForward}
-              className="p-1.5 sm:p-2 rounded-lg text-gray-400 hover:bg-gray-800 hover:text-white transition"
-              title="Avancer d'une bougie (Step Forward)"
-            >
-              <SkipForward className="h-4 w-4" />
-            </button>
-
-            {/* Step Backward (Reculer) */}
-            <button
-              onClick={stepBackward}
-              className="p-1.5 sm:p-2 rounded-lg text-gray-400 hover:bg-gray-800 hover:text-white transition"
-              title="Reculer d'une bougie (Step Backward)"
-            >
-              <SkipBack className="h-4 w-4" />
-            </button>
-
-            {/* Speed Selector (Dropdown/Popup) */}
-            <button
-              onClick={() => setActiveDrawer(activeDrawer === 'speed' ? null : 'speed')}
-              className="p-1.5 sm:p-2 rounded-lg text-gray-400 hover:bg-gray-800 hover:text-white transition flex flex-col items-center"
-              title="Vitesse du replay"
-            >
-              <Clock className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-              <span className="text-[9px] font-black">{playbackSpeed}x</span>
-            </button>
-
-            {/* Recommencer au début du Replay */}
-            <button
-              onClick={handleRestartReplay}
-              className="p-1.5 sm:p-2 rounded-lg text-gray-400 hover:bg-gray-800 hover:text-amber-400 transition"
-              title="Revenir au point de départ du Replay"
-            >
-              <RotateCcw className="h-4 w-4" />
-            </button>
-
-            {/* Réinitialiser le Replay (Annuler le Cut et rétablir toutes les bougies) */}
-            <button
-              onClick={handleResetReplay}
-              className={`p-1.5 sm:p-2 rounded-lg transition ${
-                cutIndex > 0 || replayIndex < allCandles.length
-                  ? 'text-cyan-400 hover:bg-cyan-950/40 hover:text-cyan-300'
-                  : 'text-gray-600 hover:text-gray-400'
-              }`}
-              title="Réinitialiser le graphique (Annuler le cut et rétablir tout l'historique)"
-            >
-              <RefreshCw className="h-4 w-4" />
-            </button>
-          </div>
-        </aside>
+        <TradingViewLeftSidebar
+          activeTool={activeDrawingTool}
+          cursorMode={cursorMode}
+          onSelectCursor={(c) => {
+            setCursorMode(c);
+            if (c === 'eraser') toast('Mode Gomme : cliquez sur un dessin pour le supprimer', { icon: '🧹' });
+          }}
+          onSelectTool={(toolId, label) => {
+            if (toolId === 'none') {
+              setActiveDrawingTool('none');
+              setPendingPoints([]);
+              return;
+            }
+            if (toolId === 'zoom') {
+              if (chartInstanceRef.current) {
+                try {
+                  const r = chartInstanceRef.current.timeScale().getVisibleLogicalRange();
+                  if (r) {
+                    const span = (r.to - r.from) * 0.3;
+                    chartInstanceRef.current.timeScale().setVisibleLogicalRange({
+                      from: r.from + span / 2,
+                      to: r.to - span / 2,
+                    });
+                  }
+                } catch {}
+              }
+              return;
+            }
+            // Map TradingView tool IDs to Backtesting's drawing renderer + generic fallback
+            const mappedTool =
+              toolId === 'long_position'
+                ? 'long'
+                : toolId === 'short_position'
+                ? 'short'
+                : toolId === 'measure' || toolId === 'price_range' || toolId === 'date_range' || toolId === 'date_price_range'
+                ? 'ruler'
+                : toolId;
+            setActiveDrawingTool(mappedTool);
+            setPendingPoints([]);
+            toast(`Outil actif : ${label || toolId}. Cliquez sur le graphique pour tracer.`, { icon: '✏️' });
+          }}
+          onSelectEmojiOrSticker={(val, kind, label) => {
+            const dp = getDecimals(currentPrice);
+            const curTime = currentCandle?.time || Math.floor(Date.now() / 1000);
+            setDrawings((prev) => [
+              ...prev,
+              {
+                id: Date.now().toString(36),
+                type: 'text',
+                price: Number(currentPrice.toFixed(dp)),
+                time: curTime,
+                color: '#facc15',
+                label: label ? `${val} ${label}` : val,
+              },
+            ]);
+            toast.success(`${kind === 'sticker' ? 'Sticker' : kind === 'icon' ? 'Icône' : 'Emoji'} ajouté sur le graphique !`);
+          }}
+          magnetMode={magnetMode}
+          onChangeMagnetMode={(m) => {
+            setMagnetMode(m);
+            toast.success(`Aimant : ${m}`);
+          }}
+          keepDrawing={keepDrawing}
+          onToggleKeepDrawing={() => setKeepDrawing((v) => !v)}
+          lockState={lockState}
+          onChangeLockState={setLockState}
+          hideState={hideState}
+          onChangeHideState={setHideState}
+          drawingsCount={drawings.length}
+          indicatorsCount={[showEMA9, showEMA21, showEMA50, showEMA200, showSMA20, showSMA50, showBollinger].filter(Boolean).length}
+          onRemoveDrawings={() => {
+            setDrawings([]);
+            toast.success('Tous les dessins supprimés');
+          }}
+          onRemoveIndicators={() => {
+            setShowEMA9(false);
+            setShowEMA21(false);
+            setShowEMA50(false);
+            setShowEMA200(false);
+            setShowSMA20(false);
+            setShowSMA50(false);
+            setShowBollinger(false);
+            toast.success('Tous les indicateurs supprimés');
+          }}
+          onRemoveAll={() => {
+            setDrawings([]);
+            setShowEMA9(false);
+            setShowEMA21(false);
+            setShowEMA50(false);
+            setShowEMA200(false);
+            setShowSMA20(false);
+            setShowSMA50(false);
+            setShowBollinger(false);
+            toast.success('Dessins et indicateurs supprimés');
+          }}
+          alwaysRemoveDrawings={alwaysRemoveDrawings}
+          onToggleAlwaysRemove={() => setAlwaysRemoveDrawings((v) => !v)}
+          onAiRange={() => toast('AI Range : cliquez deux points pour détecter la plage IA', { icon: '✨' })}
+          topSlot={
+            <>
+              <button
+                onClick={() => setActiveDrawer(activeDrawer === 'order' ? null : 'order')}
+                className={`p-1.5 rounded-lg transition ${
+                  activeDrawer === 'order' ? 'bg-blue-600 text-white' : 'text-slate-300 hover:bg-[#161f38] hover:text-blue-400'
+                }`}
+                title="Passer un Ordre"
+              >
+                <PlusCircle className="h-4 w-4" />
+              </button>
+              <button
+                onClick={() => setActiveDrawer(activeDrawer === 'positions' ? null : 'positions')}
+                className={`p-1.5 rounded-lg transition relative ${
+                  activeDrawer === 'positions' ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:bg-[#161f38] hover:text-emerald-400'
+                }`}
+                title="Positions en cours"
+              >
+                <Briefcase className="h-4 w-4" />
+                {activePositions.length > 0 && (
+                  <span className="absolute -top-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full bg-emerald-500 text-[9px] font-black text-black">
+                    {activePositions.length}
+                  </span>
+                )}
+              </button>
+              <button
+                onClick={() => setActiveDrawer(activeDrawer === 'history' ? null : 'history')}
+                className={`p-1.5 rounded-lg transition ${
+                  activeDrawer === 'history' ? 'bg-purple-600 text-white' : 'text-slate-300 hover:bg-[#161f38] hover:text-purple-400'
+                }`}
+                title="Historique des trades"
+              >
+                <HistoryIcon className="h-4 w-4" />
+              </button>
+            </>
+          }
+        />
 
         {/* CENTRAL CHART CANVAS: Stretches 100% full width and height */}
         <div className="flex-1 relative h-full w-full bg-[#090d16] overflow-hidden">
+          {/* Floating Bottom Bar Replay Controls (TradingView Replay Bar) */}
+          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 rounded-xl border border-[#26355c] bg-[#0f1629]/95 px-2.5 py-1.5 shadow-2xl backdrop-blur-md">
+            <button
+              onClick={() => {
+                setCutMode(!cutMode);
+                if (!cutMode) toast('Cliquez sur une bougie pour couper et démarrer le Replay.', { icon: '✂️' });
+              }}
+              className={`p-1.5 rounded-lg transition ${
+                cutMode ? 'bg-amber-500 text-black font-black animate-pulse' : 'text-gray-300 hover:bg-gray-800'
+              }`}
+              title="Couper le graphique (Select bar)"
+            >
+              <Scissors className="h-3.5 w-3.5" />
+            </button>
+            <button
+              onClick={stepBackward}
+              className="p-1.5 rounded-lg text-gray-300 hover:bg-gray-800 hover:text-white transition"
+              title="Reculer d'une bougie"
+            >
+              <SkipBack className="h-3.5 w-3.5" />
+            </button>
+            <button
+              onClick={() => setIsPlaying(!isPlaying)}
+              className={`p-1.5 rounded-lg transition ${
+                isPlaying ? 'bg-rose-600 text-white' : 'bg-emerald-600 text-white'
+              }`}
+              title={isPlaying ? 'Pause Replay' : 'Play Replay'}
+            >
+              {isPlaying ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
+            </button>
+            <button
+              onClick={stepForward}
+              className="p-1.5 rounded-lg text-gray-300 hover:bg-gray-800 hover:text-white transition"
+              title="Avancer d'une bougie"
+            >
+              <SkipForward className="h-3.5 w-3.5" />
+            </button>
+            <button
+              onClick={() => setActiveDrawer(activeDrawer === 'speed' ? null : 'speed')}
+              className="px-2 py-1 rounded-lg text-[11px] font-black text-gray-200 hover:bg-gray-800 transition"
+              title="Vitesse du Replay"
+            >
+              {playbackSpeed}x
+            </button>
+            <button
+              onClick={handleRestartReplay}
+              className="p-1.5 rounded-lg text-gray-300 hover:bg-gray-800 hover:text-amber-400 transition"
+              title="Revenir au point de départ"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+            </button>
+            <button
+              onClick={handleResetReplay}
+              className="p-1.5 rounded-lg text-cyan-400 hover:bg-cyan-950/40 transition"
+              title="Rétablir tout l'historique"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+            </button>
+          </div>
           <style>{`
             #tv-attr-logo, a[href*="tradingview"], [class*="watermark"], [class*="tradingview"] {
               display: none !important;

@@ -36,6 +36,8 @@ import {
   getDecimals,
 } from '../../utils/candleSanitizer.js';
 import TradingViewNavbar from '../chart/TradingViewNavbar.jsx';
+import TradingViewLeftSidebar from '../chart/TradingViewLeftSidebar.jsx';
+import ChartDrawingOverlay from '../chart/ChartDrawingOverlay.jsx';
 import { DEFAULT_TV_SETTINGS } from '../chart/tradingViewConstants.js';
 
 const POPULAR_SYMBOLS = [
@@ -127,6 +129,15 @@ export default function LiveChart({
   const [tvAlerts, setTvAlerts] = useState([]);
   const [activeIndicators, setActiveIndicators] = useState({});
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [activeDrawingTool, setActiveDrawingTool] = useState('none');
+  const [cursorMode, setCursorMode] = useState('cross');
+  const [pendingSticker, setPendingSticker] = useState(null);
+  const [drawings, setDrawings] = useState([]);
+  const [magnetMode, setMagnetMode] = useState('off');
+  const [keepDrawing, setKeepDrawing] = useState(false);
+  const [lockState, setLockState] = useState({ drawings: false, indicators: false });
+  const [hideState, setHideState] = useState({ drawings: false, indicators: false, positions: false });
+  const [alwaysRemoveDrawings, setAlwaysRemoveDrawings] = useState(false);
   const [tvSettings, setTvSettings] = useState(() => {
     try {
       const saved = localStorage.getItem('tv_chart_settings_live');
@@ -779,8 +790,77 @@ export default function LiveChart({
         </div>
       )}
 
-      {/* Canvas Area */}
-      <div className="relative min-h-[480px] w-full bg-[#090d16]">
+      {/* Canvas Area with TradingView Left Sidebar */}
+      <div className="flex w-full bg-[#090d16]">
+        <TradingViewLeftSidebar
+          activeTool={activeDrawingTool}
+          cursorMode={cursorMode}
+          onSelectCursor={(c) => {
+            setCursorMode(c);
+            setPendingSticker(null);
+            if (c === 'eraser') toast('Mode Gomme : cliquez sur un dessin pour le supprimer', { icon: '🧹' });
+          }}
+          onSelectTool={(toolId, label) => {
+            setPendingSticker(null);
+            setActiveDrawingTool(toolId);
+            if (toolId !== 'none') {
+              toast(`Outil actif : ${label || toolId}`, { icon: '✏️' });
+            }
+          }}
+          onSelectEmojiOrSticker={(val, kind) => {
+            setActiveDrawingTool('sticker');
+            setPendingSticker(val);
+            toast(`Cliquez sur le graphique pour placer votre ${kind}`, { icon: val });
+          }}
+          magnetMode={magnetMode}
+          onChangeMagnetMode={(m) => {
+            setMagnetMode(m);
+            toast.success(`Aimant : ${m}`);
+          }}
+          keepDrawing={keepDrawing}
+          onToggleKeepDrawing={() => setKeepDrawing((v) => !v)}
+          lockState={lockState}
+          onChangeLockState={setLockState}
+          hideState={hideState}
+          onChangeHideState={setHideState}
+          drawingsCount={drawings.length}
+          indicatorsCount={Object.values(activeIndicators).filter(Boolean).length}
+          onRemoveDrawings={() => {
+            setDrawings([]);
+            toast.success('Dessins supprimés');
+          }}
+          onRemoveIndicators={() => {
+            setActiveIndicators({});
+            toast.success('Indicateurs supprimés');
+          }}
+          onRemoveAll={() => {
+            setDrawings([]);
+            setActiveIndicators({});
+            toast.success('Dessins et indicateurs supprimés');
+          }}
+          alwaysRemoveDrawings={alwaysRemoveDrawings}
+          onToggleAlwaysRemove={() => setAlwaysRemoveDrawings((v) => !v)}
+          onAiRange={() => toast('AI Range : cliquez deux points sur le graphique', { icon: '✨' })}
+        />
+        <div className="relative flex-1 min-h-[480px] w-full bg-[#090d16]">
+          <ChartDrawingOverlay
+            chartRef={chartRef}
+            seriesRef={seriesRef}
+            candles={candles}
+            activeTool={activeDrawingTool}
+            cursorMode={cursorMode}
+            pendingSticker={pendingSticker}
+            drawings={drawings}
+            setDrawings={setDrawings}
+            hidden={hideState.drawings}
+            locked={lockState.drawings}
+            keepDrawing={keepDrawing}
+            magnetMode={magnetMode}
+            onToolFinished={() => {
+              setActiveDrawingTool('none');
+              setPendingSticker(null);
+            }}
+          />
         {loading && (
           <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/60 backdrop-blur-sm">
             <Spinner />
@@ -848,6 +928,7 @@ export default function LiveChart({
         )}
 
         <div ref={chartContainerRef} className="h-[480px] w-full" />
+        </div>
       </div>
 
       {/* Bottom Confluences Footer */}
