@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState, useMemo, useCallback } from 'react';
+import toast from 'react-hot-toast';
 import {
   createChart,
   CandlestickSeries,
+  BarSeries,
+  LineSeries,
+  AreaSeries,
+  BaselineSeries,
+  HistogramSeries,
   ColorType,
   CrosshairMode,
   LineStyle,
@@ -29,6 +35,8 @@ import {
   computeStrategicOverlay,
   getDecimals,
 } from '../../utils/candleSanitizer.js';
+import TradingViewNavbar from '../chart/TradingViewNavbar.jsx';
+import { DEFAULT_TV_SETTINGS } from '../chart/tradingViewConstants.js';
 
 const POPULAR_SYMBOLS = [
   'EUR/USD',
@@ -113,11 +121,80 @@ export default function LiveChart({
   const [autoTrace, setAutoTrace] = useState(true);
   const [labelMode, setLabelMode] = useState('clean'); // 'clean' | 'minimal' | 'full'
   const [zoneBoxes, setZoneBoxes] = useState({ supply: null, demand: null });
+  const [chartType, setChartType] = useState('candlestick');
+  const [activeProvider, setActiveProvider] = useState('OANDA');
+  const [activeBroker, setActiveBroker] = useState('aiscanner_paper');
+  const [tvAlerts, setTvAlerts] = useState([]);
+  const [activeIndicators, setActiveIndicators] = useState({});
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [tvSettings, setTvSettings] = useState(() => {
+    try {
+      const saved = localStorage.getItem('tv_chart_settings_live');
+      return saved ? JSON.parse(saved) : DEFAULT_TV_SETTINGS;
+    } catch {
+      return DEFAULT_TV_SETTINGS;
+    }
+  });
 
+  const chartWrapperRef = useRef(null);
   const chartContainerRef = useRef(null);
   const chartRef = useRef(null);
   const seriesRef = useRef(null);
   const linesRef = useRef([]);
+
+  const handleApplyTvSettings = useCallback((next) => {
+    setTvSettings(next);
+    localStorage.setItem('tv_chart_settings_live', JSON.stringify(next));
+    if (chartRef.current && next?.canvas) {
+      try {
+        chartRef.current.applyOptions({
+          layout: {
+            background: { type: ColorType.Solid, color: next.canvas.backgroundColor || '#090d16' },
+            textColor: next.canvas.scalesTextColor || '#94a3b8',
+            fontSize: Number(next.canvas.scalesTextSize) || 12,
+          },
+          grid: {
+            vertLines: {
+              visible: Boolean(next.canvas.verticalGridLines),
+              color: next.canvas.verticalGridColor || 'rgba(30, 41, 59, 0.4)',
+            },
+            horzLines: {
+              visible: Boolean(next.canvas.horizontalGridLines),
+              color: next.canvas.horizontalGridColor || 'rgba(30, 41, 59, 0.4)',
+            },
+          },
+        });
+      } catch {}
+    }
+    toast.success('Paramètres TradingView appliqués');
+  }, []);
+
+  const handleToggleFullscreen = useCallback(() => {
+    if (!chartWrapperRef.current) return;
+    if (!document.fullscreenElement) {
+      chartWrapperRef.current.requestFullscreen?.().catch(() => {});
+      setIsFullscreen(true);
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+      setIsFullscreen(false);
+    }
+  }, []);
+
+  const handleTakeSnapshot = useCallback(() => {
+    try {
+      if (chartRef.current && typeof chartRef.current.takeScreenshot === 'function') {
+        const canvas = chartRef.current.takeScreenshot();
+        const url = canvas.toDataURL('image/png');
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `aiscanner_${activeSymbol.replace('/', '')}_${activeTf}_snapshot.png`;
+        a.click();
+        toast.success('Snapshot PNG téléchargé !');
+        return;
+      }
+    } catch {}
+    toast.error('Impossible de capturer le graphique');
+  }, [activeSymbol, activeTf]);
 
   // Helper for de-cluttering chart labels without removing them
   const getLineTitle = useCallback(
@@ -312,11 +389,80 @@ export default function LiveChart({
     }
   }, []);
 
+  // Update series type / colors when chartType or tvSettings.symbol changes
+  useEffect(() => {
+    if (!chartRef.current) return;
+    const chart = chartRef.current;
+    if (seriesRef.current) {
+      clearChartLines();
+      try {
+        chart.removeSeries(seriesRef.current);
+      } catch {}
+    }
+    const upC = tvSettings?.symbol?.bodyUpColor || '#10b981';
+    const downC = tvSettings?.symbol?.bodyDownColor || '#ef4444';
+    const wickUp = tvSettings?.symbol?.wickUpColor || upC;
+    const wickDown = tvSettings?.symbol?.wickDownColor || downC;
+    let s;
+    if (chartType === 'hollow_candles') {
+      s = chart.addSeries(CandlestickSeries, {
+        upColor: 'transparent',
+        downColor: downC,
+        borderVisible: true,
+        borderUpColor: upC,
+        borderDownColor: downC,
+        wickUpColor: wickUp,
+        wickDownColor: wickDown,
+      });
+    } else if (chartType === 'bar' || chartType === 'high_low') {
+      s = chart.addSeries(BarSeries, { upColor: upC, downColor: downC });
+    } else if (chartType === 'line' || chartType === 'line_markers' || chartType === 'step_line') {
+      s = chart.addSeries(LineSeries, {
+        color: '#2563eb',
+        lineWidth: 2,
+        lineType: chartType === 'step_line' ? 1 : 0,
+        pointMarkersVisible: chartType === 'line_markers',
+      });
+    } else if (chartType === 'baseline') {
+      const baseVal = candles.length > 0 ? candles[0].close : 1;
+      s = chart.addSeries(BaselineSeries, {
+        baseValue: { type: 'price', price: baseVal },
+        topLineColor: upC,
+        bottomLineColor: downC,
+      });
+    } else if (chartType === 'columns') {
+      s = chart.addSeries(HistogramSeries, { color: '#2563eb' });
+    } else if (chartType === 'area' || chartType === 'hlc_area') {
+      s = chart.addSeries(AreaSeries, {
+        topColor: 'rgba(37, 99, 235, 0.4)',
+        bottomColor: 'rgba(37, 99, 235, 0.0)',
+        lineColor: '#2563eb',
+        lineWidth: 2,
+      });
+    } else {
+      s = chart.addSeries(CandlestickSeries, {
+        upColor: upC,
+        downColor: downC,
+        borderVisible: false,
+        wickUpColor: wickUp,
+        wickDownColor: wickDown,
+      });
+    }
+    seriesRef.current = s;
+    if (candles.length > 0) {
+      const isLineLike = ['line', 'line_markers', 'step_line', 'area', 'hlc_area', 'baseline', 'columns'].includes(chartType);
+      s.setData(isLineLike ? candles.map((c) => ({ time: c.time, value: c.close })) : candles);
+    }
+  }, [chartType, tvSettings?.symbol]);
+
   // Update candle data & plot strategic lines
   useEffect(() => {
     if (!seriesRef.current || candles.length === 0) return;
 
-    seriesRef.current.setData(candles);
+    const isLineLike = ['line', 'line_markers', 'step_line', 'area', 'hlc_area', 'baseline', 'columns'].includes(chartType);
+    seriesRef.current.setData(
+      isLineLike ? candles.map((c) => ({ time: c.time, value: c.close })) : candles
+    );
     if (chartRef.current) {
       try {
         chartRef.current.timeScale().fitContent();
@@ -529,98 +675,69 @@ export default function LiveChart({
   const lastBar = candles[candles.length - 1];
 
   return (
-    <div className="card overflow-hidden p-0 border border-gray-200 dark:border-gray-800 shadow-md">
-      {/* Top Header Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 dark:border-gray-800 bg-gray-50/80 dark:bg-gray-900/80 px-4 py-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2">
-            <Activity className="h-4 w-4 text-brand-500 animate-pulse" />
-            <h4 className="text-sm font-bold text-gray-900 dark:text-white">
-              Graphique Temps Réel · Synchronisé Stratégie
-            </h4>
-          </div>
-
-          {/* Symbol Selector */}
-          <select
-            value={activeSymbol}
-            onChange={(e) => setActiveSymbol(e.target.value)}
-            className="rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 px-2.5 py-1 text-xs font-bold text-brand-600 dark:text-brand-400 focus:outline-none focus:ring-1 focus:ring-brand-500"
-          >
-            {POPULAR_SYMBOLS.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-            {!POPULAR_SYMBOLS.includes(activeSymbol) && (
-              <option value={activeSymbol}>{activeSymbol}</option>
+    <div ref={chartWrapperRef} className="card overflow-hidden p-0 border border-gray-200 dark:border-gray-800 shadow-md">
+      {/* TradingView Top Navbar (Chart Mode: NO Replay & NO Undo/Redo) */}
+      <TradingViewNavbar
+        mode="chart"
+        symbol={activeSymbol}
+        provider={activeProvider}
+        onSelectSymbol={(sym, prov) => {
+          const formatted = sym.length === 6 && !sym.includes('/') ? `${sym.slice(0, 3)}/${sym.slice(3)}` : sym;
+          setActiveSymbol(formatted);
+          if (prov) setActiveProvider(prov);
+        }}
+        timeframe={activeTf}
+        onSelectTimeframe={(tf) => setActiveTf(normalizeTimeframe(tf))}
+        chartType={chartType}
+        onSelectChartType={(ct) => setChartType(ct)}
+        activeIndicators={activeIndicators}
+        onToggleIndicator={(indId) => {
+          setActiveIndicators((prev) => ({ ...prev, [indId]: !prev[indId] }));
+          toast.success(`Indicateur "${indId}" mis à jour`);
+        }}
+        onApplyIndicatorTemplate={(tpl) => setActiveIndicators(tpl || {})}
+        alerts={tvAlerts}
+        onCreateAlert={(al) => setTvAlerts((prev) => [al, ...prev])}
+        onDeleteAlert={(id) => setTvAlerts((prev) => prev.filter((x) => x.id !== id))}
+        tvSettings={tvSettings}
+        onApplySettings={handleApplyTvSettings}
+        isFullscreen={isFullscreen}
+        onToggleFullscreen={handleToggleFullscreen}
+        onTakeSnapshot={handleTakeSnapshot}
+        candles={candles}
+        currentPrice={lastBar?.close || 0}
+        activeBroker={activeBroker}
+        onSelectBroker={(id) => setActiveBroker(id)}
+        rightSlot={
+          <div className="hidden md:flex items-center gap-1.5">
+            {refreshing && <RefreshCw className="h-3.5 w-3.5 animate-spin text-brand-500" />}
+            {isRealFeed ? (
+              <Badge tone="green">
+                <Zap className="h-3 w-3" /> Live {feedSource}
+              </Badge>
+            ) : (
+              <Badge tone="yellow">Flux Continu</Badge>
             )}
-          </select>
-
-          {/* Timeframe Buttons */}
-          <div className="flex items-center gap-1">
-            {TIMEFRAMES.map((tf) => (
-              <button
-                key={tf.id}
-                onClick={() => setActiveTf(tf.id)}
-                className={`rounded-md px-2 py-0.5 text-xs font-bold transition ${
-                  activeTf === tf.id
-                    ? 'bg-brand-500 text-white'
-                    : 'bg-gray-100 dark:bg-gray-800 text-gray-500 hover:bg-gray-200 dark:hover:bg-gray-700'
-                }`}
-              >
-                {tf.label}
-              </button>
-            ))}
+            <button
+              type="button"
+              onClick={() => setLabelMode((m) => (m === 'clean' ? 'minimal' : m === 'minimal' ? 'full' : 'clean'))}
+              className="flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold bg-gray-800 text-gray-300 border border-gray-700 hover:bg-gray-700"
+            >
+              <Layers className="h-3 w-3 text-brand-500" />
+              <span>{labelMode === 'clean' ? 'Épuré' : labelMode === 'minimal' ? 'Axe seul' : 'Complet'}</span>
+            </button>
+            <button
+              onClick={() => setAutoTrace(!autoTrace)}
+              className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold transition ${
+                autoTrace ? 'bg-emerald-600 text-white' : 'bg-gray-800 text-gray-400'
+              }`}
+            >
+              <Sparkles className="h-3 w-3" />
+              <span>{autoTrace ? 'Tracage' : 'Masqué'}</span>
+            </button>
           </div>
-
-          {lastBar && (
-            <span className="font-mono text-xs font-bold text-gray-700 dark:text-gray-200">
-              {lastBar.close}
-            </span>
-          )}
-        </div>
-
-        <div className="flex items-center gap-2">
-          {refreshing && <RefreshCw className="h-3.5 w-3.5 animate-spin text-brand-500" />}
-
-          {isRealFeed ? (
-            <Badge tone="green">
-              <Zap className="h-3 w-3" /> Live {feedSource}
-            </Badge>
-          ) : (
-            <Badge tone="yellow">Flux Continu</Badge>
-          )}
-
-          {/* Label Density Control: Clean / Minimalist / Full */}
-          <button
-            type="button"
-            onClick={() => setLabelMode((m) => (m === 'clean' ? 'minimal' : m === 'minimal' ? 'full' : 'clean'))}
-            title="Ajuster l'affichage des écrits sur le graphique pour une clarté optimale"
-            className="flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold transition bg-gray-100 hover:bg-gray-200 dark:bg-gray-800 dark:hover:bg-gray-700 text-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-700"
-          >
-            <Layers className="h-3.5 w-3.5 text-brand-500" />
-            <span>
-              {labelMode === 'clean'
-                ? 'Écrits Épurés (Clarté)'
-                : labelMode === 'minimal'
-                ? 'Sans Texte (Axe seul)'
-                : 'Texte Complet'}
-            </span>
-          </button>
-
-          <button
-            onClick={() => setAutoTrace(!autoTrace)}
-            className={`flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold transition ${
-              autoTrace
-                ? 'bg-emerald-600 text-white shadow-sm'
-                : 'bg-gray-200 dark:bg-gray-800 text-gray-600 dark:text-gray-400'
-            }`}
-          >
-            <Sparkles className="h-3.5 w-3.5" />
-            <span>{autoTrace ? 'Tracage Actif' : 'Tracage Masqué'}</span>
-          </button>
-        </div>
-      </div>
+        }
+      />
 
       {/* Strategic Status Bar */}
       {strategicOverlay && (

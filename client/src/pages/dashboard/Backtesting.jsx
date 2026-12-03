@@ -6,6 +6,8 @@ import {
   BarSeries,
   LineSeries,
   AreaSeries,
+  BaselineSeries,
+  HistogramSeries,
   createSeriesMarkers,
   ColorType,
   CrosshairMode,
@@ -64,6 +66,8 @@ import { marketApi } from '../../services/endpoints.js';
 import { formatPrice } from '../../utils/format.js';
 import { sanitizeCandles, generateRealisticCandles, getDecimals } from '../../utils/candleSanitizer.js';
 import { useLanguage } from '../../context/LanguageContext.jsx';
+import TradingViewNavbar from '../../components/chart/TradingViewNavbar.jsx';
+import { DEFAULT_TV_SETTINGS } from '../../components/chart/tradingViewConstants.js';
 
 const INITIAL_CAPITAL = 10000;
 
@@ -408,6 +412,85 @@ export default function Backtesting() {
   const [showSMA20, setShowSMA20] = useState(false);
   const [showSMA50, setShowSMA50] = useState(false);
   const [showBollinger, setShowBollinger] = useState(false);
+  const [activeProvider, setActiveProvider] = useState('ICE');
+  const [activeBroker, setActiveBroker] = useState('aiscanner_paper');
+  const [tvAlerts, setTvAlerts] = useState([]);
+  const [redoDrawings, setRedoDrawings] = useState([]);
+  const [tvSettings, setTvSettings] = useState(() => {
+    try {
+      const saved = localStorage.getItem('tv_chart_settings_backtest');
+      return saved ? JSON.parse(saved) : DEFAULT_TV_SETTINGS;
+    } catch {
+      return DEFAULT_TV_SETTINGS;
+    }
+  });
+
+  const handleApplyTvSettings = useCallback((nextSettings) => {
+    setTvSettings(nextSettings);
+    localStorage.setItem('tv_chart_settings_backtest', JSON.stringify(nextSettings));
+    if (nextSettings?.symbol) {
+      setUpColor(nextSettings.symbol.bodyUpColor || '#089981');
+      setDownColor(nextSettings.symbol.bodyDownColor || '#f23645');
+      setWickUpColor(nextSettings.symbol.wickUpColor || '#089981');
+      setWickDownColor(nextSettings.symbol.wickDownColor || '#f23645');
+    }
+    if (nextSettings?.canvas) {
+      setChartBg(nextSettings.canvas.backgroundColor || '#090d16');
+      setShowGrid(
+        Boolean(nextSettings.canvas.verticalGridLines || nextSettings.canvas.horizontalGridLines)
+      );
+      setGridColor(nextSettings.canvas.verticalGridColor || 'rgba(30, 41, 59, 0.4)');
+      if (chartInstanceRef.current) {
+        try {
+          chartInstanceRef.current.applyOptions({
+            layout: {
+              background: { type: ColorType.Solid, color: nextSettings.canvas.backgroundColor || '#090d16' },
+              textColor: nextSettings.canvas.scalesTextColor || '#94a3b8',
+              fontSize: Number(nextSettings.canvas.scalesTextSize) || 12,
+            },
+            grid: {
+              vertLines: {
+                visible: Boolean(nextSettings.canvas.verticalGridLines),
+                color: nextSettings.canvas.verticalGridColor || '#1e293b',
+              },
+              horzLines: {
+                visible: Boolean(nextSettings.canvas.horizontalGridLines),
+                color: nextSettings.canvas.horizontalGridColor || '#1e293b',
+              },
+            },
+          });
+        } catch {}
+      }
+    }
+    toast.success('Paramètres TradingView appliqués');
+  }, []);
+
+  const handleTakeSnapshot = useCallback(() => {
+    try {
+      if (chartInstanceRef.current && typeof chartInstanceRef.current.takeScreenshot === 'function') {
+        const canvas = chartInstanceRef.current.takeScreenshot();
+        const url = canvas.toDataURL('image/png');
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `aiscanner_${selectedPair.symbol}_${timeframe}_snapshot.png`;
+        a.click();
+        toast.success('Snapshot PNG téléchargé !');
+        return;
+      }
+    } catch {}
+    toast.error('Impossible de capturer le graphique');
+  }, [selectedPair.symbol, timeframe]);
+
+  const handleToggleTvIndicator = useCallback((indId) => {
+    if (indId === 'ema9') setShowEMA9((v) => !v);
+    else if (indId === 'ema21') setShowEMA21((v) => !v);
+    else if (indId === 'ema50') setShowEMA50((v) => !v);
+    else if (indId === 'ema200') setShowEMA200((v) => !v);
+    else if (indId === 'sma20') setShowSMA20((v) => !v);
+    else if (indId === 'sma50') setShowSMA50((v) => !v);
+    else if (indId === 'bollinger') setShowBollinger((v) => !v);
+    else toast.success(`Indicateur "${indId}" activé sur le graphique`);
+  }, []);
 
   // TradingView Drawing Tools state (persisted across sessions & reloads)
   const [activeDrawingTool, setActiveDrawingTool] = useState('none');
@@ -1125,39 +1208,60 @@ export default function Backtesting() {
     }
 
     const baseDec = getDecimals(selectedPair.base);
+    const priceFmt = {
+      type: 'price',
+      precision: baseDec,
+      minMove: Math.pow(10, -baseDec),
+    };
+    const isLineLike = ['line', 'line_markers', 'step_line', 'area', 'hlc_area', 'baseline', 'columns'].includes(chartType);
     let series;
-    if (chartType === 'candlestick') {
+    if (chartType === 'candlestick' || chartType === 'volume_candles' || chartType === 'volume_footprint' || chartType === 'tpo' || chartType === 'session_vp') {
       series = chart.addSeries(CandlestickSeries, {
         upColor,
         downColor,
         borderVisible: false,
         wickUpColor: wickUpColor || upColor,
         wickDownColor: wickDownColor || downColor,
-        priceFormat: {
-          type: 'price',
-          precision: baseDec,
-          minMove: Math.pow(10, -baseDec),
-        },
+        priceFormat: priceFmt,
       });
-    } else if (chartType === 'bar') {
+    } else if (chartType === 'hollow_candles') {
+      series = chart.addSeries(CandlestickSeries, {
+        upColor: 'transparent',
+        downColor,
+        borderVisible: true,
+        borderUpColor: upColor,
+        borderDownColor: downColor,
+        wickUpColor: wickUpColor || upColor,
+        wickDownColor: wickDownColor || downColor,
+        priceFormat: priceFmt,
+      });
+    } else if (chartType === 'bar' || chartType === 'high_low') {
       series = chart.addSeries(BarSeries, {
         upColor,
         downColor,
-        priceFormat: {
-          type: 'price',
-          precision: baseDec,
-          minMove: Math.pow(10, -baseDec),
-        },
+        priceFormat: priceFmt,
       });
-    } else if (chartType === 'line') {
+    } else if (chartType === 'line' || chartType === 'line_markers' || chartType === 'step_line') {
       series = chart.addSeries(LineSeries, {
         color: '#2563eb',
         lineWidth: 2,
-        priceFormat: {
-          type: 'price',
-          precision: baseDec,
-          minMove: Math.pow(10, -baseDec),
-        },
+        lineType: chartType === 'step_line' ? 1 : 0,
+        pointMarkersVisible: chartType === 'line_markers',
+        priceFormat: priceFmt,
+      });
+    } else if (chartType === 'baseline') {
+      const visibleRef = allCandlesRef.current.slice(0, replayIndexRef.current);
+      const baseVal = visibleRef.length > 0 ? visibleRef[0].close : selectedPair.base;
+      series = chart.addSeries(BaselineSeries, {
+        baseValue: { type: 'price', price: baseVal },
+        topLineColor: upColor,
+        bottomLineColor: downColor,
+        priceFormat: priceFmt,
+      });
+    } else if (chartType === 'columns') {
+      series = chart.addSeries(HistogramSeries, {
+        color: '#2563eb',
+        priceFormat: priceFmt,
       });
     } else {
       series = chart.addSeries(AreaSeries, {
@@ -1165,18 +1269,14 @@ export default function Backtesting() {
         bottomColor: 'rgba(37, 99, 235, 0.0)',
         lineColor: '#2563eb',
         lineWidth: 2,
-        priceFormat: {
-          type: 'price',
-          precision: baseDec,
-          minMove: Math.pow(10, -baseDec),
-        },
+        priceFormat: priceFmt,
       });
     }
     mainSeriesRef.current = series;
 
     const visibleData = allCandlesRef.current.slice(0, replayIndexRef.current);
     if (visibleData.length > 0) {
-      if (chartType === 'line' || chartType === 'area') {
+      if (isLineLike) {
         series.setData(visibleData.map((c) => ({ time: c.time, value: c.close })));
       } else {
         series.setData(visibleData);
@@ -2080,230 +2180,120 @@ export default function Backtesting() {
       ref={chartWrapperRef}
       className="flex flex-col h-[calc(100vh-65px)] w-full bg-[#090d16] text-gray-200 select-none overflow-hidden"
     >
-      {/* 1. TOP NAVBAR: Pairs, Timeframes, Period (Dates), Candle Style, Indicators, Solde, Équité & Reset (Mobile swipe scroll) */}
-      <div className="flex items-center justify-between border-b border-gray-800 bg-[#0d1322] px-2 sm:px-3 py-1.5 gap-2 text-xs overflow-x-auto scrollbar-none select-none">
-        {/* Left: Category + Symbol + Timeframes + Period + Candle Style + Indicators */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {/* Category Dropdown */}
-          <select
-            value={selectedCategory}
-            onChange={(e) => {
-              const cat = e.target.value;
-              setSelectedCategory(cat);
-              const first = ALL_PAIRS.find((p) => p.category === cat) || ALL_PAIRS[0];
-              setSelectedPair(first);
-            }}
-            className="rounded-lg border border-gray-700 bg-gray-800/90 px-2 py-1 text-xs font-bold text-gray-200 focus:outline-none focus:ring-1 focus:ring-brand-500"
-            title="Catégorie d'actif"
-          >
-            {ASSET_CATEGORIES.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.labelFr}
-              </option>
-            ))}
-          </select>
-
-          {/* Pair Selector with Grouping for Forex Majors, Minors, Exotics */}
-          <select
-            value={selectedPair.symbol}
-            onChange={(e) => {
-              const p = ALL_PAIRS.find((x) => x.symbol === e.target.value);
-              if (p) setSelectedPair(p);
-            }}
-            className="rounded-lg border border-brand-500/50 bg-brand-500/10 px-2.5 py-1 text-xs font-black text-brand-400 focus:outline-none focus:ring-1 focus:ring-brand-500"
-            title="Sélectionner l'actif"
-          >
-            {selectedCategory === 'forex' ? (
-              <>
-                <optgroup label="Forex · Paires Majeures" className="bg-gray-900 text-brand-400 font-bold">
-                  {filteredPairs
-                    .filter((p) => p.subgroup === 'Majeures')
-                    .map((p) => (
-                      <option key={p.symbol} value={p.symbol} className="bg-gray-900 text-white font-medium">
-                        {p.label}
-                      </option>
-                    ))}
-                </optgroup>
-                <optgroup label="Forex · Paires Mineures (Crosses)" className="bg-gray-900 text-brand-400 font-bold">
-                  {filteredPairs
-                    .filter((p) => p.subgroup === 'Mineures (Crosses)')
-                    .map((p) => (
-                      <option key={p.symbol} value={p.symbol} className="bg-gray-900 text-white font-medium">
-                        {p.label}
-                      </option>
-                    ))}
-                </optgroup>
-                <optgroup label="Forex · Paires Exotiques" className="bg-gray-900 text-brand-400 font-bold">
-                  {filteredPairs
-                    .filter((p) => p.subgroup === 'Exotiques')
-                    .map((p) => (
-                      <option key={p.symbol} value={p.symbol} className="bg-gray-900 text-white font-medium">
-                        {p.label}
-                      </option>
-                    ))}
-                </optgroup>
-              </>
-            ) : (
-              filteredPairs.map((p) => (
-                <option key={p.symbol} value={p.symbol} className="bg-gray-900 text-white font-medium">
-                  {p.label}
-                </option>
-              ))
-            )}
-          </select>
-
-          <span className="font-mono font-bold text-white px-1">
-            {formatPrice(currentPrice)}
-          </span>
-
-          <div className="h-4 w-[1px] bg-gray-800" />
-
-          {/* Quick Timeframes */}
-          <div className="hidden sm:flex items-center gap-1">
-            {QUICK_TIMEFRAMES.map((tf) => (
-              <button
-                key={tf}
-                onClick={() => handleTimeframeChange(tf)}
-                className={`rounded px-1.5 py-0.5 text-xs font-bold transition ${
-                  timeframe === tf
-                    ? 'bg-brand-500 text-white'
-                    : 'text-gray-400 hover:bg-gray-800 hover:text-white'
-                }`}
-              >
-                {tf}
-              </button>
-            ))}
-          </div>
-
-          {/* All Timeframes Dropdown (M2, M3, M45, H2, H3, 3M, 6M, 12M etc.) */}
-          <select
-            value={timeframe}
-            onChange={(e) => handleTimeframeChange(e.target.value)}
-            className="rounded border border-gray-800 bg-gray-900 px-1.5 py-0.5 text-xs font-bold text-gray-300 hover:text-white focus:outline-none"
-            title="Toutes les unités de temps (M2, M3, M30, M45, H2, H3, 3 mois, 6 mois, 12 mois)"
-          >
-            <option value={timeframe}>TF: {timeframe}</option>
-            <optgroup label="Minutes">
-              <option value="M1">1 minute (M1)</option>
-              <option value="M2">2 minutes (M2)</option>
-              <option value="M3">3 minutes (M3)</option>
-              <option value="M5">5 minutes (M5)</option>
-              <option value="M15">15 minutes (M15)</option>
-              <option value="M30">30 minutes (M30)</option>
-              <option value="M45">45 minutes (M45)</option>
-            </optgroup>
-            <optgroup label="Heures">
-              <option value="H1">1 heure (H1)</option>
-              <option value="H2">2 heures (H2)</option>
-              <option value="H3">3 heures (H3)</option>
-              <option value="H4">4 heures (H4)</option>
-            </optgroup>
-            <optgroup label="Jours & Semaines">
-              <option value="D1">1 jour (D1)</option>
-              <option value="W1">1 semaine (W1)</option>
-            </optgroup>
-            <optgroup label="Mois & Long Terme">
-              <option value="MN">1 mois (Mensuel / Monthly)</option>
-              <option value="3M">3 mois (Trimestriel)</option>
-              <option value="6M">6 mois (Semestriel)</option>
-              <option value="12M">12 mois (Annuel)</option>
-            </optgroup>
-          </select>
-
-          <div className="h-4 w-[1px] bg-gray-800" />
-
-          {/* Historical Period (Mois, Jour, Année) Button */}
-          <button
-            onClick={() => setShowDateRangeModal(true)}
-            className="flex items-center gap-1.5 rounded-lg border border-gray-700 bg-gray-800/80 px-2 py-1 text-xs font-bold text-gray-200 hover:border-brand-500 hover:text-white transition"
-            title="Délimiter la période historique de début et de fin du Backtest (Mois, Jour, Année)"
-          >
-            <Calendar className="h-3.5 w-3.5 text-brand-400" />
-            <span className="hidden lg:inline text-[11px] font-semibold text-gray-400">Période:</span>
-            <span className="font-mono text-[11px]">{startDate} → {endDate}</span>
-          </button>
-
-          <div className="h-4 w-[1px] bg-gray-800" />
-
-          {/* Candle Style Icon Selector */}
-          <div className="flex items-center gap-1">
+      {/* 1. TRADINGVIEW TOP NAVBAR (Backtesting Mode: includes Replay & Undo/Redo) */}
+      <TradingViewNavbar
+        mode="backtesting"
+        symbol={selectedPair.symbol}
+        symbolLabel={selectedPair.label}
+        provider={activeProvider}
+        onSelectSymbol={(sym, prov) => {
+          const found = ALL_PAIRS.find((p) => p.symbol === sym);
+          if (found) {
+            setSelectedCategory(found.category);
+            setSelectedPair(found);
+          } else {
+            setSelectedPair({
+              symbol: sym,
+              category: 'forex',
+              subgroup: 'Custom',
+              label: sym,
+              base: currentPrice || 1.0,
+            });
+          }
+          if (prov) setActiveProvider(prov);
+        }}
+        timeframe={timeframe}
+        onSelectTimeframe={(tf) => handleTimeframeChange(tf)}
+        chartType={chartType}
+        onSelectChartType={(ct) => setChartType(ct)}
+        activeIndicators={{
+          ema9: showEMA9,
+          ema21: showEMA21,
+          ema50: showEMA50,
+          ema200: showEMA200,
+          sma20: showSMA20,
+          sma50: showSMA50,
+          bollinger: showBollinger,
+        }}
+        onToggleIndicator={handleToggleTvIndicator}
+        onApplyIndicatorTemplate={(tpl) => {
+          setShowEMA9(Boolean(tpl.ema9));
+          setShowEMA21(Boolean(tpl.ema21));
+          setShowEMA50(Boolean(tpl.ema50));
+          setShowEMA200(Boolean(tpl.ema200));
+          setShowSMA20(Boolean(tpl.sma20));
+          setShowSMA50(Boolean(tpl.sma50));
+          setShowBollinger(Boolean(tpl.bollinger));
+        }}
+        alerts={tvAlerts}
+        onCreateAlert={(al) => setTvAlerts((prev) => [al, ...prev])}
+        onDeleteAlert={(id) => setTvAlerts((prev) => prev.filter((x) => x.id !== id))}
+        isReplayActive={cutMode}
+        onToggleReplay={() => {
+          setCutMode((prev) => !prev);
+          if (!cutMode) {
+            setIsPlaying(false);
+            toast('Mode Replay actif : cliquez sur une bougie pour couper et rejouer !', { icon: '✂️' });
+          }
+        }}
+        canUndo={drawings.length > 0}
+        canRedo={redoDrawings.length > 0}
+        onUndo={() => {
+          if (drawings.length === 0) return;
+          const last = drawings[drawings.length - 1];
+          setDrawings((prev) => prev.slice(0, -1));
+          setRedoDrawings((prev) => [last, ...prev]);
+        }}
+        onRedo={() => {
+          if (redoDrawings.length === 0) return;
+          const [first, ...rest] = redoDrawings;
+          setDrawings((prev) => [...prev, first]);
+          setRedoDrawings(rest);
+        }}
+        tvSettings={tvSettings}
+        onApplySettings={handleApplyTvSettings}
+        isFullscreen={isFullscreen}
+        onToggleFullscreen={handleToggleFullscreen}
+        onTakeSnapshot={handleTakeSnapshot}
+        candles={visibleCandles}
+        currentPrice={currentPrice}
+        activeBroker={activeBroker}
+        onSelectBroker={(id) => setActiveBroker(id)}
+        onOpenOrderPanel={() => setActiveDrawer('order')}
+        rightSlot={
+          <div className="hidden lg:flex items-center gap-1.5">
             <button
-              onClick={() => {
-                const styles = ['candlestick', 'bar', 'line', 'area'];
-                const next = styles[(styles.indexOf(chartType) + 1) % styles.length];
-                setChartType(next);
-              }}
-              className="flex items-center gap-1 rounded px-2 py-1 text-gray-300 hover:bg-gray-800 hover:text-white transition"
-              title={`Style de bougie : ${chartType.toUpperCase()} (Cliquer pour alterner)`}
+              onClick={() => setShowDateRangeModal(true)}
+              className="flex items-center gap-1 rounded-lg border border-gray-700 bg-gray-800/80 px-2 py-1 text-[11px] font-bold text-gray-200 hover:border-brand-500 transition"
+              title="Période historique du Backtest"
             >
-              <CandlestickChart className="h-4 w-4 text-brand-400" />
-              <span className="hidden md:inline uppercase font-bold text-[11px]">{chartType}</span>
+              <Calendar className="h-3 w-3 text-brand-400" />
+              <span className="font-mono">{startDate} → {endDate}</span>
+            </button>
+            <div className="flex items-center gap-1 rounded-lg bg-gray-900/90 px-2 py-1 border border-gray-800 text-[11px]">
+              <Wallet className="h-3 w-3 text-brand-400" />
+              <span className="font-mono font-bold text-white">${balance.toLocaleString()}</span>
+            </div>
+            <div
+              className={`flex items-center gap-1 rounded-lg px-2 py-1 border text-[11px] ${
+                floatingPnl >= 0
+                  ? 'bg-emerald-950/40 border-emerald-800/60 text-emerald-400'
+                  : 'bg-rose-950/40 border-rose-800/60 text-rose-400'
+              }`}
+            >
+              <TrendingUp className="h-3 w-3" />
+              <span className="font-mono font-black">${equity.toLocaleString()}</span>
+            </div>
+            <button
+              onClick={handleResetCapital}
+              className="flex items-center gap-1 rounded-lg border border-gray-800 bg-gray-900 px-2 py-1 text-gray-400 hover:border-amber-500/50 hover:text-amber-400 transition"
+              title="Réinitialiser le capital à $10,000"
+            >
+              <RotateCcw className="h-3 w-3" />
             </button>
           </div>
-
-          <div className="h-4 w-[1px] bg-gray-800" />
-
-          {/* Indicators Button */}
-          <button
-            onClick={() => setActiveDrawer(activeDrawer === 'indicators' ? null : 'indicators')}
-            className={`flex items-center gap-1.5 rounded px-2 py-1 font-bold transition ${
-              activeDrawer === 'indicators' || showEMA9 || showEMA21 || showEMA50 || showEMA200 || showSMA20
-                ? 'bg-purple-600/20 text-purple-400 border border-purple-500/30'
-                : 'text-gray-400 hover:bg-gray-800 hover:text-white'
-            }`}
-            title="Indicateurs Techniques (EMA, SMA, Bollinger, etc.)"
-          >
-            <Sliders className="h-3.5 w-3.5" />
-            <span className="font-bold">Indicateurs (fx)</span>
-          </button>
-        </div>
-
-        {/* Right: Solde, Équité, Reset Capital, Settings */}
-        <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
-          {/* Solde (Balance) */}
-          <div
-            className="flex items-center gap-1.5 rounded-lg bg-gray-900/90 px-2.5 py-1 border border-gray-800"
-            title="Solde du compte (Balance de départ $10,000)"
-          >
-            <Wallet className="h-3.5 w-3.5 text-brand-400" />
-            <span className="text-[11px] text-gray-400 font-semibold uppercase">Solde:</span>
-            <span className="font-mono font-bold text-white">${balance.toLocaleString()}</span>
-          </div>
-
-          {/* Équité (Equity) */}
-          <div
-            className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 border ${
-              floatingPnl >= 0
-                ? 'bg-emerald-950/40 border-emerald-800/60 text-emerald-400'
-                : 'bg-rose-950/40 border-rose-800/60 text-rose-400'
-            }`}
-            title="Équité en temps réel (Solde + PnL flottant des positions ouvertes)"
-          >
-            <TrendingUp className="h-3.5 w-3.5" />
-            <span className="text-[11px] opacity-75 font-semibold uppercase">Équité:</span>
-            <span className="font-mono font-black">${equity.toLocaleString()}</span>
-          </div>
-
-          {/* Réinitialiser le Solde Icon Button */}
-          <button
-            onClick={handleResetCapital}
-            className="flex items-center gap-1 rounded-lg border border-gray-800 bg-gray-900 px-2 py-1 text-gray-400 hover:border-amber-500/50 hover:text-amber-400 transition"
-            title="Réinitialiser le capital du simulateur à $10,000"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span className="hidden xl:inline text-[11px] font-bold">Reset $10K</span>
-          </button>
-
-          {/* Theme Settings Icon */}
-          <button
-            onClick={() => setActiveDrawer(activeDrawer === 'settings' ? null : 'settings')}
-            className="p-1 rounded text-gray-400 hover:bg-gray-800 hover:text-white transition"
-            title="Paramètres d'affichage du graphique"
-          >
-            <Settings className="h-4 w-4" />
-          </button>
-        </div>
-      </div>
+        }
+      />
 
       {/* 2. MAIN WORKSPACE: Left Sidebar Toolbar + Central Chart Canvas + Side Drawers */}
       <div className="flex flex-1 relative overflow-hidden">

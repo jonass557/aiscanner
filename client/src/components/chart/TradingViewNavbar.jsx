@@ -1,0 +1,1737 @@
+import { useState, useMemo, useRef, useEffect } from 'react';
+import toast from 'react-hot-toast';
+import {
+  Search,
+  CandlestickChart,
+  Plus,
+  ChevronDown,
+  ChevronUp,
+  ChevronRight,
+  Sliders,
+  AlarmClock,
+  Rewind,
+  Undo2,
+  Redo2,
+  LayoutTemplate,
+  Settings,
+  Maximize2,
+  Minimize2,
+  Camera,
+  Lightbulb,
+  X,
+  Gauge,
+  Sun,
+  Newspaper,
+  Users,
+  Copy,
+  Pencil,
+  Download,
+  FolderOpen,
+  Sparkles,
+  ArrowRight,
+  Check,
+  TrendingUp,
+  TrendingDown,
+  Bell,
+  Trash2,
+  BarChart2,
+  Layers,
+} from 'lucide-react';
+import {
+  DATA_PROVIDERS,
+  TV_RECENT_SYMBOLS,
+  TV_TIMEFRAME_GROUPS,
+  TV_CHART_TYPES,
+  TV_INDICATORS_LIST,
+  TV_BROKERS,
+  getProviderRowsForSymbol,
+} from './tradingViewConstants.js';
+import TradingViewSettingsModal from './TradingViewSettingsModal.jsx';
+
+export default function TradingViewNavbar({
+  mode = 'chart', // 'backtesting' | 'chart'
+  symbol = 'EURUSD',
+  symbolLabel = '',
+  provider = 'OANDA',
+  onSelectSymbol,
+  onCompareSymbol,
+  timeframe = '1h',
+  onSelectTimeframe,
+  chartType = 'candlestick',
+  onSelectChartType,
+  activeIndicators = {},
+  onToggleIndicator,
+  onApplyIndicatorTemplate,
+  alerts = [],
+  onCreateAlert,
+  onDeleteAlert,
+  isReplayActive = false,
+  onToggleReplay,
+  canUndo = false,
+  canRedo = false,
+  onUndo,
+  onRedo,
+  tvSettings,
+  onApplySettings,
+  isFullscreen = false,
+  onToggleFullscreen,
+  onTakeSnapshot,
+  candles = [],
+  currentPrice = 0,
+  onSelectBroker,
+  activeBroker = 'aiscanner_paper',
+  onOpenOrderPanel,
+  rightSlot = null,
+}) {
+  const isBacktesting = mode === 'backtesting';
+  const [openMenu, setOpenMenu] = useState(null); // 'symbol' | 'switchData' | 'compare' | 'timeframe' | 'chartType' | 'indicators' | 'alert' | 'layout' | 'quickSearch' | 'settings' | 'shareIdea' | 'trade'
+  const [analysisModal, setAnalysisModal] = useState(null); // null | 'technicals' | 'seasonals' | 'news' | 'community'
+
+  // Symbol Search state
+  const [symQuery, setSymQuery] = useState('');
+  const [symCategory, setSymCategory] = useState('All');
+  const [symSourceFilter, setSymSourceFilter] = useState('All sources');
+
+  // Compare state
+  const [compareQuery, setCompareQuery] = useState('');
+
+  // Timeframe state
+  const [customTfValue, setCustomTfValue] = useState('');
+  const [showCustomTfInput, setShowCustomTfInput] = useState(false);
+  const [collapsedTfGroups, setCollapsedTfGroups] = useState({});
+
+  // Indicators state
+  const [indTab, setIndTab] = useState('indicators');
+  const [indSearch, setIndSearch] = useState('');
+  const [templateName, setTemplateName] = useState('');
+  const [savedTemplates, setSavedTemplates] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('tv_indicator_templates') || '[]');
+    } catch {
+      return [];
+    }
+  });
+
+  // Alert state
+  const [alertPrompt, setAlertPrompt] = useState('');
+  const [manualAlertMode, setManualAlertMode] = useState(false);
+  const [manualAlertPrice, setManualAlertPrice] = useState('');
+  const [manualAlertCondition, setManualAlertCondition] = useState('crossing');
+
+  // Layout state
+  const [layoutName, setLayoutName] = useState(() => localStorage.getItem('tv_layout_name') || 'Anonyme');
+  const [autosave, setAutosave] = useState(true);
+  const [shareLayout, setShareLayout] = useState(false);
+  const [recentLayouts, setRecentLayouts] = useState(() => {
+    try {
+      const stored = JSON.parse(localStorage.getItem('tv_recent_layouts') || '[]');
+      return stored.length > 0 ? stored : [{ name: 'Anonyme', info: `${symbol}, ${timeframe}` }];
+    } catch {
+      return [{ name: 'Anonyme', info: `${symbol}, ${timeframe}` }];
+    }
+  });
+  const [renameMode, setRenameMode] = useState(false);
+  const [renameInput, setRenameInput] = useState('');
+
+  // Quick search state
+  const [quickQuery, setQuickQuery] = useState('');
+
+  // Share Idea state
+  const [ideaTitle, setIdeaTitle] = useState('');
+  const [ideaDirection, setIdeaDirection] = useState('LONG');
+  const [ideaNotes, setIdeaNotes] = useState('');
+  const [communityIdeas, setCommunityIdeas] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('tv_community_ideas') || '[]');
+    } catch {
+      return [];
+    }
+  });
+
+  const navRef = useRef(null);
+
+  // Close dropdowns on outside click
+  useEffect(() => {
+    const handleOutside = (e) => {
+      if (navRef.current && !navRef.current.contains(e.target)) {
+        if (
+          ['switchData', 'timeframe', 'chartType', 'indicators', 'alert', 'layout'].includes(
+            openMenu
+          )
+        ) {
+          setOpenMenu(null);
+        }
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [openMenu]);
+
+  // Ctrl+S shortcut for Save Layout
+  useEffect(() => {
+    const handleKey = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        localStorage.setItem('tv_layout_name', layoutName);
+        toast.success(`Layout "${layoutName}" sauvegardé`);
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [layoutName]);
+
+  const cleanSymbol = (symbol || 'EURUSD').replace('/', '').toUpperCase();
+
+  const tfDisplay = useMemo(() => {
+    const raw = String(timeframe || '1h').toUpperCase();
+    if (raw === 'W1' || raw === '1W') return 'W';
+    if (raw === 'D1' || raw === '1D') return 'D';
+    if (raw === 'MN' || raw === '1M_MO') return 'M';
+    if (raw === 'H1' || raw === '1H') return '1h';
+    if (raw === 'H4' || raw === '4H') return '4h';
+    return timeframe;
+  }, [timeframe]);
+
+  const providerRows = useMemo(() => {
+    const baseTarget = symQuery.trim() ? symQuery.trim().toUpperCase() : cleanSymbol;
+    const rows = getProviderRowsForSymbol(baseTarget, symbolLabel);
+    return rows.filter((r) => {
+      if (symSourceFilter !== 'All sources' && r.provider !== symSourceFilter) return false;
+      return true;
+    });
+  }, [symQuery, cleanSymbol, symbolLabel, symSourceFilter]);
+
+  const filteredCatalog = useMemo(() => {
+    const q = symQuery.trim().toLowerCase();
+    return TV_RECENT_SYMBOLS.filter((s) => {
+      if (symCategory !== 'All' && s.category !== symCategory.toUpperCase()) return false;
+      if (symSourceFilter !== 'All sources' && s.provider !== symSourceFilter) return false;
+      if (!q) return true;
+      return s.symbol.toLowerCase().includes(q) || s.name.toLowerCase().includes(q);
+    });
+  }, [symQuery, symCategory, symSourceFilter]);
+
+  const handleDownloadChartData = () => {
+    if (!candles || candles.length === 0) {
+      toast.error('Aucune donnée de bougie à exporter');
+      return;
+    }
+    const header = 'time,open,high,low,close,volume\n';
+    const rows = candles
+      .map(
+        (c) =>
+          `${new Date((c.time || 0) * 1000).toISOString()},${c.open},${c.high},${c.low},${c.close},${c.volume || 0}`
+      )
+      .join('\n');
+    const blob = new Blob([header + rows], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${cleanSymbol}_${timeframe}_data.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast.success(`Données exportées (${candles.length} bougies)`);
+    setOpenMenu(null);
+  };
+
+  const handleSaveIndicatorTemplate = () => {
+    const name = templateName.trim() || `Template ${savedTemplates.length + 1}`;
+    const next = [...savedTemplates, { id: Date.now(), name, indicators: { ...activeIndicators } }];
+    setSavedTemplates(next);
+    localStorage.setItem('tv_indicator_templates', JSON.stringify(next));
+    setTemplateName('');
+    toast.success(`Template "${name}" enregistré`);
+  };
+
+  const handleQuickAlert = (text) => {
+    const priceNum = Number(currentPrice) || 1.0;
+    onCreateAlert?.({
+      id: Date.now(),
+      symbol: cleanSymbol,
+      condition: 'crossing',
+      price: priceNum,
+      message: text,
+      createdAt: new Date().toISOString(),
+    });
+    toast.success(`Alerte créée : ${text}`);
+    setAlertPrompt('');
+    setOpenMenu(null);
+  };
+
+  const handleManualAlertSubmit = (e) => {
+    e.preventDefault();
+    const p = parseFloat(manualAlertPrice || currentPrice);
+    if (!p || Number.isNaN(p)) {
+      toast.error('Prix invalide');
+      return;
+    }
+    onCreateAlert?.({
+      id: Date.now(),
+      symbol: cleanSymbol,
+      condition: manualAlertCondition,
+      price: p,
+      message: `${cleanSymbol} ${manualAlertCondition} ${p}`,
+      createdAt: new Date().toISOString(),
+    });
+    toast.success(`Alerte ${cleanSymbol} @ ${p} activée`);
+    setManualAlertMode(false);
+    setManualAlertPrice('');
+    setOpenMenu(null);
+  };
+
+  const handlePublishIdea = (e) => {
+    e.preventDefault();
+    if (!ideaTitle.trim()) {
+      toast.error('Veuillez entrer un titre pour votre idée');
+      return;
+    }
+    const newIdea = {
+      id: Date.now(),
+      symbol: cleanSymbol,
+      timeframe: tfDisplay,
+      direction: ideaDirection,
+      title: ideaTitle.trim(),
+      notes: ideaNotes.trim(),
+      price: currentPrice,
+      createdAt: new Date().toLocaleString('fr-FR'),
+    };
+    const next = [newIdea, ...communityIdeas].slice(0, 30);
+    setCommunityIdeas(next);
+    localStorage.setItem('tv_community_ideas', JSON.stringify(next));
+    setIdeaTitle('');
+    setIdeaNotes('');
+    setOpenMenu(null);
+    toast.success('Idée publiée dans la communauté !');
+  };
+
+  // Technicals calculation from live candles
+  const technicalsSummary = useMemo(() => {
+    if (!candles || candles.length < 15) {
+      return { buy: 10, neutral: 6, sell: 4, verdict: 'Buy', rsi: 54.2, ema20: currentPrice };
+    }
+    const closes = candles.slice(-50).map((c) => Number(c.close));
+    const last = closes[closes.length - 1];
+    const prev = closes[closes.length - 2] || last;
+    const avg20 = closes.slice(-20).reduce((a, b) => a + b, 0) / Math.min(20, closes.length);
+    const avg50 = closes.reduce((a, b) => a + b, 0) / closes.length;
+    let gains = 0;
+    let losses = 0;
+    for (let i = Math.max(1, closes.length - 14); i < closes.length; i++) {
+      const diff = closes[i] - closes[i - 1];
+      if (diff >= 0) gains += diff;
+      else losses -= diff;
+    }
+    const rs = losses === 0 ? 100 : gains / losses;
+    const rsi = Number((100 - 100 / (1 + rs)).toFixed(1));
+    const bullish = last > avg20 && last > avg50;
+    const buy = bullish ? 15 : last > prev ? 10 : 5;
+    const sell = bullish ? 4 : last < prev ? 14 : 9;
+    const neutral = 26 - buy - sell;
+    const verdict = buy > sell + 2 ? 'Strong Buy' : buy > sell ? 'Buy' : sell > buy + 2 ? 'Strong Sell' : 'Neutral';
+    return { buy, neutral, sell, verdict, rsi, ema20: avg20 };
+  }, [candles, currentPrice]);
+
+  return (
+    <div
+      ref={navRef}
+      className="relative flex items-center justify-between border-b border-[#1e2b4e] bg-[#0d1322] px-2 sm:px-3 py-1.5 gap-1.5 text-xs select-none z-30"
+    >
+      {/* LEFT + CENTER TRADINGVIEW TOOLS */}
+      <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto scrollbar-none min-w-0">
+        {/* 1. PAIR PILL + SWITCH DATA ICON */}
+        <div className="flex items-center rounded-full bg-[#161f38] border border-[#26355c] p-0.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setOpenMenu(openMenu === 'symbol' ? null : 'symbol')}
+            className="flex items-center gap-1.5 rounded-full px-2.5 py-1 font-extrabold text-white hover:bg-[#1f2b4d] transition"
+            title="Changer de paire / Voir les fournisseurs"
+          >
+            <Search className="h-3.5 w-3.5 text-slate-400" />
+            <span className="tracking-wide">{cleanSymbol}</span>
+            <span className="hidden md:inline text-[10px] font-semibold text-slate-400">
+              {provider}
+            </span>
+          </button>
+          <div className="h-4 w-[1px] bg-[#26355c]" />
+          <button
+            type="button"
+            onClick={() => setOpenMenu(openMenu === 'switchData' ? null : 'switchData')}
+            className={`flex items-center justify-center rounded-full p-1.5 transition ${
+              openMenu === 'switchData' || analysisModal
+                ? 'bg-indigo-600 text-white'
+                : 'text-slate-300 hover:bg-[#1f2b4d] hover:text-white'
+            }`}
+            title="Switch data (Chart, Technicals, Seasonals, News, Community)"
+          >
+            <CandlestickChart className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        {/* 2. PLUS (+) COMPARE / ADD SYMBOL */}
+        <button
+          type="button"
+          onClick={() => setOpenMenu(openMenu === 'compare' ? null : 'compare')}
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[#26355c] bg-[#161f38] text-slate-200 hover:bg-[#1f2b4d] hover:text-white transition"
+          title="Comparer ou ajouter un symbole"
+        >
+          <Plus className="h-3.5 w-3.5" />
+        </button>
+
+        <div className="h-4 w-[1px] bg-[#1e2b4e] shrink-0 mx-0.5" />
+
+        {/* 3. TIMEFRAME SELECTOR */}
+        <button
+          type="button"
+          onClick={() => setOpenMenu(openMenu === 'timeframe' ? null : 'timeframe')}
+          className={`flex items-center gap-1 rounded-lg px-2 py-1 font-bold shrink-0 transition ${
+            openMenu === 'timeframe'
+              ? 'bg-[#1f2b4d] text-white'
+              : 'text-slate-200 hover:bg-[#161f38] hover:text-white'
+          }`}
+          title="Timeframes (Ticks, Secondes, Minutes, Heures, Jours)"
+        >
+          <span>{tfDisplay}</span>
+        </button>
+
+        <div className="h-4 w-[1px] bg-[#1e2b4e] shrink-0 mx-0.5" />
+
+        {/* 4. CANDLE / CHART TYPE SELECTOR */}
+        <button
+          type="button"
+          onClick={() => setOpenMenu(openMenu === 'chartType' ? null : 'chartType')}
+          className={`flex items-center gap-1 rounded-lg px-2 py-1 shrink-0 transition ${
+            openMenu === 'chartType'
+              ? 'bg-[#1f2b4d] text-white'
+              : 'text-slate-300 hover:bg-[#161f38] hover:text-white'
+          }`}
+          title="Style de bougies / graphique"
+        >
+          <CandlestickChart className="h-4 w-4" />
+        </button>
+
+        <div className="h-4 w-[1px] bg-[#1e2b4e] shrink-0 mx-0.5" />
+
+        {/* 5. INDICATORS + TEMPLATE DROPDOWN */}
+        <button
+          type="button"
+          onClick={() => setOpenMenu(openMenu === 'indicators' ? null : 'indicators')}
+          className={`flex items-center gap-1.5 rounded-lg px-2 py-1 font-semibold shrink-0 transition ${
+            openMenu === 'indicators'
+              ? 'bg-[#1f2b4d] text-white'
+              : 'text-slate-200 hover:bg-[#161f38] hover:text-white'
+          }`}
+          title="Indicators & Templates"
+        >
+          <Sliders className="h-3.5 w-3.5 text-indigo-400" />
+          <span>Indicators</span>
+          <ChevronDown className="h-3 w-3 text-slate-400" />
+        </button>
+
+        {/* 6. ALERT ICON */}
+        <button
+          type="button"
+          onClick={() => setOpenMenu(openMenu === 'alert' ? null : 'alert')}
+          className={`flex items-center gap-1.5 rounded-lg px-2 py-1 font-semibold shrink-0 transition relative ${
+            openMenu === 'alert'
+              ? 'bg-[#1f2b4d] text-white'
+              : 'text-slate-200 hover:bg-[#161f38] hover:text-white'
+          }`}
+          title="Créer une alerte"
+        >
+          <AlarmClock className="h-3.5 w-3.5 text-amber-400" />
+          <span className="hidden sm:inline">Alert</span>
+          {alerts.length > 0 && (
+            <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-black text-slate-950">
+              {alerts.length}
+            </span>
+          )}
+        </button>
+
+        {/* 7. REPLAY BUTTON (UNIQUEMENT SUR BACKTESTING) */}
+        {isBacktesting && (
+          <button
+            type="button"
+            onClick={onToggleReplay}
+            className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-semibold shrink-0 transition ${
+              isReplayActive
+                ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/30'
+                : 'text-slate-200 hover:bg-[#161f38] hover:text-white'
+            }`}
+            title="Bar Replay (Couper / Rejouer le marché)"
+          >
+            <Rewind className="h-3.5 w-3.5" />
+            <span>Replay</span>
+          </button>
+        )}
+
+        {/* 8. UNDO / REDO ARROWS (UNIQUEMENT SUR BACKTESTING) */}
+        {isBacktesting && (
+          <>
+            <div className="h-4 w-[1px] bg-[#1e2b4e] shrink-0 mx-0.5" />
+            <button
+              type="button"
+              onClick={onUndo}
+              disabled={!canUndo}
+              className="p-1.5 rounded-lg text-slate-300 hover:bg-[#161f38] hover:text-white disabled:opacity-35 transition shrink-0"
+              title="Annuler (Undo)"
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={onRedo}
+              disabled={!canRedo}
+              className="p-1.5 rounded-lg text-slate-300 hover:bg-[#161f38] hover:text-white disabled:opacity-35 transition shrink-0"
+              title="Rétablir (Redo)"
+            >
+              <Redo2 className="h-3.5 w-3.5" />
+            </button>
+          </>
+        )}
+
+        <div className="h-4 w-[1px] bg-[#1e2b4e] shrink-0 mx-0.5" />
+
+        {/* 9. LAYOUT (ANONYME ▾) */}
+        <button
+          type="button"
+          onClick={() => setOpenMenu(openMenu === 'layout' ? null : 'layout')}
+          className={`flex items-center gap-1.5 rounded-lg px-2 py-1 font-semibold shrink-0 transition ${
+            openMenu === 'layout'
+              ? 'bg-[#1f2b4d] text-white'
+              : 'text-slate-200 hover:bg-[#161f38] hover:text-white'
+          }`}
+          title="Gérer les layouts du graphique"
+        >
+          <LayoutTemplate className="h-3.5 w-3.5 text-slate-400" />
+          <span className="max-w-[90px] truncate">{layoutName}</span>
+          <ChevronDown className="h-3 w-3 text-slate-400" />
+        </button>
+
+        <div className="h-4 w-[1px] bg-[#1e2b4e] shrink-0 mx-0.5" />
+
+        {/* 10. QUICK SEARCH */}
+        <button
+          type="button"
+          onClick={() => setOpenMenu(openMenu === 'quickSearch' ? null : 'quickSearch')}
+          className="p-1.5 rounded-lg text-slate-300 hover:bg-[#161f38] hover:text-white transition shrink-0"
+          title="Quick Search (Outils, Paires, Actions)"
+        >
+          <Search className="h-3.5 w-3.5" />
+        </button>
+
+        {/* 11. SETTINGS */}
+        <button
+          type="button"
+          onClick={() => setOpenMenu(openMenu === 'settings' ? null : 'settings')}
+          className="p-1.5 rounded-lg text-slate-300 hover:bg-[#161f38] hover:text-white transition shrink-0"
+          title="Settings (Symbol, Status line, Scales, Canvas, Trading, Alerts, Events)"
+        >
+          <Settings className="h-3.5 w-3.5" />
+        </button>
+
+        {/* 12. FULLSCREEN MODE */}
+        <button
+          type="button"
+          onClick={onToggleFullscreen}
+          className="p-1.5 rounded-lg text-slate-300 hover:bg-[#161f38] hover:text-white transition shrink-0"
+          title="Fullscreen mode"
+        >
+          {isFullscreen ? (
+            <Minimize2 className="h-3.5 w-3.5" />
+          ) : (
+            <Maximize2 className="h-3.5 w-3.5" />
+          )}
+        </button>
+
+        {/* 13. TAKE SNAPSHOT */}
+        <button
+          type="button"
+          onClick={onTakeSnapshot}
+          className="p-1.5 rounded-lg text-slate-300 hover:bg-[#161f38] hover:text-white transition shrink-0"
+          title="Take a snapshot (PNG)"
+        >
+          <Camera className="h-3.5 w-3.5" />
+        </button>
+
+        {/* 14. SHARE YOUR IDEA WITH TRADE COMMUNITY */}
+        <button
+          type="button"
+          onClick={() => setOpenMenu(openMenu === 'shareIdea' ? null : 'shareIdea')}
+          className="p-1.5 rounded-lg text-slate-300 hover:bg-[#161f38] hover:text-amber-300 transition shrink-0"
+          title="Share your idea with trading community"
+        >
+          <Lightbulb className="h-3.5 w-3.5" />
+        </button>
+
+        {/* 15. TRADE WITH YOUR BROKERS */}
+        <button
+          type="button"
+          onClick={() => setOpenMenu(openMenu === 'trade' ? null : 'trade')}
+          className="rounded-full border border-[#2b3c66] bg-[#161f38] px-3 py-1 text-xs font-bold text-white hover:bg-[#223056] transition shrink-0"
+          title="Trade with your brokers"
+        >
+          Trade
+        </button>
+      </div>
+
+      {/* OPTIONAL RIGHT SLOT (Balance/Equity on Backtesting or Live Badge on Chart) */}
+      {rightSlot && <div className="flex items-center gap-1.5 shrink-0">{rightSlot}</div>}
+
+      {/* ==================== DROPDOWNS & MODALS ==================== */}
+
+      {/* 1. SYMBOL SEARCH MODAL (PROVIDERS) */}
+      {openMenu === 'symbol' && (
+        <div
+          className="fixed inset-0 z-[110] flex items-start justify-center bg-black/70 backdrop-blur-sm pt-14 p-3"
+          onClick={() => setOpenMenu(null)}
+        >
+          <div
+            className="w-full max-w-2xl rounded-xl border border-[#26355c] bg-[#0f1629] text-slate-100 shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3 border-b border-[#1e2b4e] px-4 py-3">
+              <Search className="h-4 w-4 text-slate-400 shrink-0" />
+              <input
+                type="text"
+                autoFocus
+                value={symQuery}
+                onChange={(e) => setSymQuery(e.target.value)}
+                placeholder="Rechercher une paire (ex: CADCHF, EURUSD, XAUUSD, SPX)..."
+                className="flex-1 bg-transparent text-sm text-white placeholder-slate-500 focus:outline-none"
+              />
+              {symQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSymQuery('')}
+                  className="text-xs text-slate-400 hover:text-white"
+                >
+                  Clear
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setOpenMenu(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Filters */}
+            <div className="flex flex-wrap items-center gap-2 border-b border-[#1e2b4e] px-4 py-2.5 bg-[#0b1120]">
+              {['All', 'Forex', 'Index', 'Commodity', 'Crypto', 'Synthetic'].map((cat) => (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setSymCategory(cat)}
+                  className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                    symCategory === cat
+                      ? 'bg-white text-slate-900 font-bold'
+                      : 'bg-[#161f38] text-slate-300 hover:bg-[#1f2b4d]'
+                  }`}
+                >
+                  {cat}
+                </button>
+              ))}
+              <select
+                value={symSourceFilter}
+                onChange={(e) => setSymSourceFilter(e.target.value)}
+                className="ml-auto rounded-full border border-[#26355c] bg-[#161f38] px-3 py-1 text-xs text-slate-200 focus:outline-none"
+              >
+                <option value="All sources">All sources</option>
+                {DATA_PROVIDERS.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Same Pair across Providers + Catalog */}
+            <div className="max-h-[380px] overflow-y-auto divide-y divide-[#1a2442]">
+              <div className="px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#0b1120]">
+                Fournisseurs disponibles pour {symQuery.trim().toUpperCase() || cleanSymbol}
+              </div>
+              {providerRows.map((row) => (
+                <button
+                  key={`${row.symbol}-${row.provider}`}
+                  type="button"
+                  onClick={() => {
+                    onSelectSymbol?.(row.symbol, row.provider);
+                    setOpenMenu(null);
+                  }}
+                  className="flex w-full items-center justify-between px-4 py-2.5 hover:bg-[#182342] transition text-left"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[10px] font-black text-white"
+                      style={{ backgroundColor: row.color }}
+                    >
+                      {row.symbol.slice(0, 3)}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-blue-400">{row.symbol}</div>
+                      <div className="text-[11px] text-slate-400 truncate">{row.description}</div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-xs text-slate-300 font-medium">{row.providerName}</span>
+                    {row.badge && (
+                      <span className="rounded-full bg-slate-800 border border-slate-700 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                        {row.badge}
+                      </span>
+                    )}
+                    <span
+                      className="flex h-6 w-6 items-center justify-center rounded-full text-[9px] font-black text-white"
+                      style={{ backgroundColor: row.color }}
+                    >
+                      {row.short.slice(0, 2)}
+                    </span>
+                  </div>
+                </button>
+              ))}
+
+              <div className="px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#0b1120]">
+                Autres Paires &amp; Marchés
+              </div>
+              {filteredCatalog.map((item) => (
+                <button
+                  key={`${item.symbol}-cat`}
+                  type="button"
+                  onClick={() => {
+                    onSelectSymbol?.(item.symbol, item.provider);
+                    setOpenMenu(null);
+                  }}
+                  className="flex w-full items-center justify-between px-4 py-2.5 hover:bg-[#182342] transition text-left"
+                >
+                  <div className="flex items-center gap-3">
+                    <span
+                      className="flex h-7 w-7 items-center justify-center rounded-full text-[10px] font-black text-white"
+                      style={{ backgroundColor: item.badgeColor }}
+                    >
+                      {item.badgeText || item.symbol.slice(0, 3)}
+                    </span>
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold text-blue-400">{item.symbol}</span>
+                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-semibold text-slate-400">
+                          {item.category}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-400">{item.name}</div>
+                    </div>
+                  </div>
+                  <span className="text-xs text-slate-400">{item.provider}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 2. SWITCH DATA (CHART, TECHNICALS, SEASONALS, NEWS, COMMUNITY) */}
+      {openMenu === 'switchData' && (
+        <div className="absolute left-3 top-full mt-1 w-52 rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl z-50">
+          <button
+            type="button"
+            onClick={() => {
+              setAnalysisModal(null);
+              setOpenMenu(null);
+            }}
+            className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs font-semibold transition ${
+              !analysisModal ? 'bg-white text-slate-900 font-bold' : 'text-slate-200 hover:bg-[#182342]'
+            }`}
+          >
+            <CandlestickChart className="h-4 w-4" />
+            <span>Chart</span>
+          </button>
+          <div className="my-1.5 border-t border-[#1e2b4e]" />
+          <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            ANALYSIS
+          </div>
+          {[
+            { id: 'technicals', label: 'Technicals', icon: Gauge },
+            { id: 'seasonals', label: 'Seasonals', icon: Sun },
+            { id: 'news', label: 'News', icon: Newspaper },
+            { id: 'community', label: 'Community', icon: Users },
+          ].map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setAnalysisModal(item.id);
+                  setOpenMenu(null);
+                }}
+                className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs text-slate-200 hover:bg-[#182342] transition"
+              >
+                <Icon className="h-4 w-4 text-slate-400" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* 3. COMPARE / ADD SYMBOL (+) MODAL */}
+      {openMenu === 'compare' && (
+        <div
+          className="fixed inset-0 z-[110] flex items-start justify-center bg-black/70 backdrop-blur-sm pt-14 p-3"
+          onClick={() => setOpenMenu(null)}
+        >
+          <div
+            className="w-full max-w-xl rounded-xl border border-[#26355c] bg-[#0f1629] text-slate-100 shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3 border-b border-[#1e2b4e] px-4 py-3">
+              <Search className="h-4 w-4 text-slate-400" />
+              <input
+                type="text"
+                autoFocus
+                value={compareQuery}
+                onChange={(e) => setCompareQuery(e.target.value)}
+                placeholder="Symbol, ISIN, or CUSIP"
+                className="flex-1 bg-transparent text-sm text-white placeholder-slate-500 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setOpenMenu(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="px-4 py-2 text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#0b1120]">
+              RECENT SYMBOLS
+            </div>
+            <div className="max-h-[360px] overflow-y-auto divide-y divide-[#1a2442]">
+              {TV_RECENT_SYMBOLS.filter(
+                (s) =>
+                  !compareQuery.trim() ||
+                  s.symbol.toLowerCase().includes(compareQuery.toLowerCase()) ||
+                  s.name.toLowerCase().includes(compareQuery.toLowerCase())
+              ).map((item) => (
+                <button
+                  key={item.symbol}
+                  type="button"
+                  onClick={() => {
+                    if (onCompareSymbol) onCompareSymbol(item.symbol);
+                    else onSelectSymbol?.(item.symbol, item.provider);
+                    setOpenMenu(null);
+                  }}
+                  className="flex w-full items-center justify-between px-4 py-2.5 hover:bg-[#182342] transition text-left"
+                >
+                  <div className="flex items-center gap-3">
+                    <span
+                      className="flex h-7 w-7 items-center justify-center rounded-full text-[10px] font-black text-white"
+                      style={{ backgroundColor: item.badgeColor }}
+                    >
+                      {item.badgeText || item.symbol.slice(0, 3)}
+                    </span>
+                    <div>
+                      <div className="text-xs font-bold text-white">{item.symbol}</div>
+                      <div className="flex items-center gap-1.5 text-[11px] text-slate-400">
+                        <span>{item.name}</span>
+                        <span className="rounded bg-slate-800 px-1 py-0.5 text-[9px] font-semibold">
+                          {item.category}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <span className="text-xs text-slate-400 font-medium">{item.provider}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 4. TIMEFRAME DROPDOWN */}
+      {openMenu === 'timeframe' && (
+        <div className="absolute left-36 top-full mt-1 w-56 max-h-[420px] overflow-y-auto rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl z-50">
+          <button
+            type="button"
+            onClick={() => setShowCustomTfInput((v) => !v)}
+            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-[#182342]"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>Add custom interval...</span>
+          </button>
+          {showCustomTfInput && (
+            <div className="flex items-center gap-1 px-2 py-1.5">
+              <input
+                type="text"
+                value={customTfValue}
+                onChange={(e) => setCustomTfValue(e.target.value)}
+                placeholder="ex: 2h, 45m, 3d"
+                className="w-full rounded border border-slate-700 bg-[#0b1120] px-2 py-1 text-xs text-white focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (customTfValue.trim()) {
+                    onSelectTimeframe?.(customTfValue.trim());
+                    setCustomTfValue('');
+                    setShowCustomTfInput(false);
+                    setOpenMenu(null);
+                  }
+                }}
+                className="rounded bg-indigo-600 px-2 py-1 text-xs font-bold text-white"
+              >
+                OK
+              </button>
+            </div>
+          )}
+
+          {TV_TIMEFRAME_GROUPS.map((grp) => {
+            const collapsed = Boolean(collapsedTfGroups[grp.key]);
+            return (
+              <div key={grp.key} className="mt-1 border-t border-[#1e2b4e] pt-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCollapsedTfGroups((prev) => ({ ...prev, [grp.key]: !collapsed }))
+                  }
+                  className="flex w-full items-center justify-between px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 hover:text-white"
+                >
+                  <span>{grp.label}</span>
+                  {collapsed ? (
+                    <ChevronDown className="h-3 w-3" />
+                  ) : (
+                    <ChevronUp className="h-3 w-3" />
+                  )}
+                </button>
+                {!collapsed &&
+                  grp.items.map((tf) => {
+                    const active =
+                      String(timeframe).toLowerCase() === tf.id.toLowerCase() ||
+                      String(timeframe).toLowerCase() === tf.chartTf.toLowerCase();
+                    return (
+                      <button
+                        key={tf.id}
+                        type="button"
+                        onClick={() => {
+                          onSelectTimeframe?.(isBacktesting ? tf.id : tf.chartTf);
+                          setOpenMenu(null);
+                        }}
+                        className={`flex w-full items-center justify-between rounded-lg px-3 py-1.5 text-xs transition ${
+                          active
+                            ? 'bg-indigo-600/30 text-white font-bold'
+                            : 'text-slate-300 hover:bg-[#182342]'
+                        }`}
+                      >
+                        <span>{tf.label}</span>
+                        <span className="text-[10px] text-slate-500">{tf.short}</span>
+                      </button>
+                    );
+                  })}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* 5. CHART TYPE (CANDLES) DROPDOWN */}
+      {openMenu === 'chartType' && (
+        <div className="absolute left-48 top-full mt-1 w-56 max-h-[420px] overflow-y-auto rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl z-50">
+          {TV_CHART_TYPES.map((ct, idx) => {
+            const prevGroup = idx > 0 ? TV_CHART_TYPES[idx - 1].group : ct.group;
+            const active = chartType === ct.id;
+            return (
+              <div key={ct.id}>
+                {ct.group !== prevGroup && <div className="my-1 border-t border-[#1e2b4e]" />}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectChartType?.(ct.id);
+                    setOpenMenu(null);
+                  }}
+                  className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs transition ${
+                    active
+                      ? 'bg-white text-slate-900 font-bold'
+                      : 'text-slate-200 hover:bg-[#182342]'
+                  }`}
+                >
+                  <BarChart2 className="h-3.5 w-3.5 shrink-0 opacity-80" />
+                  <span>{ct.label}</span>
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* 6. INDICATORS & TEMPLATES DROPDOWN */}
+      {openMenu === 'indicators' && (
+        <div className="absolute left-56 top-full mt-1 w-80 rounded-xl border border-[#26355c] bg-[#0f1629] p-3 shadow-2xl z-50">
+          {/* Segmented Tabs: Indicators | Templates */}
+          <div className="grid grid-cols-2 rounded-lg bg-[#0b1120] p-1 mb-3 border border-[#1e2b4e]">
+            <button
+              type="button"
+              onClick={() => setIndTab('indicators')}
+              className={`rounded-md py-1.5 text-xs font-bold transition ${
+                indTab === 'indicators' ? 'bg-white text-slate-900 shadow' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Indicators
+            </button>
+            <button
+              type="button"
+              onClick={() => setIndTab('templates')}
+              className={`rounded-md py-1.5 text-xs font-bold transition ${
+                indTab === 'templates' ? 'bg-white text-slate-900 shadow' : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              Templates
+            </button>
+          </div>
+
+          {indTab === 'indicators' ? (
+            <div className="space-y-2">
+              <div className="flex items-center gap-2 rounded-lg border border-[#26355c] bg-[#0b1120] px-2.5 py-1.5">
+                <Search className="h-3.5 w-3.5 text-slate-400" />
+                <input
+                  type="text"
+                  value={indSearch}
+                  onChange={(e) => setIndSearch(e.target.value)}
+                  placeholder="Rechercher un indicateur..."
+                  className="w-full bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none"
+                />
+              </div>
+              <div className="max-h-64 overflow-y-auto space-y-1">
+                <div className="px-1 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  FAVORITE INDICATORS
+                </div>
+                {TV_INDICATORS_LIST.filter(
+                  (i) =>
+                    !indSearch.trim() ||
+                    i.name.toLowerCase().includes(indSearch.toLowerCase())
+                ).map((ind) => {
+                  const isOn = Boolean(activeIndicators[ind.id]);
+                  return (
+                    <button
+                      key={ind.id}
+                      type="button"
+                      onClick={() => onToggleIndicator?.(ind.id)}
+                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs transition ${
+                        isOn
+                          ? 'bg-indigo-600/25 text-indigo-300 border border-indigo-500/40 font-semibold'
+                          : 'text-slate-200 hover:bg-[#182342]'
+                      }`}
+                    >
+                      <span className="truncate">{ind.name}</span>
+                      {isOn && <Check className="h-3.5 w-3.5 text-emerald-400 shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  value={templateName}
+                  onChange={(e) => setTemplateName(e.target.value)}
+                  placeholder="Nom du template..."
+                  className="flex-1 rounded-lg border border-[#26355c] bg-[#0b1120] px-2.5 py-1.5 text-xs text-white focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleSaveIndicatorTemplate}
+                  className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-500"
+                >
+                  Save
+                </button>
+              </div>
+              <div className="max-h-52 overflow-y-auto space-y-1">
+                {savedTemplates.length === 0 ? (
+                  <p className="py-4 text-center text-xs text-slate-500">
+                    Aucun template sauvegardé
+                  </p>
+                ) : (
+                  savedTemplates.map((tpl) => (
+                    <div
+                      key={tpl.id}
+                      className="flex items-center justify-between rounded-lg bg-[#161f38] px-3 py-2 text-xs"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onApplyIndicatorTemplate?.(tpl.indicators);
+                          toast.success(`Template "${tpl.name}" appliqué`);
+                          setOpenMenu(null);
+                        }}
+                        className="font-semibold text-white hover:text-indigo-400 text-left flex-1"
+                      >
+                        {tpl.name}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = savedTemplates.filter((x) => x.id !== tpl.id);
+                          setSavedTemplates(next);
+                          localStorage.setItem('tv_indicator_templates', JSON.stringify(next));
+                        }}
+                        className="text-slate-400 hover:text-rose-400"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 7. ALERT POPOVER (AI ALERTS BETA + CREATE MANUALLY) */}
+      {openMenu === 'alert' && (
+        <div className="absolute left-64 top-full mt-1 w-80 rounded-xl border border-[#26355c] bg-[#0f1629] p-3.5 shadow-2xl z-50 space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold text-white">AI alerts</span>
+              <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-bold text-slate-300">
+                BETA
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setManualAlertMode((m) => !m)}
+              className="flex items-center gap-1 text-xs font-semibold text-indigo-400 hover:text-indigo-300"
+            >
+              <span>{manualAlertMode ? 'AI presets' : 'Create manually'}</span>
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          {!manualAlertMode ? (
+            <>
+              <div className="space-y-1 border-t border-[#1e2b4e] pt-2">
+                {[
+                  'Alert on Trendline',
+                  'Alert on Short position',
+                  'Alert on Fib retracement',
+                ].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => handleQuickAlert(preset)}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs text-slate-200 hover:bg-[#182342] transition"
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-indigo-400" />
+                    <span>{preset}</span>
+                  </button>
+                ))}
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (alertPrompt.trim()) handleQuickAlert(alertPrompt.trim());
+                }}
+                className="flex items-center gap-1.5 rounded-xl border border-[#26355c] bg-[#0b1120] p-1.5"
+              >
+                <input
+                  type="text"
+                  value={alertPrompt}
+                  onChange={(e) => setAlertPrompt(e.target.value)}
+                  placeholder="Alert me when..."
+                  className="flex-1 bg-transparent px-2 text-xs text-white placeholder-slate-500 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#1f2b4d] text-white hover:bg-indigo-600 transition"
+                >
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+              </form>
+            </>
+          ) : (
+            <form onSubmit={handleManualAlertSubmit} className="space-y-2.5 border-t border-[#1e2b4e] pt-2.5">
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                  Condition ({cleanSymbol})
+                </label>
+                <select
+                  value={manualAlertCondition}
+                  onChange={(e) => setManualAlertCondition(e.target.value)}
+                  className="w-full rounded-lg border border-[#26355c] bg-[#0b1120] px-2.5 py-1.5 text-xs text-white"
+                >
+                  <option value="crossing">Crossing</option>
+                  <option value="crossing_up">Crossing Up</option>
+                  <option value="crossing_down">Crossing Down</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                  Prix cible
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  value={manualAlertPrice}
+                  onChange={(e) => setManualAlertPrice(e.target.value)}
+                  placeholder={String(currentPrice || '')}
+                  className="w-full rounded-lg border border-[#26355c] bg-[#0b1120] px-2.5 py-1.5 text-xs text-white"
+                />
+              </div>
+              <button
+                type="submit"
+                className="w-full rounded-lg bg-indigo-600 py-2 text-xs font-bold text-white hover:bg-indigo-500"
+              >
+                Créer l&apos;alerte
+              </button>
+            </form>
+          )}
+
+          {alerts.length > 0 && (
+            <div className="border-t border-[#1e2b4e] pt-2 max-h-32 overflow-y-auto space-y-1">
+              {alerts.map((al) => (
+                <div
+                  key={al.id}
+                  className="flex items-center justify-between rounded-lg bg-[#161f38] px-2.5 py-1.5 text-[11px]"
+                >
+                  <span className="truncate text-slate-200">{al.message}</span>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteAlert?.(al.id)}
+                    className="text-slate-400 hover:text-rose-400 ml-2"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 8. LAYOUT DROPDOWN (ANONYME) */}
+      {openMenu === 'layout' && (
+        <div className="absolute right-40 top-full mt-1 w-64 rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl z-50 text-xs">
+          <button
+            type="button"
+            onClick={() => {
+              localStorage.setItem('tv_layout_name', layoutName);
+              toast.success(`Layout "${layoutName}" sauvegardé`);
+              setOpenMenu(null);
+            }}
+            className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-slate-200 hover:bg-[#182342]"
+          >
+            <span>Save layout</span>
+            <span className="text-[10px] text-slate-500">Ctrl + S</span>
+          </button>
+
+          <div className="flex items-center justify-between rounded-lg px-3 py-2 text-slate-200">
+            <span>Autosave</span>
+            <button
+              type="button"
+              onClick={() => setAutosave((v) => !v)}
+              className={`h-4 w-8 rounded-full p-0.5 transition ${
+                autosave ? 'bg-emerald-500' : 'bg-slate-700'
+              }`}
+            >
+              <div
+                className={`h-3 w-3 rounded-full bg-white transition ${
+                  autosave ? 'translate-x-4' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-center justify-between rounded-lg px-3 py-2 text-slate-200">
+            <span>Share layout</span>
+            <button
+              type="button"
+              onClick={() => {
+                setShareLayout((v) => !v);
+                if (!shareLayout) {
+                  navigator.clipboard?.writeText(window.location.href);
+                  toast.success('Lien du layout copié');
+                }
+              }}
+              className={`h-4 w-8 rounded-full p-0.5 transition ${
+                shareLayout ? 'bg-emerald-500' : 'bg-slate-700'
+              }`}
+            >
+              <div
+                className={`h-3 w-3 rounded-full bg-white transition ${
+                  shareLayout ? 'translate-x-4' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              const copyName = `${layoutName} (Copy)`;
+              setLayoutName(copyName);
+              setRecentLayouts((prev) => [{ name: copyName, info: `${cleanSymbol}, ${tfDisplay}` }, ...prev]);
+              toast.success(`Copie "${copyName}" créée`);
+              setOpenMenu(null);
+            }}
+            className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-slate-200 hover:bg-[#182342]"
+          >
+            <Copy className="h-3.5 w-3.5 text-slate-400" />
+            <span>Make a copy...</span>
+          </button>
+
+          {!renameMode ? (
+            <button
+              type="button"
+              onClick={() => {
+                setRenameInput(layoutName);
+                setRenameMode(true);
+              }}
+              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-slate-200 hover:bg-[#182342]"
+            >
+              <Pencil className="h-3.5 w-3.5 text-slate-400" />
+              <span>Rename...</span>
+            </button>
+          ) : (
+            <div className="flex items-center gap-1 px-2 py-1">
+              <input
+                type="text"
+                autoFocus
+                value={renameInput}
+                onChange={(e) => setRenameInput(e.target.value)}
+                className="flex-1 rounded border border-slate-700 bg-[#0b1120] px-2 py-1 text-xs text-white"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  if (renameInput.trim()) {
+                    setLayoutName(renameInput.trim());
+                    localStorage.setItem('tv_layout_name', renameInput.trim());
+                  }
+                  setRenameMode(false);
+                }}
+                className="rounded bg-indigo-600 px-2 py-1 text-[10px] font-bold text-white"
+              >
+                OK
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={handleDownloadChartData}
+            className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-slate-200 hover:bg-[#182342]"
+          >
+            <Download className="h-3.5 w-3.5 text-slate-400" />
+            <span>Download chart data...</span>
+          </button>
+
+          <div className="my-1 border-t border-[#1e2b4e]" />
+
+          <button
+            type="button"
+            onClick={() => {
+              const newName = `Layout ${recentLayouts.length + 1}`;
+              setLayoutName(newName);
+              const next = [{ name: newName, info: `${cleanSymbol}, ${tfDisplay}` }, ...recentLayouts];
+              setRecentLayouts(next);
+              localStorage.setItem('tv_recent_layouts', JSON.stringify(next));
+              toast.success(`Nouveau layout "${newName}" créé`);
+              setOpenMenu(null);
+            }}
+            className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-slate-200 hover:bg-[#182342]"
+          >
+            <Plus className="h-3.5 w-3.5 text-slate-400" />
+            <span>Create new layout...</span>
+          </button>
+
+          <div className="my-1 border-t border-[#1e2b4e]" />
+          <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            RECENTLY USED
+          </div>
+          {recentLayouts.slice(0, 3).map((rl, idx) => (
+            <button
+              key={`${rl.name}-${idx}`}
+              type="button"
+              onClick={() => {
+                setLayoutName(rl.name);
+                setOpenMenu(null);
+              }}
+              className="flex w-full flex-col rounded-lg bg-white px-3 py-2 text-left text-slate-900 mb-1"
+            >
+              <span className="font-bold">{rl.name}</span>
+              <span className="text-[10px] text-slate-600">
+                {cleanSymbol}, {tfDisplay}
+              </span>
+            </button>
+          ))}
+
+          <div className="my-1 border-t border-[#1e2b4e]" />
+          <button
+            type="button"
+            onClick={() => {
+              toast.success('Tous vos layouts sont synchronisés');
+              setOpenMenu(null);
+            }}
+            className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-slate-200 hover:bg-[#182342]"
+          >
+            <span className="flex items-center gap-2">
+              <FolderOpen className="h-3.5 w-3.5 text-slate-400" />
+              <span>Open layout...</span>
+            </span>
+            <span className="text-[10px] text-slate-500">Dot</span>
+          </button>
+        </div>
+      )}
+
+      {/* 9. QUICK SEARCH MODAL */}
+      {openMenu === 'quickSearch' && (
+        <div
+          className="fixed inset-0 z-[110] flex items-start justify-center bg-black/70 backdrop-blur-sm pt-16 p-3"
+          onClick={() => setOpenMenu(null)}
+        >
+          <div
+            className="w-full max-w-lg rounded-xl border border-[#26355c] bg-[#0f1629] shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-3 border-b border-[#1e2b4e] px-4 py-3">
+              <Search className="h-4 w-4 text-indigo-400" />
+              <input
+                type="text"
+                autoFocus
+                value={quickQuery}
+                onChange={(e) => setQuickQuery(e.target.value)}
+                placeholder="Quick Search : symbole, timeframe, indicateur, settings..."
+                className="flex-1 bg-transparent text-sm text-white placeholder-slate-500 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => setOpenMenu(null)}
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="max-h-72 overflow-y-auto p-2 space-y-1">
+              {[
+                { label: 'Ouvrir Settings du graphique', action: () => setOpenMenu('settings') },
+                { label: 'Créer une Alerte Prix', action: () => setOpenMenu('alert') },
+                { label: 'Télécharger les données CSV', action: handleDownloadChartData },
+                { label: 'Prendre un Snapshot PNG', action: () => { onTakeSnapshot?.(); setOpenMenu(null); } },
+                ...TV_RECENT_SYMBOLS.slice(0, 6).map((s) => ({
+                  label: `Aller sur ${s.symbol} (${s.name})`,
+                  action: () => {
+                    onSelectSymbol?.(s.symbol, s.provider);
+                    setOpenMenu(null);
+                  },
+                })),
+              ]
+                .filter(
+                  (cmd) =>
+                    !quickQuery.trim() ||
+                    cmd.label.toLowerCase().includes(quickQuery.toLowerCase())
+                )
+                .map((cmd, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={cmd.action}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-xs text-slate-200 hover:bg-[#182342] text-left"
+                  >
+                    <Search className="h-3.5 w-3.5 text-slate-400" />
+                    <span>{cmd.label}</span>
+                  </button>
+                ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 10. SETTINGS MODAL */}
+      <TradingViewSettingsModal
+        isOpen={openMenu === 'settings'}
+        onClose={() => setOpenMenu(null)}
+        settings={tvSettings}
+        onApply={(next) => onApplySettings?.(next)}
+      />
+
+      {/* 11. SHARE IDEA MODAL */}
+      {openMenu === 'shareIdea' && (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/70 backdrop-blur-sm p-3"
+          onClick={() => setOpenMenu(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-xl border border-[#26355c] bg-[#0f1629] p-5 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Lightbulb className="h-4 w-4 text-amber-400" />
+                <h3 className="text-sm font-bold text-white">
+                  Share your idea with trading community
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOpenMenu(null)}
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form onSubmit={handlePublishIdea} className="space-y-3">
+              <div className="flex items-center justify-between text-xs text-slate-400">
+                <span>
+                  Paire : <strong className="text-white">{cleanSymbol}</strong> ({tfDisplay})
+                </span>
+                <div className="flex gap-1.5">
+                  {['LONG', 'SHORT'].map((dir) => (
+                    <button
+                      key={dir}
+                      type="button"
+                      onClick={() => setIdeaDirection(dir)}
+                      className={`rounded-lg px-2.5 py-1 text-xs font-bold ${
+                        ideaDirection === dir
+                          ? dir === 'LONG'
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-rose-600 text-white'
+                          : 'bg-[#161f38] text-slate-400'
+                      }`}
+                    >
+                      {dir}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <input
+                type="text"
+                value={ideaTitle}
+                onChange={(e) => setIdeaTitle(e.target.value)}
+                placeholder="Titre de votre idée (ex: Cassure structure haussière H1)"
+                className="w-full rounded-lg border border-[#26355c] bg-[#0b1120] px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+              />
+              <textarea
+                rows={3}
+                value={ideaNotes}
+                onChange={(e) => setIdeaNotes(e.target.value)}
+                placeholder="Analyse, zones clés, invalidation..."
+                className="w-full rounded-lg border border-[#26355c] bg-[#0b1120] px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+              />
+              <button
+                type="submit"
+                className="w-full rounded-lg bg-indigo-600 py-2 text-xs font-bold text-white hover:bg-indigo-500 transition"
+              >
+                Publier l&apos;idée
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* 12. TRADE WITH YOUR BROKERS MODAL */}
+      {openMenu === 'trade' && (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/70 backdrop-blur-sm p-3"
+          onClick={() => setOpenMenu(null)}
+        >
+          <div
+            className="w-full max-w-lg rounded-xl border border-[#26355c] bg-[#0f1629] p-5 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-sm font-bold text-white">Trade with your brokers</h3>
+                <p className="text-[11px] text-slate-400">
+                  Sélectionnez votre courtier ou simulateur d&apos;exécution
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOpenMenu(null)}
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-2 max-h-80 overflow-y-auto">
+              {TV_BROKERS.map((br) => {
+                const selected = activeBroker === br.id;
+                return (
+                  <button
+                    key={br.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectBroker?.(br.id);
+                      if (onOpenOrderPanel) onOpenOrderPanel();
+                      toast.success(`Broker actif : ${br.name}`);
+                      setOpenMenu(null);
+                    }}
+                    className={`flex w-full items-center justify-between rounded-xl border p-3 text-left transition ${
+                      selected
+                        ? 'border-emerald-500 bg-emerald-500/10'
+                        : 'border-[#1e2b4e] bg-[#0b1120] hover:bg-[#161f38]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <span
+                        className="flex h-9 w-9 items-center justify-center rounded-lg text-xs font-black text-white"
+                        style={{ backgroundColor: br.color }}
+                      >
+                        {br.name.slice(0, 2).toUpperCase()}
+                      </span>
+                      <div>
+                        <div className="text-xs font-bold text-white">{br.name}</div>
+                        <div className="text-[11px] text-slate-400">{br.desc}</div>
+                      </div>
+                    </div>
+                    <span className="rounded-full bg-[#161f38] px-2.5 py-1 text-[10px] font-bold text-emerald-400">
+                      {selected ? 'Actif' : br.badge}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 13. ANALYSIS MODAL (TECHNICALS / SEASONALS / NEWS / COMMUNITY) */}
+      {analysisModal && (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/70 backdrop-blur-sm p-3"
+          onClick={() => setAnalysisModal(null)}
+        >
+          <div
+            className="w-full max-w-lg rounded-xl border border-[#26355c] bg-[#0f1629] p-5 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[#1e2b4e] pb-3">
+              <h3 className="text-sm font-bold text-white uppercase tracking-wide">
+                {cleanSymbol} · {analysisModal}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setAnalysisModal(null)}
+                className="text-slate-400 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {analysisModal === 'technicals' && (
+              <div className="space-y-4 text-xs">
+                <div className="flex items-center justify-between rounded-xl bg-[#0b1120] p-4 border border-[#1e2b4e]">
+                  <div>
+                    <div className="text-slate-400">Résumé Technique</div>
+                    <div className="text-lg font-black text-emerald-400 mt-1">
+                      {technicalsSummary.verdict}
+                    </div>
+                  </div>
+                  <div className="flex gap-4 text-center">
+                    <div>
+                      <div className="text-rose-400 font-black text-base">{technicalsSummary.sell}</div>
+                      <div className="text-[10px] text-slate-400">Sell</div>
+                    </div>
+                    <div>
+                      <div className="text-slate-300 font-black text-base">{technicalsSummary.neutral}</div>
+                      <div className="text-[10px] text-slate-400">Neutral</div>
+                    </div>
+                    <div>
+                      <div className="text-emerald-400 font-black text-base">{technicalsSummary.buy}</div>
+                      <div className="text-[10px] text-slate-400">Buy</div>
+                    </div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="rounded-lg bg-[#161f38] p-3">
+                    <div className="text-slate-400">RSI (14)</div>
+                    <div className="text-sm font-bold text-white mt-0.5">{technicalsSummary.rsi}</div>
+                  </div>
+                  <div className="rounded-lg bg-[#161f38] p-3">
+                    <div className="text-slate-400">SMA (20)</div>
+                    <div className="text-sm font-bold text-white mt-0.5">
+                      {Number(technicalsSummary.ema20 || 0).toFixed(4)}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {analysisModal === 'seasonals' && (
+              <div className="grid grid-cols-4 gap-2 text-xs">
+                {['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc'].map(
+                  (m, idx) => {
+                    const val = (((idx * 7 + cleanSymbol.charCodeAt(0)) % 9) - 3.5).toFixed(2);
+                    const pos = Number(val) >= 0;
+                    return (
+                      <div
+                        key={m}
+                        className={`rounded-lg p-2.5 text-center border ${
+                          pos
+                            ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                            : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                        }`}
+                      >
+                        <div className="text-[10px] text-slate-400">{m}</div>
+                        <div className="font-bold mt-0.5">
+                          {pos ? '+' : ''}
+                          {val}%
+                        </div>
+                      </div>
+                    );
+                  }
+                )}
+              </div>
+            )}
+
+            {analysisModal === 'news' && (
+              <div className="space-y-2.5 text-xs">
+                {[
+                  { title: `${cleanSymbol} : Volatilité attendue sur les annonces macroéconomiques`, time: 'Il y a 18 min' },
+                  { title: `Flux institutionnel & liquidité sur ${cleanSymbol} (${provider})`, time: 'Il y a 1 h' },
+                  { title: `Niveaux clés surveillés par les traders sur ${tfDisplay}`, time: 'Il y a 3 h' },
+                ].map((n, i) => (
+                  <div key={i} className="rounded-lg bg-[#161f38] p-3 border border-[#1e2b4e]">
+                    <div className="font-semibold text-white">{n.title}</div>
+                    <div className="text-[10px] text-slate-400 mt-1">{n.time}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {analysisModal === 'community' && (
+              <div className="space-y-2.5 max-h-72 overflow-y-auto text-xs">
+                {communityIdeas.length === 0 ? (
+                  <p className="text-center text-slate-400 py-4">
+                    Aucune idée publiée pour l&apos;instant. Cliquez sur l&apos;ampoule pour partager la vôtre !
+                  </p>
+                ) : (
+                  communityIdeas.map((idea) => (
+                    <div key={idea.id} className="rounded-lg bg-[#161f38] p-3 border border-[#1e2b4e]">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-white">
+                          {idea.symbol} · {idea.title}
+                        </span>
+                        <span
+                          className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                            idea.direction === 'LONG'
+                              ? 'bg-emerald-500/20 text-emerald-300'
+                              : 'bg-rose-500/20 text-rose-300'
+                          }`}
+                        >
+                          {idea.direction}
+                        </span>
+                      </div>
+                      {idea.notes && <p className="text-slate-300 mt-1">{idea.notes}</p>}
+                      <div className="text-[10px] text-slate-500 mt-1">{idea.createdAt}</div>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -288,13 +288,15 @@ export default function DashboardLayout() {
 
   return (
     <div className="flex min-h-screen bg-[#070B1A] text-slate-100">
-      {/* Persistent Desktop Left Sidebar */}
-      <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 lg:flex lg:w-64 lg:flex-col border-r border-[#1E2B4E] bg-[#0B1124]">
-        {renderSidebar()}
-      </aside>
+      {/* Persistent Desktop Left Sidebar (hidden on Backtesting so chart covers 100% width) */}
+      {!isBacktesting && (
+        <aside className="hidden lg:fixed lg:inset-y-0 lg:left-0 lg:z-40 lg:flex lg:w-64 lg:flex-col border-r border-[#1E2B4E] bg-[#0B1124]">
+          {renderSidebar()}
+        </aside>
+      )}
 
-      {/* Mobile Sliding Drawer Menu */}
-      {open && (
+      {/* Mobile Sliding Drawer Menu (disabled on Backtesting) */}
+      {open && !isBacktesting && (
         <div className="fixed inset-0 z-50 lg:hidden transition-opacity animate-fadeIn">
           <div
             className="absolute inset-0 bg-black/70 backdrop-blur-sm transition-opacity"
@@ -318,17 +320,19 @@ export default function DashboardLayout() {
       )}
 
       {/* Main Container */}
-      <div className="flex min-w-0 flex-1 flex-col lg:pl-64">
+      <div className={`flex min-w-0 flex-1 flex-col ${isBacktesting ? '' : 'lg:pl-64'}`}>
         <header className="sticky top-0 z-30 flex items-center justify-between border-b border-[#1E2B4E] bg-[#0B1124]/95 px-4 py-2.5 backdrop-blur-md lg:px-6">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-            {/* Mobile Menu Button */}
-            <button
-              onClick={() => setOpen(!open)}
-              className="lg:hidden flex items-center gap-1.5 rounded-xl border border-[#1E2B4E] bg-[#101730] px-2.5 py-1.5 text-xs font-bold text-slate-200 hover:bg-[#182246]"
-              title={t('featuresMenu')}
-            >
-              <Menu className="h-4 w-4 text-emerald-400" />
-            </button>
+            {/* Mobile Menu Button (hidden on Backtesting) */}
+            {!isBacktesting && (
+              <button
+                onClick={() => setOpen(!open)}
+                className="lg:hidden flex items-center gap-1.5 rounded-xl border border-[#1E2B4E] bg-[#101730] px-2.5 py-1.5 text-xs font-bold text-slate-200 hover:bg-[#182246]"
+                title={t('featuresMenu')}
+              >
+                <Menu className="h-4 w-4 text-emerald-400" />
+              </button>
+            )}
 
             {location.pathname !== '/dashboard' && (
               <button
