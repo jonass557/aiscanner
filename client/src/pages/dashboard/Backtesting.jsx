@@ -2663,6 +2663,7 @@ export default function Backtesting() {
                 selectedDrawing
                   ? {
                       ...selectedDrawing,
+                      price: selectedDrawing.price ?? selectedDrawing.entry,
                       idx1:
                         selectedDrawing.idx1 ??
                         Math.max(0, visibleCandles.findIndex((c) => c.time === selectedDrawing.time)),
@@ -2698,6 +2699,8 @@ export default function Backtesting() {
                   setDraftToolConfig((prev) => ({ ...prev, ...patch }));
                 } else {
                   const enriched = { ...patch };
+                  if (patch.entry != null && patch.price == null) enriched.price = patch.entry;
+                  if (patch.price != null && patch.entry == null) enriched.entry = patch.price;
                   if (patch.idx1 != null && visibleCandles[patch.idx1]) {
                     enriched.time = visibleCandles[patch.idx1].time;
                   }
@@ -2713,7 +2716,7 @@ export default function Backtesting() {
               onCopyDrawing={handleCopyDrawing}
               onCreateAlert={(al) => setTvAlerts((prev) => [al, ...prev])}
               onPlaceLimitOrder={(d) => {
-                setOrderType(d.type === 'long' ? 'BUY' : 'SELL');
+                setOrderType(d.type === 'long_position' || d.type === 'long' ? 'BUY' : 'SELL');
                 setActiveDrawer('order');
               }}
             />
@@ -3325,6 +3328,17 @@ export default function Backtesting() {
                 const stopH = Math.max(1, slY - entryY);
                 const rr = ((d.tp - d.entry) / Math.max(0.000001, d.entry - d.sl)).toFixed(2);
                 const pctDone = Math.round((traversedW / boxW) * 100);
+                const tpCol = d.tpColor || '#089981';
+                const slCol = d.slColor || '#f23645';
+                const tpOp = d.tpOpacity ?? 0.2;
+                const slOp = d.slOpacity ?? 0.2;
+                const txtCol = d.textColor || '#ffffff';
+                const txtOp = d.textOpacity ?? 1;
+                const fSize = d.fontSize || 11;
+                const lineCol = d.color || '#ffffff';
+                const lineW = d.lineWidth ?? 1.5;
+                const qtyVal = Math.round(((d.accountSize ?? 1000) * ((d.riskValue ?? 25) / 100)) / Math.max(0.0001, Math.abs(d.entry - d.sl)));
+                const showLabels = d.showPriceLabels ?? true;
 
                 return (
                   <g key={d.id} className="pointer-events-auto cursor-pointer" onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}>
@@ -3346,10 +3360,10 @@ export default function Backtesting() {
                         y={tpY}
                         width={traversedW}
                         height={targetH}
-                        fill="#064e3b"
-                        fillOpacity={0.65}
-                        stroke="#10b981"
-                        strokeWidth={1.5}
+                        fill={tpCol}
+                        fillOpacity={Math.min(0.85, tpOp + 0.35)}
+                        stroke={tpCol}
+                        strokeWidth={lineW}
                         strokeDasharray="4,4"
                         cursor="move"
                         {...makeDragProps(d, 'body')}
@@ -3362,10 +3376,10 @@ export default function Backtesting() {
                         y={tpY}
                         width={remainingW}
                         height={targetH}
-                        fill="#10b981"
-                        fillOpacity={0.16}
-                        stroke="#10b981"
-                        strokeWidth={1}
+                        fill={tpCol}
+                        fillOpacity={tpOp}
+                        stroke={tpCol}
+                        strokeWidth={Math.max(1, lineW)}
                         cursor="move"
                         {...makeDragProps(d, 'body')}
                       />
@@ -3378,10 +3392,10 @@ export default function Backtesting() {
                         y={entryY}
                         width={traversedW}
                         height={stopH}
-                        fill="#7f1d1d"
-                        fillOpacity={0.65}
-                        stroke="#ef4444"
-                        strokeWidth={1.5}
+                        fill={slCol}
+                        fillOpacity={Math.min(0.85, slOp + 0.35)}
+                        stroke={slCol}
+                        strokeWidth={lineW}
                         strokeDasharray="4,4"
                         cursor="move"
                         {...makeDragProps(d, 'body')}
@@ -3394,17 +3408,17 @@ export default function Backtesting() {
                         y={entryY}
                         width={remainingW}
                         height={stopH}
-                        fill="#ef4444"
-                        fillOpacity={0.16}
-                        stroke="#ef4444"
-                        strokeWidth={1}
+                        fill={slCol}
+                        fillOpacity={slOp}
+                        stroke={slCol}
+                        strokeWidth={Math.max(1, lineW)}
                         cursor="move"
                         {...makeDragProps(d, 'body')}
                       />
                     )}
 
                     {/* Entry separator line */}
-                    <line x1={startX} y1={entryY} x2={endX} y2={entryY} stroke="#ffffff" strokeWidth={1.5} />
+                    <line x1={startX} y1={entryY} x2={endX} y2={entryY} stroke={lineCol} strokeWidth={lineW} />
                     {/* TradingView dashed diagonal price-movement arrow */}
                     <line
                       x1={startX}
@@ -3470,20 +3484,24 @@ export default function Backtesting() {
                     )}
 
                     {/* Labels */}
-                    <text x={startX + 6} y={tpY + 14} fill="#6ee7b7" fontSize={10} fontFamily="monospace" fontWeight="bold">
-                      TP: {formatPrice(d.tp)} (Target)
-                    </text>
-                    <text x={startX + 6} y={entryY - 4} fill="#ffffff" fontSize={10} fontFamily="monospace" fontWeight="bold">
-                      Entrée: {formatPrice(d.entry)} · R:R 1:{rr} {pctDone > 0 && `(${pctDone}%)`}
-                    </text>
+                    {showLabels && (
+                      <>
+                        <text x={startX + 6} y={tpY + fSize + 3} fill={d.textColor || '#6ee7b7'} opacity={txtOp} fontSize={fSize} fontFamily="monospace" fontWeight="bold">
+                          {d.compactStats ? `TP: ${formatPrice(d.tp)}` : `Target: ${formatPrice(d.tp)}`}
+                        </text>
+                        <text x={startX + 6} y={entryY - 4} fill={txtCol} opacity={txtOp} fontSize={fSize} fontFamily="monospace" fontWeight="bold">
+                          {d.compactStats ? `R:R 1:${rr}` : `Entrée: ${formatPrice(d.entry)} · R:R 1:${rr} · Qty: ${qtyVal} ${pctDone > 0 ? `(${pctDone}%)` : ''}`}
+                        </text>
+                        <text x={startX + 6} y={slY - 6} fill={d.textColor || '#fca5a5'} opacity={txtOp} fontSize={fSize} fontFamily="monospace" fontWeight="bold">
+                          {d.compactStats ? `SL: ${formatPrice(d.sl)}` : `Stop: ${formatPrice(d.sl)}`}
+                        </text>
+                      </>
+                    )}
                     {d.text && (
-                      <text x={startX + 6} y={entryY + 14} fill="#93c5fd" fontSize={10} fontFamily="sans-serif" fontWeight="bold">
+                      <text x={startX + 6} y={entryY + fSize + 3} fill={txtCol} opacity={txtOp} fontSize={fSize} fontFamily="sans-serif" fontWeight="bold">
                         📝 {d.text}
                       </text>
                     )}
-                    <text x={startX + 6} y={slY - 6} fill="#fca5a5" fontSize={10} fontFamily="monospace" fontWeight="bold">
-                      SL: {formatPrice(d.sl)} (Stop)
-                    </text>
 
                     {/* Interactive Handles when selected */}
                     {isSelected && (
@@ -3562,6 +3580,17 @@ export default function Backtesting() {
                 const targetH = Math.max(1, tpY - entryY);
                 const rr = ((d.entry - d.tp) / Math.max(0.000001, d.sl - d.entry)).toFixed(2);
                 const pctDone = Math.round((traversedW / boxW) * 100);
+                const tpCol = d.tpColor || '#089981';
+                const slCol = d.slColor || '#f23645';
+                const tpOp = d.tpOpacity ?? 0.2;
+                const slOp = d.slOpacity ?? 0.2;
+                const txtCol = d.textColor || '#ffffff';
+                const txtOp = d.textOpacity ?? 1;
+                const fSize = d.fontSize || 11;
+                const lineCol = d.color || '#ffffff';
+                const lineW = d.lineWidth ?? 1.5;
+                const qtyVal = Math.round(((d.accountSize ?? 1000) * ((d.riskValue ?? 25) / 100)) / Math.max(0.0001, Math.abs(d.sl - d.entry)));
+                const showLabels = d.showPriceLabels ?? true;
 
                 return (
                   <g key={d.id} className="pointer-events-auto cursor-pointer" onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}>
@@ -3576,17 +3605,17 @@ export default function Backtesting() {
                       {...makeDragProps(d, 'body')}
                     />
 
-                    {/* Stop Loss Box (Upper, Red) */}
+                    {/* Stop Loss Box (Upper) */}
                     {traversedW > 0 && (
                       <rect
                         x={startX}
                         y={slY}
                         width={traversedW}
                         height={stopH}
-                        fill="#7f1d1d"
-                        fillOpacity={0.65}
-                        stroke="#ef4444"
-                        strokeWidth={1.5}
+                        fill={slCol}
+                        fillOpacity={Math.min(0.85, slOp + 0.35)}
+                        stroke={slCol}
+                        strokeWidth={lineW}
                         strokeDasharray="4,4"
                         cursor="move"
                         {...makeDragProps(d, 'body')}
@@ -3598,26 +3627,26 @@ export default function Backtesting() {
                         y={slY}
                         width={remainingW}
                         height={stopH}
-                        fill="#ef4444"
-                        fillOpacity={0.16}
-                        stroke="#ef4444"
-                        strokeWidth={1}
+                        fill={slCol}
+                        fillOpacity={slOp}
+                        stroke={slCol}
+                        strokeWidth={Math.max(1, lineW)}
                         cursor="move"
                         {...makeDragProps(d, 'body')}
                       />
                     )}
 
-                    {/* Target Box (Lower, Green) */}
+                    {/* Target Box (Lower) */}
                     {traversedW > 0 && (
                       <rect
                         x={startX}
                         y={entryY}
                         width={traversedW}
                         height={targetH}
-                        fill="#064e3b"
-                        fillOpacity={0.65}
-                        stroke="#10b981"
-                        strokeWidth={1.5}
+                        fill={tpCol}
+                        fillOpacity={Math.min(0.85, tpOp + 0.35)}
+                        stroke={tpCol}
+                        strokeWidth={lineW}
                         strokeDasharray="4,4"
                         cursor="move"
                         {...makeDragProps(d, 'body')}
@@ -3629,17 +3658,17 @@ export default function Backtesting() {
                         y={entryY}
                         width={remainingW}
                         height={targetH}
-                        fill="#10b981"
-                        fillOpacity={0.16}
-                        stroke="#10b981"
-                        strokeWidth={1}
+                        fill={tpCol}
+                        fillOpacity={tpOp}
+                        stroke={tpCol}
+                        strokeWidth={Math.max(1, lineW)}
                         cursor="move"
                         {...makeDragProps(d, 'body')}
                       />
                     )}
 
                     {/* Entry separator line */}
-                    <line x1={startX} y1={entryY} x2={endX} y2={entryY} stroke="#ffffff" strokeWidth={1.5} />
+                    <line x1={startX} y1={entryY} x2={endX} y2={entryY} stroke={lineCol} strokeWidth={lineW} />
                     {/* TradingView dashed diagonal price-movement arrow */}
                     <line
                       x1={startX}
@@ -3705,20 +3734,24 @@ export default function Backtesting() {
                     )}
 
                     {/* Labels */}
-                    <text x={startX + 6} y={slY + 14} fill="#fca5a5" fontSize={10} fontFamily="monospace" fontWeight="bold">
-                      SL: {formatPrice(d.sl)} (Stop)
-                    </text>
-                    <text x={startX + 6} y={entryY - 4} fill="#ffffff" fontSize={10} fontFamily="monospace" fontWeight="bold">
-                      Entrée: {formatPrice(d.entry)} · R:R 1:{rr} {pctDone > 0 && `(${pctDone}%)`}
-                    </text>
+                    {showLabels && (
+                      <>
+                        <text x={startX + 6} y={slY + fSize + 3} fill={d.textColor || '#fca5a5'} opacity={txtOp} fontSize={fSize} fontFamily="monospace" fontWeight="bold">
+                          {d.compactStats ? `SL: ${formatPrice(d.sl)}` : `Stop: ${formatPrice(d.sl)}`}
+                        </text>
+                        <text x={startX + 6} y={entryY - 4} fill={txtCol} opacity={txtOp} fontSize={fSize} fontFamily="monospace" fontWeight="bold">
+                          {d.compactStats ? `R:R 1:${rr}` : `Entrée: ${formatPrice(d.entry)} · R:R 1:${rr} · Qty: ${qtyVal} ${pctDone > 0 ? `(${pctDone}%)` : ''}`}
+                        </text>
+                        <text x={startX + 6} y={tpY - 6} fill={d.textColor || '#6ee7b7'} opacity={txtOp} fontSize={fSize} fontFamily="monospace" fontWeight="bold">
+                          {d.compactStats ? `TP: ${formatPrice(d.tp)}` : `Target: ${formatPrice(d.tp)}`}
+                        </text>
+                      </>
+                    )}
                     {d.text && (
-                      <text x={startX + 6} y={entryY + 14} fill="#93c5fd" fontSize={10} fontFamily="sans-serif" fontWeight="bold">
+                      <text x={startX + 6} y={entryY + fSize + 3} fill={txtCol} opacity={txtOp} fontSize={fSize} fontFamily="sans-serif" fontWeight="bold">
                         📝 {d.text}
                       </text>
                     )}
-                    <text x={startX + 6} y={tpY - 6} fill="#6ee7b7" fontSize={10} fontFamily="monospace" fontWeight="bold">
-                      TP: {formatPrice(d.tp)} (Target)
-                    </text>
 
                     {/* Interactive Handles when selected */}
                     {isSelected && (

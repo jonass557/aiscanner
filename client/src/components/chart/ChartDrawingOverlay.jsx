@@ -166,17 +166,33 @@ export default function ChartDrawingOverlay({
       const entry = coords.price || 1;
       const offset = entry * 0.004;
       const isLong = activeTool === 'long_position';
+      const tpVal = isLong ? entry + offset * 2 : entry - offset * 2;
+      const slVal = isLong ? entry - offset : entry + offset;
+      const newId = Date.now().toString(36);
       setDrawings((prev) => [
         ...prev,
         {
-          id: Date.now().toString(36),
+          id: newId,
           type: activeTool,
+          entry,
+          tp: tpVal,
+          sl: slVal,
+          slPrice: slVal,
           p1: coords,
-          p2: { ...coords, x: coords.x + 140, price: isLong ? entry + offset * 2 : entry - offset * 2 },
-          slPrice: isLong ? entry - offset : entry + offset,
-          color: isLong ? '#10b981' : '#ef4444',
+          p2: { ...coords, x: coords.x + 140, price: tpVal },
+          color: '#787b86',
+          lineWidth: 1,
+          tpColor: '#089981',
+          tpOpacity: 0.2,
+          slColor: '#f23645',
+          slOpacity: 0.2,
+          textColor: '#ffffff',
+          textOpacity: 1,
+          fontSize: 11,
+          showPriceLabels: true,
         },
       ]);
+      setSelectedId(newId);
       if (!keepDrawing) onToolFinished?.();
       return;
     }
@@ -268,8 +284,12 @@ export default function ChartDrawingOverlay({
             selectedDrawing
               ? {
                   ...selectedDrawing,
-                  price: selectedDrawing.price ?? selectedDrawing.p1?.price,
-                  price2: selectedDrawing.price2 ?? selectedDrawing.p2?.price,
+                  entry: selectedDrawing.entry ?? selectedDrawing.p1?.price,
+                  price: selectedDrawing.price ?? selectedDrawing.entry ?? selectedDrawing.p1?.price,
+                  tp: selectedDrawing.tp ?? selectedDrawing.p2?.price,
+                  price2: selectedDrawing.price2 ?? selectedDrawing.tp ?? selectedDrawing.p2?.price,
+                  sl: selectedDrawing.sl ?? selectedDrawing.slPrice,
+                  slPrice: selectedDrawing.slPrice ?? selectedDrawing.sl,
                 }
               : { ...draftStyle, type: activeTool }
           }
@@ -284,11 +304,22 @@ export default function ChartDrawingOverlay({
                 prev.map((d) => {
                   if (d.id !== id) return d;
                   const next = { ...d, ...patch };
-                  if (patch.price != null && d.p1) {
-                    next.p1 = { ...d.p1, price: patch.price };
+                  const newEntry = patch.entry ?? patch.price;
+                  if (newEntry != null) {
+                    next.entry = newEntry;
+                    next.price = newEntry;
+                    if (d.p1) next.p1 = { ...d.p1, price: newEntry };
                   }
-                  if (patch.price2 != null && d.p2) {
-                    next.p2 = { ...d.p2, price: patch.price2 };
+                  const newTp = patch.tp ?? patch.price2;
+                  if (newTp != null) {
+                    next.tp = newTp;
+                    next.price2 = newTp;
+                    if (d.p2) next.p2 = { ...d.p2, price: newTp };
+                  }
+                  const newSl = patch.sl ?? patch.slPrice;
+                  if (newSl != null) {
+                    next.sl = newSl;
+                    next.slPrice = newSl;
                   }
                   return next;
                 })
@@ -321,7 +352,14 @@ export default function ChartDrawingOverlay({
             setSelectedId(c.id);
           }}
           onCopyDrawing={() => toast.success('Copié')}
-          onCreateAlert={() => toast.success('Alerte enregistrée')}
+          onCreateAlert={(al) => toast.success(`Alerte active : ${al?.message || 'Enregistrée'}`)}
+          onPlaceLimitOrder={(d) => {
+            const isLong = d.type === 'long_position' || d.type === 'long';
+            const e = Number(d.entry ?? d.price ?? 0).toFixed(5);
+            const tp = Number(d.tp ?? d.price2 ?? 0).toFixed(5);
+            const sl = Number(d.sl ?? d.slPrice ?? 0).toFixed(5);
+            toast.success(`Ordre Limit ${isLong ? 'BUY' : 'SELL'} ${symbol} @ ${e} (TP: ${tp} | SL: ${sl})`);
+          }}
         />
       )}
       <svg
@@ -570,35 +608,93 @@ export default function ChartDrawingOverlay({
             );
           }
 
-          if ((d.type === 'long_position' || d.type === 'short_position') && s1 && s2) {
-            const isLong = d.type === 'long_position';
+          if ((d.type === 'long_position' || d.type === 'short_position' || d.type === 'long' || d.type === 'short') && s1 && s2) {
+            const isLong = d.type === 'long_position' || d.type === 'long';
+            const entryP = d.entry ?? d.p1?.price ?? 0;
+            const tpP = d.tp ?? d.p2?.price ?? entryP;
+            const slP = d.sl ?? d.slPrice ?? entryP;
             const slY =
-              seriesRef.current && d.slPrice != null
-                ? seriesRef.current.priceToCoordinate(d.slPrice) ?? s1.y + (isLong ? 40 : -40)
+              seriesRef.current && slP != null
+                ? seriesRef.current.priceToCoordinate(slP) ?? s1.y + (isLong ? 40 : -40)
                 : s1.y + (isLong ? 40 : -40);
-            const w = Math.max(80, Math.abs(s2.x - s1.x));
+            const w = Math.max(90, Math.abs(s2.x - s1.x));
+            const tpCol = d.tpColor || '#089981';
+            const slCol = d.slColor || '#f23645';
+            const tpOp = d.tpOpacity ?? 0.2;
+            const slOp = d.slOpacity ?? 0.2;
+            const txtCol = d.textColor || '#ffffff';
+            const fSize = d.fontSize || 11;
+            const rr = (Math.abs(tpP - entryP) / Math.max(0.000001, Math.abs(entryP - slP))).toFixed(2);
+            const qty = Math.round(((d.accountSize ?? 1000) * ((d.riskValue ?? 25) / 100)) / Math.max(0.0001, Math.abs(entryP - slP)));
+            const showLabels = d.showPriceLabels ?? true;
             return (
               <g
                 key={d.id}
                 className="pointer-events-auto cursor-pointer"
                 onClick={(e) => handleDrawingClick(d, e)}
               >
+                {/* Profit Zone */}
                 <rect
                   x={s1.x}
                   y={Math.min(s1.y, s2.y)}
                   width={w}
                   height={Math.max(10, Math.abs(s2.y - s1.y))}
-                  fill="rgba(16, 185, 129, 0.22)"
-                  stroke="#10b981"
+                  fill={tpCol}
+                  fillOpacity={tpOp}
+                  stroke={tpCol}
+                  strokeWidth={d.lineWidth ?? 1}
                 />
+                {/* Stop Zone */}
                 <rect
                   x={s1.x}
                   y={Math.min(s1.y, slY)}
                   width={w}
                   height={Math.max(10, Math.abs(slY - s1.y))}
-                  fill="rgba(239, 68, 68, 0.22)"
-                  stroke="#ef4444"
+                  fill={slCol}
+                  fillOpacity={slOp}
+                  stroke={slCol}
+                  strokeWidth={d.lineWidth ?? 1}
                 />
+                {/* Entry border & diagonal */}
+                <line x1={s1.x} y1={s1.y} x2={s1.x + w} y2={s1.y} stroke={d.color || '#787b86'} strokeWidth={d.lineWidth ?? 1.5} />
+                <line x1={s1.x} y1={s1.y} x2={s1.x + w} y2={s2.y} stroke="#94a3b8" strokeWidth={1} strokeDasharray="4,4" />
+                {showLabels && (
+                  <>
+                    <text
+                      x={s1.x + 6}
+                      y={isLong ? s2.y + fSize + 2 : s2.y - 5}
+                      fill={txtCol}
+                      opacity={d.textOpacity ?? 1}
+                      fontSize={fSize}
+                      fontFamily="monospace"
+                      fontWeight="bold"
+                    >
+                      {d.compactStats ? `TP: ${tpP.toFixed(5)}` : `Target: ${tpP.toFixed(5)}`}
+                    </text>
+                    <text
+                      x={s1.x + 6}
+                      y={s1.y - 5}
+                      fill={txtCol}
+                      opacity={d.textOpacity ?? 1}
+                      fontSize={fSize}
+                      fontFamily="monospace"
+                      fontWeight="bold"
+                    >
+                      {d.compactStats ? `R:R ${rr}` : `R:R ${rr} · Qty: ${qty}`}
+                    </text>
+                    <text
+                      x={s1.x + 6}
+                      y={isLong ? slY - 5 : slY + fSize + 2}
+                      fill={txtCol}
+                      opacity={d.textOpacity ?? 1}
+                      fontSize={fSize}
+                      fontFamily="monospace"
+                      fontWeight="bold"
+                    >
+                      {d.compactStats ? `SL: ${slP.toFixed(5)}` : `Stop: ${slP.toFixed(5)}`}
+                    </text>
+                  </>
+                )}
               </g>
             );
           }
