@@ -37,6 +37,9 @@ import {
 } from '../../utils/candleSanitizer.js';
 import TradingViewNavbar from '../chart/TradingViewNavbar.jsx';
 import TradingViewLeftSidebar from '../chart/TradingViewLeftSidebar.jsx';
+import TradingViewStatusOverlay from '../chart/TradingViewStatusOverlay.jsx';
+import TradingViewBottomBar from '../chart/TradingViewBottomBar.jsx';
+import TradingViewRightSidebar from '../chart/TradingViewRightSidebar.jsx';
 import ChartDrawingOverlay from '../chart/ChartDrawingOverlay.jsx';
 import { DEFAULT_TV_SETTINGS } from '../chart/tradingViewConstants.js';
 
@@ -138,9 +141,11 @@ export default function LiveChart({
   const [lockState, setLockState] = useState({ drawings: false, indicators: false });
   const [hideState, setHideState] = useState({ drawings: false, indicators: false, positions: false });
   const [alwaysRemoveDrawings, setAlwaysRemoveDrawings] = useState(false);
+  const [activeRange, setActiveRange] = useState('1Y');
+  const [rightPanel, setRightPanel] = useState(null);
   const [tvSettings, setTvSettings] = useState(() => {
     try {
-      const saved = localStorage.getItem('tv_chart_settings_live');
+      const saved = localStorage.getItem('tv_chart_settings_live_v2');
       return saved ? JSON.parse(saved) : DEFAULT_TV_SETTINGS;
     } catch {
       return DEFAULT_TV_SETTINGS;
@@ -334,24 +339,24 @@ export default function LiveChart({
         width: chartContainerRef.current.clientWidth,
         height: 480,
         layout: {
-          background: { type: ColorType.Solid, color: '#090d16' },
-          textColor: '#94a3b8',
+          background: { type: ColorType.Solid, color: '#ffffff' },
+          textColor: '#787b86',
           fontSize: 12,
         },
         grid: {
-          vertLines: { color: 'rgba(30, 41, 59, 0.4)' },
-          horzLines: { color: 'rgba(30, 41, 59, 0.4)' },
+          vertLines: { color: '#f0f3fa' },
+          horzLines: { color: '#f0f3fa' },
         },
         crosshair: {
           mode: CrosshairMode.Normal,
         },
         rightPriceScale: {
-          borderColor: 'rgba(51, 65, 85, 0.6)',
+          borderColor: '#e0e3eb',
           scaleMargins: { top: 0.12, bottom: 0.12 },
           autoScale: true,
         },
         timeScale: {
-          borderColor: 'rgba(51, 65, 85, 0.6)',
+          borderColor: '#e0e3eb',
           timeVisible: true,
           secondsVisible: false,
         },
@@ -791,7 +796,7 @@ export default function LiveChart({
       )}
 
       {/* Canvas Area with TradingView Left Sidebar */}
-      <div className="flex w-full bg-[#090d16]">
+      <div className="flex w-full bg-white text-[#131722]">
         <TradingViewLeftSidebar
           activeTool={activeDrawingTool}
           cursorMode={cursorMode}
@@ -842,8 +847,20 @@ export default function LiveChart({
           onToggleAlwaysRemove={() => setAlwaysRemoveDrawings((v) => !v)}
           onAiRange={() => toast('AI Range : cliquez deux points sur le graphique', { icon: '✨' })}
         />
-        <div className="relative flex-1 min-h-[480px] w-full bg-[#090d16]">
-          <ChartDrawingOverlay
+        {/* Central Chart + Bottom Bar */}
+        <div className="flex-1 flex flex-col min-w-0 bg-white">
+          <div className="relative flex-1 min-h-[480px] w-full bg-white">
+            <TradingViewStatusOverlay
+              symbol={activeSymbol}
+              timeframe={activeTf}
+              provider={activeProvider}
+              bar={lastBar}
+              decimals={getDecimals(lastBar?.close || 1)}
+              showBuySell={tvSettings?.trading?.buySellButtons !== false}
+              onSell={() => toast.success(`Ordre SELL ${activeSymbol} @ ${lastBar?.close}`)}
+              onBuy={() => toast.success(`Ordre BUY ${activeSymbol} @ ${lastBar?.close}`)}
+            />
+            <ChartDrawingOverlay
             chartRef={chartRef}
             seriesRef={seriesRef}
             candles={candles}
@@ -927,8 +944,27 @@ export default function LiveChart({
           </div>
         )}
 
-        <div ref={chartContainerRef} className="h-[480px] w-full" />
+          <div ref={chartContainerRef} className="h-[480px] w-full" />
+          </div>
+          <TradingViewBottomBar
+            activeRange={activeRange}
+            onSelectRange={(r) => {
+              setActiveRange(r);
+              if (chartRef.current) {
+                try {
+                  chartRef.current.timeScale().fitContent();
+                } catch {}
+              }
+            }}
+            onOpenGoToDate={() => toast('Sélectionnez la plage sur le graphique', { icon: '📅' })}
+            timezone="UTC-5"
+          />
         </div>
+        <TradingViewRightSidebar
+          activePanel={rightPanel}
+          onSelectPanel={(p) => setRightPanel(p)}
+          alertsCount={tvAlerts.length}
+        />
       </div>
 
       {/* Bottom Confluences Footer */}

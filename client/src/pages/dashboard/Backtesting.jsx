@@ -68,6 +68,9 @@ import { sanitizeCandles, generateRealisticCandles, getDecimals } from '../../ut
 import { useLanguage } from '../../context/LanguageContext.jsx';
 import TradingViewNavbar from '../../components/chart/TradingViewNavbar.jsx';
 import TradingViewLeftSidebar from '../../components/chart/TradingViewLeftSidebar.jsx';
+import TradingViewStatusOverlay from '../../components/chart/TradingViewStatusOverlay.jsx';
+import TradingViewBottomBar from '../../components/chart/TradingViewBottomBar.jsx';
+import TradingViewRightSidebar from '../../components/chart/TradingViewRightSidebar.jsx';
 import { DEFAULT_TV_SETTINGS } from '../../components/chart/tradingViewConstants.js';
 
 const INITIAL_CAPITAL = 10000;
@@ -375,24 +378,24 @@ export default function Backtesting() {
   const [chartTheme, setChartTheme] = useState(THEME_COLORS[0]);
   const [customChartColors, setCustomChartColors] = useState(() => {
     try {
-      const saved = localStorage.getItem('backtest_chart_custom_colors');
+      const saved = localStorage.getItem('tv_backtest_chart_colors_v2');
       return saved ? JSON.parse(saved) : null;
     } catch {
       return null;
     }
   });
-  const [upColor, setUpColor] = useState(() => customChartColors?.upColor || '#10b981');
-  const [downColor, setDownColor] = useState(() => customChartColors?.downColor || '#ef4444');
-  const [wickUpColor, setWickUpColor] = useState(() => customChartColors?.wickUpColor || '#10b981');
-  const [wickDownColor, setWickDownColor] = useState(() => customChartColors?.wickDownColor || '#ef4444');
-  const [chartBg, setChartBg] = useState(() => customChartColors?.chartBg || '#090d16');
-  const [gridColor, setGridColor] = useState(() => customChartColors?.gridColor || 'rgba(30, 41, 59, 0.4)');
+  const [upColor, setUpColor] = useState(() => customChartColors?.upColor || '#089981');
+  const [downColor, setDownColor] = useState(() => customChartColors?.downColor || '#f23645');
+  const [wickUpColor, setWickUpColor] = useState(() => customChartColors?.wickUpColor || '#089981');
+  const [wickDownColor, setWickDownColor] = useState(() => customChartColors?.wickDownColor || '#f23645');
+  const [chartBg, setChartBg] = useState(() => customChartColors?.chartBg || '#ffffff');
+  const [gridColor, setGridColor] = useState(() => customChartColors?.gridColor || '#f0f3fa');
   const [showGrid, setShowGrid] = useState(() => customChartColors?.showGrid !== false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   useEffect(() => {
     localStorage.setItem(
-      'backtest_chart_custom_colors',
+      'tv_backtest_chart_colors_v2',
       JSON.stringify({
         upColor,
         downColor,
@@ -423,6 +426,8 @@ export default function Backtesting() {
   const [lockState, setLockState] = useState({ drawings: false, indicators: false });
   const [hideState, setHideState] = useState({ drawings: false, indicators: false, positions: false });
   const [alwaysRemoveDrawings, setAlwaysRemoveDrawings] = useState(false);
+  const [activeRange, setActiveRange] = useState('1Y');
+  const [rightPanel, setRightPanel] = useState(null);
   const [tvSettings, setTvSettings] = useState(() => {
     try {
       const saved = localStorage.getItem('tv_chart_settings_backtest');
@@ -2185,7 +2190,7 @@ export default function Backtesting() {
   return (
     <div
       ref={chartWrapperRef}
-      className="flex flex-col h-[calc(100vh-65px)] w-full bg-[#090d16] text-gray-200 select-none overflow-hidden"
+      className="flex flex-col h-[calc(100vh-57px)] w-full bg-white text-[#131722] select-none overflow-hidden"
     >
       {/* 1. TRADINGVIEW TOP NAVBAR (Backtesting Mode: includes Replay & Undo/Redo) */}
       <TradingViewNavbar
@@ -2440,10 +2445,29 @@ export default function Backtesting() {
           }
         />
 
-        {/* CENTRAL CHART CANVAS: Stretches 100% full width and height */}
-        <div className="flex-1 relative h-full w-full bg-[#090d16] overflow-hidden">
-          {/* Floating Bottom Bar Replay Controls (TradingView Replay Bar) */}
-          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 rounded-xl border border-[#26355c] bg-[#0f1629]/95 px-2.5 py-1.5 shadow-2xl backdrop-blur-md">
+        {/* CENTRAL CHART CANVAS + BOTTOM BAR */}
+        <div className="flex-1 flex flex-col min-w-0 h-full bg-white overflow-hidden">
+          <div className="flex-1 relative h-full w-full bg-white overflow-hidden">
+            <TradingViewStatusOverlay
+              symbol={selectedPair.symbol}
+              timeframe={timeframe}
+              provider={activeProvider}
+              bar={crosshairData || currentCandle}
+              decimals={getDecimals(selectedPair.base)}
+              showBuySell={tvSettings?.trading?.buySellButtons !== false}
+              onSell={() => {
+                setOrderType('SELL');
+                setActiveDrawer('order');
+                toast('Ordre VENTE (SELL) prêt', { icon: '📉' });
+              }}
+              onBuy={() => {
+                setOrderType('BUY');
+                setActiveDrawer('order');
+                toast('Ordre ACHAT (BUY) prêt', { icon: '📈' });
+              }}
+            />
+            {/* Floating Bottom Bar Replay Controls (moved slightly up above TradingViewBottomBar) */}
+            <div className="absolute bottom-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 rounded-xl border border-[#e0e3eb] bg-white/95 px-2.5 py-1 shadow-lg backdrop-blur-md text-[#131722]">
             <button
               onClick={() => {
                 setCutMode(!cutMode);
@@ -3710,22 +3734,32 @@ export default function Backtesting() {
             })}
           </svg>
 
-          {/* Bottom Bar: Candle Metrics (O, H, L, C, Replay Bar Index) */}
-          {(crosshairData || currentCandle) && (
-            <div className="absolute bottom-0 left-0 right-0 z-10 flex flex-wrap items-center justify-between border-t border-gray-800 bg-[#0d1322]/90 px-4 py-1.5 text-xs font-mono text-gray-400 backdrop-blur">
-              <div className="flex items-center gap-4">
-                <span>O: <strong className="text-gray-200">{crosshairData?.open ?? currentCandle.open}</strong></span>
-                <span>H: <strong className="text-emerald-400">{crosshairData?.high ?? currentCandle.high}</strong></span>
-                <span>L: <strong className="text-rose-400">{crosshairData?.low ?? currentCandle.low}</strong></span>
-                <span>C: <strong className="text-gray-200">{crosshairData?.close ?? currentCandle.close}</strong></span>
-              </div>
-              <div className="flex items-center gap-4 text-[11px]">
-                <span>Bougie: <strong className="text-brand-400">{replayIndex}</strong> / {allCandles.length}</span>
-                <span>📅 <strong className="text-blue-300">{crosshairData ? crosshairData.fullDateTime : new Date(currentCandle.time * 1000).toLocaleString('fr-FR')}</strong></span>
-              </div>
-            </div>
-          )}
+          </div>
+
+          <TradingViewBottomBar
+            activeRange={activeRange}
+            onSelectRange={(r) => {
+              setActiveRange(r);
+              if (chartInstanceRef.current) {
+                try {
+                  chartInstanceRef.current.timeScale().fitContent();
+                } catch {}
+              }
+            }}
+            onOpenGoToDate={() => setShowDateRangeModal(true)}
+            timezone="UTC-5"
+          />
         </div>
+
+        <TradingViewRightSidebar
+          activePanel={rightPanel}
+          onSelectPanel={(p) => {
+            setRightPanel(p);
+            if (p === 'objects') setActiveDrawer('tools');
+            else if (p === 'alerts') toast(`${tvAlerts.length} alerte(s) active(s)`);
+          }}
+          alertsCount={tvAlerts.length}
+        />
 
         {/* 3. SIDE OVERLAY DRAWERS (Order Placement, Positions, History, Tools, Indicators) */}
 

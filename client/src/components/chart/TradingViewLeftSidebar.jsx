@@ -119,8 +119,8 @@ export default function TradingViewLeftSidebar({
   const railBtnClass = (isActive) =>
     `group relative flex h-9 w-9 items-center justify-center rounded-lg transition ${
       isActive
-        ? 'bg-[#1f2b4d] text-white shadow-sm ring-1 ring-indigo-500/40'
-        : 'text-slate-300 hover:bg-[#161f38] hover:text-white'
+        ? 'bg-[#e0e3eb] text-[#131722] font-bold'
+        : 'text-[#131722] hover:bg-[#f0f3fa]'
     }`;
 
   const activeEmojiCatObj =
@@ -129,11 +129,11 @@ export default function TradingViewLeftSidebar({
   return (
     <aside
       ref={railRef}
-      className="relative w-12 shrink-0 border-r border-[#1e2b4e] bg-[#0d1322] flex flex-col items-center py-2 z-30 select-none gap-0.5"
+      className="relative w-12 shrink-0 border-r border-[#e0e3eb] bg-white flex flex-col items-center py-2 z-30 select-none gap-0.5"
     >
       {/* Optional Backtesting Quick Slots (Order / Positions / History) */}
       {topSlot && (
-        <div className="flex flex-col items-center gap-1 pb-1.5 mb-1 border-b border-[#1e2b4e] w-full">
+        <div className="flex flex-col items-center gap-1 pb-1.5 mb-1 border-b border-[#e0e3eb] w-full">
           {topSlot}
         </div>
       )}

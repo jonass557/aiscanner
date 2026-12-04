@@ -334,32 +334,32 @@ export default function TradingViewNavbar({
   return (
     <div
       ref={navRef}
-      className="relative flex items-center justify-between border-b border-[#1e2b4e] bg-[#0d1322] px-2 sm:px-3 py-1.5 gap-1.5 text-xs select-none z-30"
+      className="relative flex items-center justify-between border-b border-[#e0e3eb] bg-white px-2 sm:px-3 py-1.5 gap-1.5 text-xs text-[#131722] select-none z-30"
     >
       {/* LEFT + CENTER TRADINGVIEW TOOLS */}
       <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto scrollbar-none min-w-0">
         {/* 1. PAIR PILL + SWITCH DATA ICON */}
-        <div className="flex items-center rounded-full bg-[#161f38] border border-[#26355c] p-0.5 shrink-0">
+        <div className="flex items-center rounded-full bg-[#f0f3fa] border border-[#e0e3eb] p-0.5 shrink-0">
           <button
             type="button"
             onClick={() => setOpenMenu(openMenu === 'symbol' ? null : 'symbol')}
-            className="flex items-center gap-1.5 rounded-full px-2.5 py-1 font-extrabold text-white hover:bg-[#1f2b4d] transition"
+            className="flex items-center gap-1.5 rounded-full px-2.5 py-1 font-extrabold text-[#131722] hover:bg-[#e0e3eb]/70 transition"
             title="Changer de paire / Voir les fournisseurs"
           >
-            <Search className="h-3.5 w-3.5 text-slate-400" />
+            <Search className="h-3.5 w-3.5 text-[#787b86]" />
             <span className="tracking-wide">{cleanSymbol}</span>
-            <span className="hidden md:inline text-[10px] font-semibold text-slate-400">
+            <span className="hidden md:inline text-[10px] font-semibold text-[#787b86]">
               {provider}
             </span>
           </button>
-          <div className="h-4 w-[1px] bg-[#26355c]" />
+          <div className="h-4 w-[1px] bg-[#d1d4dc]" />
           <button
             type="button"
             onClick={() => setOpenMenu(openMenu === 'switchData' ? null : 'switchData')}
             className={`flex items-center justify-center rounded-full p-1.5 transition ${
               openMenu === 'switchData' || analysisModal
-                ? 'bg-indigo-600 text-white'
-                : 'text-slate-300 hover:bg-[#1f2b4d] hover:text-white'
+                ? 'bg-[#131722] text-white'
+                : 'text-[#131722] hover:bg-[#e0e3eb]/70'
             }`}
             title="Switch data (Chart, Technicals, Seasonals, News, Community)"
           >
@@ -371,13 +371,13 @@ export default function TradingViewNavbar({
         <button
           type="button"
           onClick={() => setOpenMenu(openMenu === 'compare' ? null : 'compare')}
-          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[#26355c] bg-[#161f38] text-slate-200 hover:bg-[#1f2b4d] hover:text-white transition"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[#e0e3eb] bg-white text-[#131722] hover:bg-[#f0f3fa] transition"
           title="Comparer ou ajouter un symbole"
         >
           <Plus className="h-3.5 w-3.5" />
         </button>
 
-        <div className="h-4 w-[1px] bg-[#1e2b4e] shrink-0 mx-0.5" />
+        <div className="h-4 w-[1px] bg-[#e0e3eb] shrink-0 mx-0.5" />
 
         {/* 3. TIMEFRAME SELECTOR */}
         <button
@@ -385,15 +385,15 @@ export default function TradingViewNavbar({
           onClick={() => setOpenMenu(openMenu === 'timeframe' ? null : 'timeframe')}
           className={`flex items-center gap-1 rounded-lg px-2 py-1 font-bold shrink-0 transition ${
             openMenu === 'timeframe'
-              ? 'bg-[#1f2b4d] text-white'
-              : 'text-slate-200 hover:bg-[#161f38] hover:text-white'
+              ? 'bg-[#f0f3fa] text-[#131722]'
+              : 'text-[#131722] hover:bg-[#f0f3fa]'
           }`}
           title="Timeframes (Ticks, Secondes, Minutes, Heures, Jours)"
         >
           <span>{tfDisplay}</span>
         </button>
 
-        <div className="h-4 w-[1px] bg-[#1e2b4e] shrink-0 mx-0.5" />
+        <div className="h-4 w-[1px] bg-[#e0e3eb] shrink-0 mx-0.5" />
 
         {/* 4. CANDLE / CHART TYPE SELECTOR */}
         <button
@@ -401,15 +401,15 @@ export default function TradingViewNavbar({
           onClick={() => setOpenMenu(openMenu === 'chartType' ? null : 'chartType')}
           className={`flex items-center gap-1 rounded-lg px-2 py-1 shrink-0 transition ${
             openMenu === 'chartType'
-              ? 'bg-[#1f2b4d] text-white'
-              : 'text-slate-300 hover:bg-[#161f38] hover:text-white'
+              ? 'bg-[#f0f3fa] text-[#131722]'
+              : 'text-[#131722] hover:bg-[#f0f3fa]'
           }`}
           title="Style de bougies / graphique"
         >
           <CandlestickChart className="h-4 w-4" />
         </button>
 
-        <div className="h-4 w-[1px] bg-[#1e2b4e] shrink-0 mx-0.5" />
+        <div className="h-4 w-[1px] bg-[#e0e3eb] shrink-0 mx-0.5" />
 
         {/* 5. INDICATORS + TEMPLATE DROPDOWN */}
         <button
@@ -417,14 +417,14 @@ export default function TradingViewNavbar({
           onClick={() => setOpenMenu(openMenu === 'indicators' ? null : 'indicators')}
           className={`flex items-center gap-1.5 rounded-lg px-2 py-1 font-semibold shrink-0 transition ${
             openMenu === 'indicators'
-              ? 'bg-[#1f2b4d] text-white'
-              : 'text-slate-200 hover:bg-[#161f38] hover:text-white'
+              ? 'bg-[#f0f3fa] text-[#131722]'
+              : 'text-[#131722] hover:bg-[#f0f3fa]'
           }`}
           title="Indicators & Templates"
         >
-          <Sliders className="h-3.5 w-3.5 text-indigo-400" />
+          <Sliders className="h-3.5 w-3.5 text-[#131722]" />
           <span>Indicators</span>
-          <ChevronDown className="h-3 w-3 text-slate-400" />
+          <ChevronDown className="h-3 w-3 text-[#787b86]" />
         </button>
 
         {/* 6. ALERT ICON */}
@@ -433,15 +433,15 @@ export default function TradingViewNavbar({
           onClick={() => setOpenMenu(openMenu === 'alert' ? null : 'alert')}
           className={`flex items-center gap-1.5 rounded-lg px-2 py-1 font-semibold shrink-0 transition relative ${
             openMenu === 'alert'
-              ? 'bg-[#1f2b4d] text-white'
-              : 'text-slate-200 hover:bg-[#161f38] hover:text-white'
+              ? 'bg-[#f0f3fa] text-[#131722]'
+              : 'text-[#131722] hover:bg-[#f0f3fa]'
           }`}
           title="Créer une alerte"
         >
-          <AlarmClock className="h-3.5 w-3.5 text-amber-400" />
+          <AlarmClock className="h-3.5 w-3.5 text-[#131722]" />
           <span className="hidden sm:inline">Alert</span>
           {alerts.length > 0 && (
-            <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-black text-slate-950">
+            <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#2962ff] px-1 text-[9px] font-black text-white">
               {alerts.length}
             </span>
           )}
@@ -454,8 +454,8 @@ export default function TradingViewNavbar({
             onClick={onToggleReplay}
             className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-semibold shrink-0 transition ${
               isReplayActive
-                ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/30'
-                : 'text-slate-200 hover:bg-[#161f38] hover:text-white'
+                ? 'bg-[#2962ff] text-white shadow-sm'
+                : 'text-[#131722] hover:bg-[#f0f3fa]'
             }`}
             title="Bar Replay (Couper / Rejouer le marché)"
           >
@@ -467,12 +467,12 @@ export default function TradingViewNavbar({
         {/* 8. UNDO / REDO ARROWS (UNIQUEMENT SUR BACKTESTING) */}
         {isBacktesting && (
           <>
-            <div className="h-4 w-[1px] bg-[#1e2b4e] shrink-0 mx-0.5" />
+            <div className="h-4 w-[1px] bg-[#e0e3eb] shrink-0 mx-0.5" />
             <button
               type="button"
               onClick={onUndo}
               disabled={!canUndo}
-              className="p-1.5 rounded-lg text-slate-300 hover:bg-[#161f38] hover:text-white disabled:opacity-35 transition shrink-0"
+              className="p-1.5 rounded-lg text-[#131722] hover:bg-[#f0f3fa] disabled:opacity-35 transition shrink-0"
               title="Annuler (Undo)"
             >
               <Undo2 className="h-3.5 w-3.5" />
@@ -481,7 +481,7 @@ export default function TradingViewNavbar({
               type="button"
               onClick={onRedo}
               disabled={!canRedo}
-              className="p-1.5 rounded-lg text-slate-300 hover:bg-[#161f38] hover:text-white disabled:opacity-35 transition shrink-0"
+              className="p-1.5 rounded-lg text-[#131722] hover:bg-[#f0f3fa] disabled:opacity-35 transition shrink-0"
               title="Rétablir (Redo)"
             >
               <Redo2 className="h-3.5 w-3.5" />
@@ -489,7 +489,7 @@ export default function TradingViewNavbar({
           </>
         )}
 
-        <div className="h-4 w-[1px] bg-[#1e2b4e] shrink-0 mx-0.5" />
+        <div className="h-4 w-[1px] bg-[#e0e3eb] shrink-0 mx-0.5" />
 
         {/* 9. LAYOUT (ANONYME ▾) */}
         <button
@@ -497,23 +497,23 @@ export default function TradingViewNavbar({
           onClick={() => setOpenMenu(openMenu === 'layout' ? null : 'layout')}
           className={`flex items-center gap-1.5 rounded-lg px-2 py-1 font-semibold shrink-0 transition ${
             openMenu === 'layout'
-              ? 'bg-[#1f2b4d] text-white'
-              : 'text-slate-200 hover:bg-[#161f38] hover:text-white'
+              ? 'bg-[#f0f3fa] text-[#131722]'
+              : 'text-[#131722] hover:bg-[#f0f3fa]'
           }`}
           title="Gérer les layouts du graphique"
         >
-          <LayoutTemplate className="h-3.5 w-3.5 text-slate-400" />
+          <LayoutTemplate className="h-3.5 w-3.5 text-[#787b86]" />
           <span className="max-w-[90px] truncate">{layoutName}</span>
-          <ChevronDown className="h-3 w-3 text-slate-400" />
+          <ChevronDown className="h-3 w-3 text-[#787b86]" />
         </button>
 
-        <div className="h-4 w-[1px] bg-[#1e2b4e] shrink-0 mx-0.5" />
+        <div className="h-4 w-[1px] bg-[#e0e3eb] shrink-0 mx-0.5" />
 
         {/* 10. QUICK SEARCH */}
         <button
           type="button"
           onClick={() => setOpenMenu(openMenu === 'quickSearch' ? null : 'quickSearch')}
-          className="p-1.5 rounded-lg text-slate-300 hover:bg-[#161f38] hover:text-white transition shrink-0"
+          className="p-1.5 rounded-lg text-[#131722] hover:bg-[#f0f3fa] transition shrink-0"
           title="Quick Search (Outils, Paires, Actions)"
         >
           <Search className="h-3.5 w-3.5" />
@@ -523,7 +523,7 @@ export default function TradingViewNavbar({
         <button
           type="button"
           onClick={() => setOpenMenu(openMenu === 'settings' ? null : 'settings')}
-          className="p-1.5 rounded-lg text-slate-300 hover:bg-[#161f38] hover:text-white transition shrink-0"
+          className="p-1.5 rounded-lg text-[#131722] hover:bg-[#f0f3fa] transition shrink-0"
           title="Settings (Symbol, Status line, Scales, Canvas, Trading, Alerts, Events)"
         >
           <Settings className="h-3.5 w-3.5" />
@@ -533,7 +533,7 @@ export default function TradingViewNavbar({
         <button
           type="button"
           onClick={onToggleFullscreen}
-          className="p-1.5 rounded-lg text-slate-300 hover:bg-[#161f38] hover:text-white transition shrink-0"
+          className="p-1.5 rounded-lg text-[#131722] hover:bg-[#f0f3fa] transition shrink-0"
           title="Fullscreen mode"
         >
           {isFullscreen ? (
@@ -547,7 +547,7 @@ export default function TradingViewNavbar({
         <button
           type="button"
           onClick={onTakeSnapshot}
-          className="p-1.5 rounded-lg text-slate-300 hover:bg-[#161f38] hover:text-white transition shrink-0"
+          className="p-1.5 rounded-lg text-[#131722] hover:bg-[#f0f3fa] transition shrink-0"
           title="Take a snapshot (PNG)"
         >
           <Camera className="h-3.5 w-3.5" />
@@ -557,7 +557,7 @@ export default function TradingViewNavbar({
         <button
           type="button"
           onClick={() => setOpenMenu(openMenu === 'shareIdea' ? null : 'shareIdea')}
-          className="p-1.5 rounded-lg text-slate-300 hover:bg-[#161f38] hover:text-amber-300 transition shrink-0"
+          className="p-1.5 rounded-lg text-[#131722] hover:bg-[#f0f3fa] transition shrink-0"
           title="Share your idea with trading community"
         >
           <Lightbulb className="h-3.5 w-3.5" />
@@ -567,7 +567,7 @@ export default function TradingViewNavbar({
         <button
           type="button"
           onClick={() => setOpenMenu(openMenu === 'trade' ? null : 'trade')}
-          className="rounded-full border border-[#2b3c66] bg-[#161f38] px-3 py-1 text-xs font-bold text-white hover:bg-[#223056] transition shrink-0"
+          className="rounded-full border border-[#e0e3eb] bg-white px-3 py-1 text-xs font-bold text-[#131722] hover:bg-[#f0f3fa] transition shrink-0"
           title="Trade with your brokers"
         >
           Trade
