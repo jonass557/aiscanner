@@ -2905,7 +2905,17 @@ export default function Backtesting() {
                     {d.text && (
                       <g>
                         <rect x={x + 4} y={30} width={Math.max(60, d.text.length * 7 + 10)} height={18} rx={3} fill="#0d1322" stroke={d.color || '#3b82f6'} strokeWidth={1} />
-                        <text x={x + 8} y={42} fill="#e2e8f0" fontSize={10} fontWeight="bold">{d.text}</text>
+                        <text
+                          x={x + 8}
+                          y={42}
+                          fill={d.textColor || '#e2e8f0'}
+                          opacity={d.textOpacity ?? 1}
+                          fontSize={d.fontSize || 11}
+                          fontWeight={d.textBold ? 'bold' : 'normal'}
+                          fontStyle={d.textItalic ? 'italic' : 'normal'}
+                        >
+                          {d.text}
+                        </text>
                       </g>
                     )}
                     {isSelected && (
@@ -2928,51 +2938,93 @@ export default function Backtesting() {
                 const p1 = getCoords(d.time, d.price);
                 const p2 = getCoords(d.time2, d.price2);
                 if (!p1 || !p2) return null;
+                const lCol = d.color || '#2962ff';
+                const lDash = d.lineStyle === 'dashed' ? '6,6' : d.lineStyle === 'dotted' ? '2,4' : 'none';
+                const dx = p2.x - p1.x;
+                const dy = p2.y - p1.y;
+                const extMode = d.extend || 'none';
+                const len = Math.max(10, Math.hypot(dx, dy));
+                const x1Eff = (extMode === 'left' || extMode === 'both') ? p1.x - (dx / len) * 1400 : p1.x;
+                const y1Eff = (extMode === 'left' || extMode === 'both') ? p1.y - (dy / len) * 1400 : p1.y;
+                const x2Eff = (extMode === 'right' || extMode === 'both') ? p2.x + (dx / len) * 1400 : p2.x;
+                const y2Eff = (extMode === 'right' || extMode === 'both') ? p2.y + (dy / len) * 1400 : p2.y;
+                const midX = (p1.x + p2.x) / 2;
+                const midY = (p1.y + p2.y) / 2;
+                const diffP = Number(d.price2 ?? d.price) - Number(d.price);
+                const pctP = d.price ? ((diffP / d.price) * 100).toFixed(2) : '0.00';
+                const showStats = d.lineStats && d.lineStats !== 'Hidden';
+                const statsX = d.lineStatsPos === 'Left' ? p1.x : d.lineStatsPos === 'Center' ? midX : p2.x;
+                const statsY = d.lineStatsPos === 'Left' ? p1.y : d.lineStatsPos === 'Center' ? midY : p2.y;
+                const markerId = `bt-arrow-${d.id}`;
                 return (
-                  <g key={d.id} className="pointer-events-auto cursor-pointer" onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}>
+                  <g
+                    key={d.id}
+                    opacity={d.lineOpacity ?? 1}
+                    className="pointer-events-auto cursor-pointer"
+                    onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}
+                  >
+                    {(d.lineEndRight === 'arrow' || d.lineEndLeft === 'arrow') && (
+                      <defs>
+                        <marker id={markerId} markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto-start-reverse">
+                          <path d="M 0 0 L 8 4 L 0 8 z" fill={lCol} />
+                        </marker>
+                      </defs>
+                    )}
                     <line
-                      x1={p1.x}
-                      y1={p1.y}
-                      x2={p2.x}
-                      y2={p2.y}
-                      stroke={d.color || '#3b82f6'}
-                      strokeWidth={d.lineWidth || 2}
-                      strokeDasharray={d.lineStyle === 'dashed' ? '6,6' : d.lineStyle === 'dotted' ? '2,4' : 'none'}
+                      x1={x1Eff}
+                      y1={y1Eff}
+                      x2={x2Eff}
+                      y2={y2Eff}
+                      stroke={lCol}
+                      strokeWidth={d.lineWidth ?? 1.5}
+                      strokeDasharray={lDash}
+                      markerStart={d.lineEndLeft === 'arrow' ? `url(#${markerId})` : undefined}
+                      markerEnd={d.lineEndRight === 'arrow' ? `url(#${markerId})` : undefined}
                     />
                     {/* Transparent drag hit line for moving body */}
                     <line
-                      x1={p1.x}
-                      y1={p1.y}
-                      x2={p2.x}
-                      y2={p2.y}
+                      x1={x1Eff}
+                      y1={y1Eff}
+                      x2={x2Eff}
+                      y2={y2Eff}
                       stroke="transparent"
                       strokeWidth={20}
                       cursor="move"
                       {...makeDragProps(d, 'body')}
                     />
+                    {d.showMiddlePoint && (
+                      <circle cx={midX} cy={midY} r={3.5} fill={lCol} stroke="#ffffff" strokeWidth={1} />
+                    )}
+                    {d.showPriceLabels && (
+                      <>
+                        <text x={p1.x + 6} y={p1.y - 6} fill={lCol} fontSize={10} fontFamily="monospace" fontWeight="bold">
+                          {formatPrice(d.price)}
+                        </text>
+                        <text x={p2.x + 6} y={p2.y - 6} fill={lCol} fontSize={10} fontFamily="monospace" fontWeight="bold">
+                          {formatPrice(d.price2)}
+                        </text>
+                      </>
+                    )}
+                    {showStats && (
+                      <text x={statsX + 8} y={statsY + 14} fill={lCol} fontSize={11} fontFamily="monospace" fontWeight="bold">
+                        {diffP >= 0 ? '+' : ''}{formatPrice(diffP)} ({pctP}%)
+                      </text>
+                    )}
                     {/* Note on trendline if present */}
                     {d.text && (
-                      <g>
-                        <rect
-                          x={(p1.x + p2.x) / 2 - 40}
-                          y={(p1.y + p2.y) / 2 - 20}
-                          width={Math.max(70, d.text.length * 6.5 + 12)}
-                          height={18}
-                          rx={4}
-                          fill="#0d1322"
-                          stroke={d.color || '#3b82f6'}
-                          strokeWidth={1}
-                        />
-                        <text
-                          x={(p1.x + p2.x) / 2 - 34}
-                          y={(p1.y + p2.y) / 2 - 8}
-                          fill="#f1f5f9"
-                          fontSize={10}
-                          fontWeight="bold"
-                        >
-                          {d.text}
-                        </text>
-                      </g>
+                      <text
+                        x={d.textHAlign === 'Left' ? p1.x + 8 : d.textHAlign === 'Right' ? p2.x - 8 : midX}
+                        y={d.textVAlign === 'Bottom' ? midY + (d.fontSize || 16) + 4 : d.textVAlign === 'Top' ? midY - 10 : midY - 6}
+                        textAnchor={d.textHAlign === 'Left' ? 'start' : d.textHAlign === 'Right' ? 'end' : 'middle'}
+                        fill={d.textColor || '#f1f5f9'}
+                        opacity={d.textOpacity ?? 1}
+                        fontSize={d.fontSize || 16}
+                        fontWeight={d.textBold ? 'bold' : 'normal'}
+                        fontStyle={d.textItalic ? 'italic' : 'normal'}
+                        style={{ pointerEvents: 'none' }}
+                      >
+                        {d.text}
+                      </text>
                     )}
                     {isSelected && (
                       <>

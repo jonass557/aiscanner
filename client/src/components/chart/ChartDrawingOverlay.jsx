@@ -435,46 +435,89 @@ export default function ChartDrawingOverlay({
           }
 
           if (d.type === 'horizontal' || d.type === 'horizontal_ray') {
+            const hCol = d.color || '#2962ff';
+            const hDash = d.lineStyle === 'dashed' ? '6,6' : d.lineStyle === 'dotted' ? '2,4' : 'none';
             return (
-              <line
+              <g
                 key={d.id}
-                x1={d.type === 'horizontal_ray' ? s1.x : 0}
-                y1={s1.y}
-                x2="100%"
-                y2={s1.y}
-                stroke={d.color || '#3b82f6'}
-                strokeWidth={2}
+                opacity={d.lineOpacity ?? 1}
                 className="pointer-events-auto cursor-pointer"
                 onClick={(e) => handleDrawingClick(d, e)}
-              />
+              >
+                <line
+                  x1={d.type === 'horizontal_ray' ? s1.x : 0}
+                  y1={s1.y}
+                  x2="100%"
+                  y2={s1.y}
+                  stroke={hCol}
+                  strokeWidth={d.lineWidth ?? 1.5}
+                  strokeDasharray={hDash}
+                />
+                {d.text && (
+                  <text
+                    x={d.type === 'horizontal_ray' ? s1.x + 8 : 16}
+                    y={d.textVAlign === 'Bottom' ? s1.y + (d.fontSize || 14) + 2 : s1.y - 6}
+                    fill={d.textColor || hCol}
+                    opacity={d.textOpacity ?? 1}
+                    fontSize={d.fontSize || 14}
+                    fontWeight={d.textBold ? 'bold' : 'normal'}
+                    fontStyle={d.textItalic ? 'italic' : 'normal'}
+                  >
+                    {d.text}
+                  </text>
+                )}
+              </g>
             );
           }
 
           if (d.type === 'vertical') {
+            const vCol = d.color || '#2962ff';
+            const vDash = d.lineStyle === 'dashed' ? '6,6' : d.lineStyle === 'dotted' ? '2,4' : 'none';
             return (
-              <line
+              <g
                 key={d.id}
-                x1={s1.x}
-                y1={0}
-                x2={s1.x}
-                y2="100%"
-                stroke={d.color || '#3b82f6'}
-                strokeWidth={2}
+                opacity={d.lineOpacity ?? 1}
                 className="pointer-events-auto cursor-pointer"
                 onClick={(e) => handleDrawingClick(d, e)}
-              />
+              >
+                <line
+                  x1={s1.x}
+                  y1={0}
+                  x2={s1.x}
+                  y2="100%"
+                  stroke={vCol}
+                  strokeWidth={d.lineWidth ?? 1.5}
+                  strokeDasharray={vDash}
+                />
+                {d.text && (
+                  <text
+                    x={s1.x + 8}
+                    y={34}
+                    fill={d.textColor || vCol}
+                    opacity={d.textOpacity ?? 1}
+                    fontSize={d.fontSize || 14}
+                    fontWeight={d.textBold ? 'bold' : 'normal'}
+                    fontStyle={d.textItalic ? 'italic' : 'normal'}
+                  >
+                    {d.text}
+                  </text>
+                )}
+              </g>
             );
           }
 
           if (d.type === 'crossline') {
+            const cCol = d.color || '#2962ff';
+            const cDash = d.lineStyle === 'dashed' ? '6,6' : d.lineStyle === 'dotted' ? '2,4' : 'none';
             return (
               <g
                 key={d.id}
+                opacity={d.lineOpacity ?? 1}
                 className="pointer-events-auto cursor-pointer"
                 onClick={(e) => handleDrawingClick(d, e)}
               >
-                <line x1={0} y1={s1.y} x2="100%" y2={s1.y} stroke="#3b82f6" strokeWidth={1.5} />
-                <line x1={s1.x} y1={0} x2={s1.x} y2="100%" stroke="#3b82f6" strokeWidth={1.5} />
+                <line x1={0} y1={s1.y} x2="100%" y2={s1.y} stroke={cCol} strokeWidth={d.lineWidth ?? 1.5} strokeDasharray={cDash} />
+                <line x1={s1.x} y1={0} x2={s1.x} y2="100%" stroke={cCol} strokeWidth={d.lineWidth ?? 1.5} strokeDasharray={cDash} />
               </g>
             );
           }
@@ -757,23 +800,90 @@ export default function ChartDrawingOverlay({
           }
 
           if (s1 && s2) {
+            const lCol = d.color || '#2962ff';
+            const lDash = d.lineStyle === 'dashed' ? '6,6' : d.lineStyle === 'dotted' ? '2,4' : 'none';
+            const dx = s2.x - s1.x;
+            const dy = s2.y - s1.y;
+            const extMode = d.type === 'ray' ? 'right' : d.type === 'extended_line' ? 'both' : (d.extend || 'none');
+            const scaleLeft = (extMode === 'left' || extMode === 'both') && dx !== 0 ? 1200 / Math.max(10, Math.hypot(dx, dy)) : 0;
+            const scaleRight = (extMode === 'right' || extMode === 'both') && dx !== 0 ? 1200 / Math.max(10, Math.hypot(dx, dy)) : 0;
+            const x1Eff = s1.x - dx * scaleLeft;
+            const y1Eff = s1.y - dy * scaleLeft;
+            const x2Eff = s2.x + dx * scaleRight;
+            const y2Eff = s2.y + dy * scaleRight;
+            const midX = (s1.x + s2.x) / 2;
+            const midY = (s1.y + s2.y) / 2;
+            const p1Val = Number(d.price ?? d.p1?.price) || 0;
+            const p2Val = Number(d.price2 ?? d.p2?.price) || p1Val;
+            const diffP = p2Val - p1Val;
+            const pctP = p1Val !== 0 ? ((diffP / p1Val) * 100).toFixed(2) : '0.00';
+            const showStats = (d.lineStats && d.lineStats !== 'Hidden') || d.type === 'info_line';
+            const statsX = d.lineStatsPos === 'Left' ? s1.x : d.lineStatsPos === 'Center' ? midX : s2.x;
+            const statsY = d.lineStatsPos === 'Left' ? s1.y : d.lineStatsPos === 'Center' ? midY : s2.y;
+            const markerId = `arrow-${d.id}`;
+            const hasRightArrow = d.lineEndRight === 'arrow' || d.type === 'arrow';
+            const hasLeftArrow = d.lineEndLeft === 'arrow';
             return (
               <g
                 key={d.id}
+                opacity={d.lineOpacity ?? 1}
                 className="pointer-events-auto cursor-pointer"
                 onClick={(e) => handleDrawingClick(d, e)}
               >
+                {(hasRightArrow || hasLeftArrow) && (
+                  <defs>
+                    <marker id={markerId} markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto-start-reverse">
+                      <path d="M 0 0 L 8 4 L 0 8 z" fill={lCol} />
+                    </marker>
+                  </defs>
+                )}
                 <line
-                  x1={s1.x}
-                  y1={s1.y}
-                  x2={s2.x}
-                  y2={s2.y}
-                  stroke={d.color || '#3b82f6'}
-                  strokeWidth={2}
+                  x1={x1Eff}
+                  y1={y1Eff}
+                  x2={x2Eff}
+                  y2={y2Eff}
+                  stroke={lCol}
+                  strokeWidth={d.lineWidth ?? 1.5}
+                  strokeDasharray={lDash}
+                  markerStart={hasLeftArrow ? `url(#${markerId})` : undefined}
+                  markerEnd={hasRightArrow ? `url(#${markerId})` : undefined}
                 />
+                {d.showMiddlePoint && (
+                  <circle cx={midX} cy={midY} r={3.5} fill={lCol} stroke="#ffffff" strokeWidth={1} />
+                )}
+                {d.showPriceLabels && (
+                  <>
+                    <text x={s1.x + 6} y={s1.y - 6} fill={lCol} fontSize="10" fontFamily="monospace" fontWeight="bold">
+                      {p1Val.toFixed(5)}
+                    </text>
+                    <text x={s2.x + 6} y={s2.y - 6} fill={lCol} fontSize="10" fontFamily="monospace" fontWeight="bold">
+                      {p2Val.toFixed(5)}
+                    </text>
+                  </>
+                )}
+                {showStats && (
+                  <text x={statsX + 8} y={statsY + 14} fill={lCol} fontSize="11" fontFamily="monospace" fontWeight="bold">
+                    {diffP >= 0 ? '+' : ''}{diffP.toFixed(5)} ({pctP}%)
+                  </text>
+                )}
+                {d.text && (
+                  <text
+                    x={d.textHAlign === 'Left' ? s1.x + 8 : d.textHAlign === 'Right' ? s2.x - 8 : midX}
+                    y={d.textVAlign === 'Bottom' ? midY + (d.fontSize || 16) + 4 : d.textVAlign === 'Top' ? midY - 10 : midY - 6}
+                    textAnchor={d.textHAlign === 'Left' ? 'start' : d.textHAlign === 'Right' ? 'end' : 'middle'}
+                    fill={d.textColor || '#ffffff'}
+                    opacity={d.textOpacity ?? 1}
+                    fontSize={d.fontSize || 16}
+                    fontWeight={d.textBold ? 'bold' : 'normal'}
+                    fontStyle={d.textItalic ? 'italic' : 'normal'}
+                    style={{ pointerEvents: 'none' }}
+                  >
+                    {d.text}
+                  </text>
+                )}
                 {d.type === 'measure' && d.p1?.price && d.p2?.price && (
-                  <text x={(s1.x + s2.x) / 2} y={(s1.y + s2.y) / 2 - 6} fill="#facc15" fontSize="11" fontWeight="bold">
-                    {((d.p2.price - d.p1.price) / d.p1.price * 100).toFixed(2)}%
+                  <text x={midX} y={midY - 6} fill="#facc15" fontSize="11" fontWeight="bold">
+                    {pctP}%
                   </text>
                 )}
               </g>
