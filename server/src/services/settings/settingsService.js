@@ -67,8 +67,9 @@ export const SETTING_DEFS = [
   // --- Contact & Support ----------------------------------------------------
   { key: 'contact.whatsappUrl', path: 'contact.whatsappUrl', category: 'features', secret: false },
 
-  // --- Branding (Logo Navbar & Favicon) -------------------------------------
+  // --- Branding (Logo Navbar, Logo Graphique & Favicon) ---------------------
   { key: 'branding.logoUrl', path: 'branding.logoUrl', category: 'features', secret: false },
+  { key: 'branding.chartLogoUrl', path: 'branding.chartLogoUrl', category: 'features', secret: false },
   { key: 'branding.faviconUrl', path: 'branding.faviconUrl', category: 'features', secret: false },
 ];
 

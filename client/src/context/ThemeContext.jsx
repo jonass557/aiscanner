@@ -3,19 +3,28 @@ import { paymentApi } from '../services/endpoints.js';
 
 const ThemeContext = createContext(null);
 
+const BLANK_FAVICON = 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>';
+
+const resolveAsset = (val, fallback = '/aiscanner-logo.jpg') => {
+  if (val === 'none') return null;
+  if (typeof val === 'string' && val.trim()) return val.trim();
+  return fallback;
+};
+
 /**
  * Unified Cyber-Trading Dark Theme (locked, no light/dark switcher)
- * + Dynamic Branding (custom Navbar Logo & Browser Favicon from Admin Settings).
+ * + Dynamic Branding (custom Navbar Logo, Chart Logo & Browser Favicon from Admin Settings).
  */
 export const ThemeProvider = ({ children }) => {
   const theme = 'dark';
   const [branding, setBranding] = useState({
     logoUrl: '/aiscanner-logo.jpg',
+    chartLogoUrl: '/aiscanner-logo.jpg',
     faviconUrl: '/aiscanner-logo.jpg',
   });
 
   const applyFavicon = (url) => {
-    const targetUrl = url || '/aiscanner-logo.jpg';
+    const targetUrl = url === null ? BLANK_FAVICON : url || '/aiscanner-logo.jpg';
     if (typeof document === 'undefined') return;
     const links = document.querySelectorAll("link[rel*='icon']");
     if (links.length > 0) {
@@ -35,9 +44,10 @@ export const ThemeProvider = ({ children }) => {
     try {
       const { data } = await paymentApi.getConfig();
       const b = data?.data?.branding || {};
-      const nextLogo = b.logoUrl || '/aiscanner-logo.jpg';
-      const nextFavicon = b.faviconUrl || '/aiscanner-logo.jpg';
-      setBranding({ logoUrl: nextLogo, faviconUrl: nextFavicon });
+      const nextLogo = resolveAsset(b.logoUrl, '/aiscanner-logo.jpg');
+      const nextChartLogo = resolveAsset(b.chartLogoUrl, '/aiscanner-logo.jpg');
+      const nextFavicon = resolveAsset(b.faviconUrl, '/aiscanner-logo.jpg');
+      setBranding({ logoUrl: nextLogo, chartLogoUrl: nextChartLogo, faviconUrl: nextFavicon });
       applyFavicon(nextFavicon);
     } catch {
       applyFavicon('/aiscanner-logo.jpg');

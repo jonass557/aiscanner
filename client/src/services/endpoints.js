@@ -146,7 +146,7 @@ export const adminApi = {
   aiConfig: () => api.get('/admin/ai-config'),
   settings: () => api.get('/admin/settings'),
   updateSettings: (settings) => api.put('/admin/settings', { settings }),
-  testProvider: (provider) => api.post('/admin/settings/test-provider', { provider }),
+  testProvider: (provider, extra = {}) => api.post('/admin/settings/test-provider', { provider, ...extra }),
   plans: () => api.get('/admin/plans'),
   createPlan: (payload) => api.post('/admin/plans', payload),
   updatePlan: (id, payload) => api.patch(`/admin/plans/${id}`, payload),

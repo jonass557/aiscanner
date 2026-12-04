@@ -19,10 +19,11 @@ import { useTheme } from '../../context/ThemeContext.jsx';
  */
 
 const GEMINI_MODELS = [
+  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Recommandé — Analyse Rapide & Vision)', badge: 'Flash 3.8' },
   { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogène (Nouvelle Génération — Ultra Rapide)', badge: 'Gen 4' },
   { id: 'gemini-4-neon', label: 'Gemini 4 Neon (Haute Performance Multimodale)', badge: 'Gen 4' },
   { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon (Raisonnement Institutionnel Profond)', badge: 'Gen 4 Pro' },
-  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Recommandé — Rapide, Vision & JSON)', badge: 'Recommandé' },
+  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Rapide, Vision & JSON Natif Google)', badge: 'Stable' },
   { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (Raisonnement Institutionnel Avancé)', badge: 'Plus Puissant' },
   { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite (Ultra Rapide & Haute Disponibilité)', badge: 'Ultra Rapide' },
   { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash (Stable Production & Vision)', badge: 'Stable' },
@@ -69,6 +70,10 @@ const FIELD_META = {
   'branding.logoUrl': {
     label: 'Logo de la Navbar (URL ou image importée)',
     hint: 'Remplace le logo dans la barre de navigation publique, utilisateur et admin.',
+  },
+  'branding.chartLogoUrl': {
+    label: 'Logo du Graphique (Filigrane LiveChart & Backtesting)',
+    hint: 'Affiche votre logo en bas à gauche des graphiques et du Backtesting Replay.',
   },
   'branding.faviconUrl': {
     label: 'Favicon du site (URL ou icône importée)',
@@ -177,7 +182,17 @@ export default function AdminAIConfig() {
   const runTest = async (provider) => {
     setTests((t) => ({ ...t, [provider]: { loading: true } }));
     try {
-      const { data } = await adminApi.testProvider(provider);
+      const extra = {};
+      if (provider === 'gemini') {
+        if (values['ai.gemini.model']) extra.model = values['ai.gemini.model'];
+        if (values['ai.gemini.apiKey']?.trim()) extra.apiKey = values['ai.gemini.apiKey'].trim();
+      } else if (provider === 'openai' || provider === 'claude' || provider === 'nvidia') {
+        const modelKey = 'ai.' + provider + '.model';
+        const apiKeyName = 'ai.' + provider + '.apiKey';
+        if (values[modelKey]) extra.model = values[modelKey];
+        if (values[apiKeyName]?.trim()) extra.apiKey = values[apiKeyName].trim();
+      }
+      const { data } = await adminApi.testProvider(provider, extra);
       setTests((t) => ({ ...t, [provider]: { loading: false, ...data.data } }));
     } catch (err) {
       setTests((t) => ({
@@ -201,11 +216,37 @@ export default function AdminAIConfig() {
     if (!file) return;
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        onChange(key, reader.result);
+      if (typeof reader.result !== 'string') return;
+      const rawUrl = reader.result;
+      // Resize raster images nicely so base64 always fits within server limit
+      if (rawUrl.length > 220000 && !file.name.endsWith('.svg') && !file.name.endsWith('.ico')) {
+        const img = new Image();
+        img.onload = () => {
+          const maxDim = key === 'branding.faviconUrl' ? 128 : 512;
+          const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.max(1, Math.round(img.width * scale));
+          canvas.height = Math.max(1, Math.round(img.height * scale));
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          onChange(key, canvas.toDataURL('image/png'));
+        };
+        img.src = rawUrl;
+      } else {
+        onChange(key, rawUrl);
       }
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleDeleteLogo = async (key) => {
+    onChange(key, 'none');
+    await save([{ key, value: 'none' }]);
+  };
+
+  const handleResetLogo = async (key) => {
+    onChange(key, '');
+    await save([{ key, value: '' }]);
   };
 
   if (loading) return <Spinner label="Chargement de la configuration…" />;
@@ -541,15 +582,15 @@ export default function AdminAIConfig() {
         })}
       </div>
 
-      {/* Identité Visuelle (Logo Navbar, Favicon) & Lien WhatsApp */}
+      {/* Identité Visuelle (Logos Navbar, Graphique, Favicon) & Lien WhatsApp */}
       <div className="rounded-2xl p-6 border border-indigo-500/30 bg-slate-900/90 shadow-xl space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
           <div>
             <h2 className="text-lg font-bold text-white flex items-center gap-2">
-              <ImageIcon className="h-5 w-5 text-cyan-400" /> Identité Visuelle (Logo, Favicon) &amp; Support WhatsApp
+              <ImageIcon className="h-5 w-5 text-cyan-400" /> Identité Visuelle (Logos Navbar, Graphique, Favicon) &amp; Support WhatsApp
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Modifiez le logo de la barre de navigation, le favicon du navigateur et le lien WhatsApp de la page d&apos;accueil.
+              Ajoutez, modifiez ou supprimez à tout moment le logo de la navbar, le logo affiché sur les graphiques et le favicon du navigateur.
             </p>
           </div>
           <Button
@@ -557,90 +598,124 @@ export default function AdminAIConfig() {
             onClick={() =>
               save([
                 { key: 'branding.logoUrl', value: values['branding.logoUrl'] ?? '' },
+                { key: 'branding.chartLogoUrl', value: values['branding.chartLogoUrl'] ?? '' },
                 { key: 'branding.faviconUrl', value: values['branding.faviconUrl'] ?? '' },
                 { key: 'contact.whatsappUrl', value: values['contact.whatsappUrl'] ?? '' },
               ])
             }
           >
-            <Save className="h-4 w-4" /> Enregistrer Logo, Favicon &amp; WhatsApp
+            <Save className="h-4 w-4" /> Enregistrer Logos, Favicon &amp; WhatsApp
           </Button>
         </div>
 
         <div className="grid gap-5 md:grid-cols-3">
-          {/* Logo Navbar */}
-          <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/70 p-4">
-            <label className="block text-xs font-bold uppercase tracking-wider text-slate-300">
-              Logo Navbar
-            </label>
-            <div className="flex items-center gap-3">
-              {values['branding.logoUrl'] ? (
-                <img src={values['branding.logoUrl']} alt="Aperçu logo" className="h-10 w-10 rounded-xl object-cover border border-slate-700" />
-              ) : (
-                <div className="h-10 w-10 rounded-xl border border-dashed border-slate-700 flex items-center justify-center text-[10px] text-slate-500">
-                  Défaut
+          {[
+            {
+              key: 'branding.logoUrl',
+              title: 'Logo Navbar',
+              accept: 'image/*',
+              placeholder: "URL du logo Navbar (https://...)",
+              desc: 'Barre de navigation publique, Dashboard & Admin.',
+            },
+            {
+              key: 'branding.chartLogoUrl',
+              title: 'Logo Graphique & Backtesting',
+              accept: 'image/*',
+              placeholder: "URL du logo Graphique (https://...)",
+              desc: 'Filigrane en bas à gauche sur Graphique & Backtesting.',
+            },
+            {
+              key: 'branding.faviconUrl',
+              title: 'Favicon (Onglet navigateur)',
+              accept: 'image/*,.ico',
+              placeholder: "URL du favicon (https://...)",
+              desc: 'Icône affichée dans l’onglet du navigateur.',
+            },
+          ].map((item) => {
+            const curVal = values[item.key] ?? '';
+            const isDeleted = curVal === 'none';
+            const previewSrc = isDeleted ? null : (curVal || '/aiscanner-logo.jpg');
+            return (
+              <div key={item.key} className="space-y-3 rounded-xl border border-slate-800 bg-slate-950/70 p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <label className="block text-xs font-bold uppercase tracking-wider text-slate-200">
+                      {item.title}
+                    </label>
+                    <p className="text-[11px] text-slate-400 mt-0.5">{item.desc}</p>
+                  </div>
+                  {isDeleted && (
+                    <span className="rounded bg-rose-500/20 px-2 py-0.5 text-[10px] font-bold text-rose-300 border border-rose-500/30">
+                      Supprimé
+                    </span>
+                  )}
                 </div>
-              )}
-              <input
-                type="file"
-                accept="image/*"
-                onChange={(e) => handleImageFile('branding.logoUrl', e.target.files?.[0])}
-                className="text-xs text-slate-300 file:mr-2 file:rounded-lg file:border-0 file:bg-indigo-600 file:px-2.5 file:py-1 file:text-xs file:font-bold file:text-white hover:file:bg-indigo-500"
-              />
-            </div>
-            <input
-              type="text"
-              value={values['branding.logoUrl'] ?? ''}
-              onChange={(e) => onChange('branding.logoUrl', e.target.value)}
-              placeholder="Ou collez l'URL du logo (https://...)"
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
-            />
-          </div>
 
-          {/* Favicon */}
-          <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/70 p-4">
-            <label className="block text-xs font-bold uppercase tracking-wider text-slate-300">
-              Favicon (Barre de navigation)
-            </label>
-            <div className="flex items-center gap-3">
-              {values['branding.faviconUrl'] ? (
-                <img src={values['branding.faviconUrl']} alt="Aperçu favicon" className="h-10 w-10 rounded-xl object-contain border border-slate-700 bg-slate-900 p-1" />
-              ) : (
-                <div className="h-10 w-10 rounded-xl border border-dashed border-slate-700 flex items-center justify-center text-[10px] text-slate-500">
-                  Défaut
+                <div className="flex items-center gap-3">
+                  {previewSrc ? (
+                    <img
+                      src={previewSrc}
+                      alt={item.title}
+                      className="h-12 w-12 rounded-xl object-contain border border-slate-700 bg-slate-900 p-1 shrink-0"
+                    />
+                  ) : (
+                    <div className="h-12 w-12 rounded-xl border border-dashed border-rose-500/40 bg-rose-950/20 flex items-center justify-center text-[10px] text-rose-400 font-semibold shrink-0">
+                      Aucun
+                    </div>
+                  )}
+                  <div className="flex flex-col gap-1.5 min-w-0 flex-1">
+                    <input
+                      type="file"
+                      accept={item.accept}
+                      onChange={(e) => handleImageFile(item.key, e.target.files?.[0])}
+                      className="w-full text-xs text-slate-300 file:mr-2 file:rounded-lg file:border-0 file:bg-indigo-600 file:px-2.5 file:py-1 file:text-xs file:font-bold file:text-white hover:file:bg-indigo-500 cursor-pointer"
+                    />
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteLogo(item.key)}
+                        className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-[11px] font-semibold text-rose-300 hover:bg-rose-500/20 transition"
+                      >
+                        Supprimer
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleResetLogo(item.key)}
+                        className="rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-[11px] font-semibold text-slate-300 hover:bg-slate-700 transition"
+                      >
+                        Par défaut
+                      </button>
+                    </div>
+                  </div>
                 </div>
-              )}
-              <input
-                type="file"
-                accept="image/*,.ico"
-                onChange={(e) => handleImageFile('branding.faviconUrl', e.target.files?.[0])}
-                className="text-xs text-slate-300 file:mr-2 file:rounded-lg file:border-0 file:bg-indigo-600 file:px-2.5 file:py-1 file:text-xs file:font-bold file:text-white hover:file:bg-indigo-500"
-              />
-            </div>
-            <input
-              type="text"
-              value={values['branding.faviconUrl'] ?? ''}
-              onChange={(e) => onChange('branding.faviconUrl', e.target.value)}
-              placeholder="Ou collez l'URL du favicon (https://...)"
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
-            />
-          </div>
 
-          {/* WhatsApp URL */}
-          <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/70 p-4">
-            <label className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-emerald-400">
-              <MessageCircle className="h-3.5 w-3.5" /> Lien WhatsApp Accueil
-            </label>
-            <p className="text-[11px] text-slate-400">
-              Redirige le bouton WhatsApp flottant de la page d&apos;accueil vers ce lien.
-            </p>
-            <input
-              type="url"
-              value={values['contact.whatsappUrl'] ?? ''}
-              onChange={(e) => onChange('contact.whatsappUrl', e.target.value)}
-              placeholder="https://wa.me/22900000000"
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-xs text-slate-100 placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
-            />
-          </div>
+                <input
+                  type="text"
+                  value={isDeleted ? '' : curVal}
+                  onChange={(e) => onChange(item.key, e.target.value)}
+                  placeholder={item.placeholder}
+                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-cyan-500 focus:outline-none"
+                />
+              </div>
+            );
+          })}
+        </div>
+
+        {/* WhatsApp URL */}
+        <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/70 p-4">
+          <label className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-emerald-400">
+            <MessageCircle className="h-3.5 w-3.5" /> Lien WhatsApp Accueil
+          </label>
+          <p className="text-[11px] text-slate-400">
+            Redirige le bouton WhatsApp flottant de la page d&apos;accueil vers ce lien.
+          </p>
+          <input
+            type="url"
+            value={values['contact.whatsappUrl'] ?? ''}
+            onChange={(e) => onChange('contact.whatsappUrl', e.target.value)}
+            placeholder="https://wa.me/22900000000"
+            className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-xs text-slate-100 placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+          />
         </div>
       </div>
 

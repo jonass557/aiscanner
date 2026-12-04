@@ -80,7 +80,7 @@ export class GeminiProvider extends BaseProvider {
    * generateContent with a model chain, per-attempt timeout and a global budget.
    */
   async executeGenerate(body) {
-    const primary = this.model && !/^gemini-4-/i.test(this.model) ? this.model : null;
+    const primary = this.model && !/^gemini-(4|3\.8)-/i.test(this.model) ? this.model : null;
     const chain = [...new Set([primary, ...FALLBACK_CHAIN].filter(Boolean))];
     const startedAt = Date.now();
     let lastError = null;

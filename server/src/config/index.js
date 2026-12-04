@@ -183,6 +183,7 @@ const config = {
 
   branding: {
     logoUrl: process.env.BRAND_LOGO_URL || '',
+    chartLogoUrl: process.env.BRAND_CHART_LOGO_URL || '',
     faviconUrl: process.env.BRAND_FAVICON_URL || '',
   },
 

@@ -177,8 +177,9 @@ export const getPaymentConfig = asyncHandler(async (req, res) => {
       },
       whatsappUrl: settingsService.getValue('contact.whatsappUrl') || config.contact?.whatsappUrl || 'https://wa.me/22900000000',
       branding: {
-        logoUrl: settingsService.getValue('branding.logoUrl') || config.branding?.logoUrl || '',
-        faviconUrl: settingsService.getValue('branding.faviconUrl') || config.branding?.faviconUrl || '',
+        logoUrl: settingsService.getValue('branding.logoUrl') ?? config.branding?.logoUrl ?? '',
+        chartLogoUrl: settingsService.getValue('branding.chartLogoUrl') ?? config.branding?.chartLogoUrl ?? '',
+        faviconUrl: settingsService.getValue('branding.faviconUrl') ?? config.branding?.faviconUrl ?? '',
       },
     },
   });

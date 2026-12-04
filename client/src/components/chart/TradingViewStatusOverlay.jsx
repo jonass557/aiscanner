@@ -111,11 +111,13 @@ export default function TradingViewStatusOverlay({
 
       {/* Bottom-Left AIScanner Brand Logo + Name (exact TradingView watermark position, larger size) */}
       <div className="pointer-events-none absolute bottom-8 left-3 z-10 flex items-center gap-2.5 select-none opacity-95">
-        <img
-          src={branding?.logoUrl || '/aiscanner-logo.jpg'}
-          alt="AIScanner"
-          className="h-9 w-9 rounded-lg object-cover shadow-md"
-        />
+        {branding?.chartLogoUrl && (
+          <img
+            src={branding.chartLogoUrl}
+            alt="AIScanner"
+            className="h-9 w-9 rounded-lg object-cover shadow-md"
+          />
+        )}
         <span className="text-xl font-black tracking-tight leading-none drop-shadow">
           <span className="text-white">AI</span>
           <span className="text-emerald-400">Scanner</span>

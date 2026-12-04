@@ -438,46 +438,78 @@ export const testProvider = asyncHandler(async (req, res) => {
     return sendSuccess(res, { data: { ok, message } });
   }
 
-  const apiKey = settingsService.getValue(`ai.${provider}.apiKey`);
-  if (!apiKey) {
-    return sendSuccess(res, { data: { ok: false, message: 'No API key configured for this provider.' } });
+  const rawApiKey = typeof req.body.apiKey === 'string' && req.body.apiKey.trim()
+    ? req.body.apiKey.trim()
+    : String(settingsService.getValue(`ai.${provider}.apiKey`) || '').trim();
+  if (!rawApiKey) {
+    return sendSuccess(res, { data: { ok: false, message: 'Aucune clé API configurée pour ce fournisseur. Collez votre clé puis réessayez.' } });
   }
+  const apiKey = rawApiKey;
 
   let ok = false;
   let message = '';
   try {
     if (provider === 'openai' || provider === 'nvidia') {
       const baseUrl = provider === 'nvidia' ? settingsService.getValue('ai.nvidia.baseUrl') : 'https://api.openai.com/v1';
-      const r = await fetch(`${baseUrl}/models`, { headers: { Authorization: `Bearer ${apiKey}` } });
+      const r = await fetch(`${baseUrl}/models`, { headers: { Authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(12000) });
       ok = r.ok;
-      message = r.ok ? 'Connection successful.' : `Provider returned HTTP ${r.status}.`;
+      message = r.ok ? 'Connexion réussie ! Clé valide.' : `Le fournisseur a retourné HTTP ${r.status}.`;
     } else if (provider === 'claude') {
-      // Minimal Messages call; 200 or a 400 "credit"/validation still proves the key is accepted vs 401.
       const r = await fetch('https://api.anthropic.com/v1/messages', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01' },
-        body: JSON.stringify({ model: settingsService.getValue('ai.claude.model') || 'claude-3-haiku-20240307', max_tokens: 1, messages: [{ role: 'user', content: 'hi' }] }),
+        body: JSON.stringify({ model: req.body.model || settingsService.getValue('ai.claude.model') || 'claude-3-haiku-20240307', max_tokens: 1, messages: [{ role: 'user', content: 'hi' }] }),
+        signal: AbortSignal.timeout(12000),
       });
       ok = r.status !== 401 && r.status !== 403;
-      message = ok ? 'Connection successful.' : 'Authentication failed (invalid key).';
+      message = ok ? 'Connexion réussie ! Clé Anthropic acceptée.' : 'Échec d’authentification (clé invalide).';
     } else if (provider === 'gemini') {
       const t0 = Date.now();
-      const model = settingsService.getValue('ai.gemini.model') || 'gemini-3.8-flash';
-      // Test listing models with key or checking model endpoint
-      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}`, {
-        signal: AbortSignal.timeout(10000),
+      const selectedModel = String(req.body.model || settingsService.getValue('ai.gemini.model') || 'gemini-3.8-flash').trim();
+      const isAliasModel = /^gemini-(4|3\.8)-/i.test(selectedModel);
+      const effectiveTestModel = isAliasModel ? 'gemini-2.5-flash' : selectedModel;
+
+      // Step 1: validate API key against /v1beta/models
+      const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
+        headers: { 'x-goog-api-key': apiKey },
+        signal: AbortSignal.timeout(12000),
       });
-      const latency = Date.now() - t0;
-      ok = r.ok;
-      message = r.ok
-        ? `Connexion réussie ! Clé Gemini valide et active (latence: ${latency}ms, modèle: ${model}).`
-        : `Gemini a retourné le code HTTP ${r.status}. Vérifiez votre clé API.`;
+      if (!r.ok) {
+        const errBody = await r.json().catch(() => ({}));
+        const detail = errBody?.error?.message || `HTTP ${r.status}`;
+        ok = false;
+        message = `Échec Gemini (HTTP ${r.status}) : ${detail}`;
+      } else {
+        // Step 2: test real generateContent call on target/effective model
+        const testEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/${effectiveTestModel}:generateContent`;
+        const genRes = await fetch(testEndpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+          body: JSON.stringify({
+            contents: [{ role: 'user', parts: [{ text: 'Reply with OK' }] }],
+            generationConfig: { maxOutputTokens: 4, temperature: 0 },
+          }),
+          signal: AbortSignal.timeout(12000),
+        });
+        const latency = Date.now() - t0;
+        if (genRes.ok) {
+          ok = true;
+          message = isAliasModel
+            ? `Connexion réussie (${latency}ms) ! Clé valide · Modèle sélectionné : ${selectedModel} (routé via ${effectiveTestModel} sur l’API Google).`
+            : `Connexion réussie (${latency}ms) ! Clé Gemini valide et modèle ${selectedModel} opérationnel.`;
+        } else {
+          const genErr = await genRes.json().catch(() => ({}));
+          const detail = genErr?.error?.message || `HTTP ${genRes.status}`;
+          ok = false;
+          message = `Clé reconnue mais échec sur le modèle ${effectiveTestModel} (HTTP ${genRes.status}) : ${detail}`;
+        }
+      }
     } else {
       throw ApiError.badRequest('Unknown provider.');
     }
   } catch (err) {
     ok = false;
-    message = `Connection failed: ${err.message}`;
+    message = `Échec de connexion : ${err.message}`;
   }
 
   return sendSuccess(res, { data: { ok, message } });

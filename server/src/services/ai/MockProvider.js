@@ -136,10 +136,24 @@ export class MockProvider extends BaseProvider {
     return JSON.stringify(sample);
   }
 
-  async chat({ messages = [] }) {
+  async chat({ messages = [], systemPrompt = '' }) {
     await new Promise((r) => setTimeout(r, 400));
     const last = [...messages].reverse().find((m) => m.role === 'user');
     const q = (last?.content || '').toLowerCase();
+    const isEn = /reply strictly in english|respond in english/i.test(systemPrompt) && !/français|francais|analyse/i.test(q);
+
+    if (!isEn) {
+      if (q.includes('order block') || q.includes('ob')) {
+        return "Un **order block (OB)** est la dernière bougie opposée avant un mouvement impulsif fort qui casse la structure du marché. Il matérialise la zone où les institutionnels ont injecté des ordres majeurs.\n\n- Un **order block haussier** est la dernière bougie baissière avant une forte impulsion haussière.\n- Un **order block baissier** est la dernière bougie haussière avant une chute brutale.\n\nOn attend un retour (mitigation) du prix sur cette zone pour suivre le flux institutionnel, idéalement en **discount/premium** avec une **cassure de structure (BOS/CHoCH)**.";
+      }
+      if (q.includes('risk') || q.includes('risque') || q.includes('lot') || q.includes('position')) {
+        return "La **gestion du risque** est la clé de la survie en trading. Règles essentielles :\n\n1. **Risquez un % fixe par trade** — généralement 0,5% à 2% de votre capital.\n2. **Calculez la taille de lot depuis votre Stop Loss** : `lot = (capital × risque%) ÷ (distance SL en pips × valeur du pip)`.\n3. **Visez un Ratio R:R ≥ 1:2** pour rester rentable même avec 50% de réussite.\n4. **Limitez les pertes journalières** (ex. 2 à 3 pertes max par jour).";
+      }
+      if (q.includes('choch') || q.includes('bos') || q.includes('structure')) {
+        return "Excellente question sur la structure de marché :\n\n- **BOS (Break of Structure)** = le prix casse un précédent point haut/bas *dans le sens de la tendance* → **continuation**.\n- **CHoCH (Change of Character)** = le prix casse un point pivot *contre* la tendance actuelle → **alerte de retournement**.\n\nSéquence à surveiller : tendance → CHoCH (alerte) → nouvelle structure → BOS de confirmation. Validez toujours par une **clôture de bougie**, pas une simple mèche.";
+      }
+      return "En **Smart Money Concepts (SMC)**, l'objectif est d'aligner vos entrées avec le flux institutionnel : identifiez la tendance sur l'unité de temps supérieure, attendez un retour du prix sur une zone d'intérêt (Order Block, FVG, liquidité), puis entrez uniquement sur confirmation (CHoCH ou BOS).\n\nIndiquez-moi la paire ou le concept que vous souhaitez analyser (ex. *« Analyse moi GBPCHF en H1 »*) !";
+    }
 
     if (q.includes('order block') || q.includes('ob')) {
       return "An **order block** is the last opposing candle before a strong, impulsive move that breaks structure. It marks where institutions placed large orders.\n\n- A **bullish order block** is the last down-candle before a strong rally.\n- A **bearish order block** is the last up-candle before a sharp drop.\n\nTraders watch for price to return (mitigate) to these zones to join the institutional move. Combine them with a **discount/premium** read and a clear **break of structure** for higher-probability entries.";
@@ -161,6 +175,7 @@ export class MockProvider extends BaseProvider {
    */
   async analyzeData({ userPrompt = '' }) {
     await new Promise((r) => setTimeout(r, 450));
+    const isEn = /TARGET_LANGUAGE:\s*en\b/i.test(userPrompt);
 
     // Reconstruct candles from the prompt's compact lines "O:.. H:.. L:.. C:..".
     const candleRe = /O:([\d.]+) H:([\d.]+) L:([\d.]+) C:([\d.]+)/g;
@@ -204,17 +219,21 @@ export class MockProvider extends BaseProvider {
     const tp1 = decision === 'BUY' ? +(price + spread * rr * 0.6).toFixed(5) : decision === 'SELL' ? +(price - spread * rr * 0.6).toFixed(5) : null;
     const tp2 = decision === 'BUY' ? +(price + spread * rr).toFixed(5) : decision === 'SELL' ? +(price - spread * rr).toFixed(5) : null;
     const tp3 = decision === 'BUY' ? +(price + spread * rr * 1.4).toFixed(5) : decision === 'SELL' ? +(price - spread * rr * 1.4).toFixed(5) : null;
-    const waitSide = waitZone === swingLow ? 'achat' : 'vente';
+    const waitSideFr = waitZone === swingLow ? 'achat' : 'vente';
     const waitReason = decision === 'WAIT'
-      ? `Prix au milieu du range (${swingLow}–${swingHigh}), pas de bord clair. ` +
-        `Attendre que le prix atteigne ${waitZone} (${waitZone === swingLow ? 'support/discount' : 'résistance/premium'}) ` +
-        `et y réagisse avant d'envisager une ${waitSide}.`
+      ? (isEn
+          ? `Price is mid-range (${swingLow}–${swingHigh}) with no clear edge. Wait for price to reach ${waitZone} (${waitZone === swingLow ? 'support/discount' : 'resistance/premium'}) and confirm before entering.`
+          : `Prix au milieu du range (${swingLow}–${swingHigh}), pas de bord clair. Attendre que le prix atteigne ${waitZone} (${waitZone === swingLow ? 'support/discount' : 'résistance/premium'}) et y réagisse avant d'envisager une ${waitSideFr}.`)
       : null;
 
-    const direction = trend === 'bullish' ? 'Bullish' : 'Bearish';
-    const structureDesc = `Price shows a ${trend} structure on ${timeframe}, currently ${
-      atHigh ? 'testing the recent swing high' : atLow ? 'testing the recent swing low' : 'trading in the middle of the recent range'
-    }.`;
+    const direction = isEn
+      ? (trend === 'bullish' ? 'Bullish' : 'Bearish')
+      : (trend === 'bullish' ? 'Haussière' : 'Baissière');
+    const structureDesc = isEn
+      ? `Price shows a ${trend} structure on ${timeframe}, currently ${atHigh ? 'testing the recent swing high' : atLow ? 'testing the recent swing low' : 'trading in the middle of the recent range'}.`
+      : `Le prix affiche une structure ${trend === 'bullish' ? 'haussière' : 'baissière'} sur ${timeframe}, actuellement ${
+          atHigh ? 'en test du sommet récent (swing high)' : atLow ? 'en test du creux récent (swing low)' : 'en consolidation au milieu du range récent'
+        }.`;
 
     const sample = {
       symbol,
@@ -224,33 +243,40 @@ export class MockProvider extends BaseProvider {
       technicalAnalysis: {
         marketStructure: structureDesc,
         bos: trend === 'bullish'
-          ? [{ label: 'Bullish BOS', level: +mid.toFixed(5), note: 'Break above prior swing high', type: 'bullish' }]
-          : [{ label: 'Bearish BOS', level: +mid.toFixed(5), note: 'Break below prior swing low', type: 'bearish' }],
+          ? [{ label: isEn ? 'Bullish BOS' : 'BOS Haussier', level: +mid.toFixed(5), note: isEn ? 'Break above prior swing high' : 'Cassure au-dessus du précédent sommet', type: 'bullish' }]
+          : [{ label: isEn ? 'Bearish BOS' : 'BOS Baissier', level: +mid.toFixed(5), note: isEn ? 'Break below prior swing low' : 'Cassure sous le précédent creux', type: 'bearish' }],
         choch: [],
         mss: [],
         orderBlocks: atLow
-          ? [{ label: 'Demand OB', level: +lows.slice(-5).reduce((a, b) => Math.min(a, b), Infinity).toFixed(5), note: 'Last down candle before impulse', type: 'bullish' }]
+          ? [{ label: isEn ? 'Demand OB' : 'Order Block Demande', level: +lows.slice(-5).reduce((a, b) => Math.min(a, b), Infinity).toFixed(5), note: isEn ? 'Last down candle before impulse' : 'Dernière bougie baissière avant impulsion', type: 'bullish' }]
           : atHigh
-            ? [{ label: 'Supply OB', level: +highs.slice(-5).reduce((a, b) => Math.max(a, b), 0).toFixed(5), note: 'Last up candle before drop', type: 'bearish' }]
+            ? [{ label: isEn ? 'Supply OB' : 'Order Block Offre', level: +highs.slice(-5).reduce((a, b) => Math.max(a, b), 0).toFixed(5), note: isEn ? 'Last up candle before drop' : 'Dernière bougie haussière avant rejet', type: 'bearish' }]
             : [],
         fairValueGaps: [],
         breakerBlocks: [],
         mitigationBlocks: [],
         liquidityZones: [
-          { label: trend === 'bullish' ? 'Buy-side liquidity' : 'Sell-side liquidity', level: trend === 'bullish' ? +swingHigh.toFixed(5) : +swingLow.toFixed(5), note: 'Resting stops beyond the swing', type: 'liquidity' },
+          {
+            label: isEn ? (trend === 'bullish' ? 'Buy-side liquidity' : 'Sell-side liquidity') : (trend === 'bullish' ? 'Liquidité acheteuse (BSL)' : 'Liquidité vendeuse (SSL)'),
+            level: trend === 'bullish' ? +swingHigh.toFixed(5) : +swingLow.toFixed(5),
+            note: isEn ? 'Resting stops beyond the swing' : 'Stops institutionnels au-delà du swing',
+            type: 'liquidity',
+          },
         ],
         equalHighs: [],
         equalLows: [],
-        supportLevels: [{ label: 'Support', level: +swingLow.toFixed(5), note: 'Recent swing low', type: 'support' }],
-        resistanceLevels: [{ label: 'Resistance', level: +swingHigh.toFixed(5), note: 'Recent swing high', type: 'resistance' }],
-        trendlines: [{ label: `${direction} trendline`, level: null, note: `Connecting recent ${trend === 'bullish' ? 'higher lows' : 'lower highs'}`, type: 'trend' }],
+        supportLevels: [{ label: 'Support', level: +swingLow.toFixed(5), note: isEn ? 'Recent swing low' : 'Creux récent majeur', type: 'support' }],
+        resistanceLevels: [{ label: isEn ? 'Resistance' : 'Résistance', level: +swingHigh.toFixed(5), note: isEn ? 'Recent swing high' : 'Sommet récent majeur', type: 'resistance' }],
+        trendlines: [{ label: isEn ? `${direction} trendline` : `Ligne de tendance ${direction.toLowerCase()}`, level: null, note: isEn ? `Connecting recent ${trend === 'bullish' ? 'higher lows' : 'lower highs'}` : `Relie les ${trend === 'bullish' ? 'creux ascendants' : 'sommets descendants'} récents`, type: 'trend' }],
         consolidations: [],
-        breakouts: atHigh || atLow ? [{ label: 'Range extreme test', level: +price.toFixed(5), note: 'Testing the range boundary', type: 'breakout' }] : [],
+        breakouts: atHigh || atLow ? [{ label: isEn ? 'Range extreme test' : 'Test d’extrême de range', level: +price.toFixed(5), note: isEn ? 'Testing the range boundary' : 'Test de la borne du range', type: 'breakout' }] : [],
         fakeBreakouts: [],
-        momentum: `${direction} momentum, ${atHigh || atLow ? 'at a key decision point' : 'neutral'}.`,
-        volatility: 'Medium',
-        premiumZones: [{ label: 'Premium', level: +mid.toFixed(5), note: 'Upper half of range', type: 'premium' }],
-        discountZones: [{ label: 'Discount', level: +mid.toFixed(5), note: 'Lower half of range', type: 'discount' }],
+        momentum: isEn
+          ? `${direction} momentum, ${atHigh || atLow ? 'at a key decision point' : 'neutral'}.`
+          : `Momentum ${direction.toLowerCase()}, ${atHigh || atLow ? 'sur une zone de décision clé' : 'neutre'}.`,
+        volatility: isEn ? 'Medium' : 'Modérée',
+        premiumZones: [{ label: 'Premium', level: +mid.toFixed(5), note: isEn ? 'Upper half of range' : 'Moitié supérieure du range', type: 'premium' }],
+        discountZones: [{ label: 'Discount', level: +mid.toFixed(5), note: isEn ? 'Lower half of range' : 'Moitié inférieure du range', type: 'discount' }],
       },
       decision,
       confidenceScore,
@@ -264,27 +290,46 @@ export class MockProvider extends BaseProvider {
               takeProfit2: tp2,
               takeProfit3: tp3,
               riskRewardRatio: `1:${rr}`,
-              estimatedDuration: timeframe === 'M15' ? '1-4 hours' : timeframe === 'H1' ? '4-12 hours' : '1-3 days',
+              estimatedDuration: isEn
+                ? (timeframe === 'M15' ? '1-4 hours' : timeframe === 'H1' ? '4-12 hours' : '1-3 days')
+                : (timeframe === 'M15' ? '1 à 4 heures' : timeframe === 'H1' ? '4 à 12 heures' : '1 à 3 jours'),
               estimatedProbability: Math.round(65 + Math.random() * 15),
               tradeType: timeframe === 'M15' ? 'scalp' : timeframe === 'H1' ? 'intraday' : 'swing',
             },
       report: {
-        summary: `${direction} bias on ${symbol} ${timeframe}${simulated ? ' (données simulées — démonstration)' : ''}. ${structureDesc} ${atHigh ? 'Price is stretched into resistance/sell-side liquidity — a short with a tight stop is defensible.' : atLow ? 'Price is at support/discount — a long from the demand zone is defensible.' : waitReason}`,
-        validationReasons: decision === 'WAIT' ? [] : [
-          `${direction} market structure on ${timeframe}`,
-          `Reaction at the range ${atHigh ? 'high' : 'low'}`,
-          'Defined stop behind the swing point',
-        ],
-        confluences: decision === 'WAIT' ? [] : ['Range extreme + liquidity', 'Defined structure', `R:R 1:${rr}`],
-        risks: atHigh ? ['Possible break of the swing high (liquidity run)'] : atLow ? ['Possible breakdown of the swing low'] : ['Entrer maintenant (milieu de range) = risque de faux signal / choppy'],
-        weaknesses: decision === 'WAIT' ? ['No clear edge at current price — price sits mid-range'] : ['No higher-timeframe confirmation embedded'],
-        missingElements: ['Volume profile', 'Higher-timeframe context'],
-        reasoning: [
-          `Étape 1 — Lire la structure : les ${candles.length} bougies montrent une structure ${trend} sur ${timeframe} (dernières clôtures ${last10[0]} → ${last10[last10.length - 1]}).`,
-          `Étape 2 — Position dans le range : le prix ${atHigh ? `teste le sommet ${swingHigh} (zone de liquidité acheteur, premium)` : atLow ? `teste le creux ${swingLow} (zone de liquidité vendeur, discount)` : `est au milieu du range (${swingLow}–${swingHigh}), au point d'équilibre`}.`,
-          `Étape 3 — Décision : ${decision === 'BUY' ? 'achat car le prix est en discount sur support' : decision === 'SELL' ? 'vente car le prix est en premium sur résistance' : `WAIT — pas de bord clair, zone suggérée ${entry}`} (confiance ${confidenceScore}%).`,
-          `Étape 4 — Plan : ${decision === 'WAIT' ? `attendre le prix en ${entry} avant toute entrée` : `entrée ${entry}, stop ${stopLoss} (derrière la structure), cibles ${tp1}/${tp2}/${tp3}, R:R 1:${rr}`}.`,
-        ],
+        summary: isEn
+          ? `${direction} bias on ${symbol} ${timeframe}${simulated ? ' (simulated data — demo)' : ''}. ${structureDesc} ${atHigh ? 'Price is stretched into resistance/sell-side liquidity — a short with a tight stop is defensible.' : atLow ? 'Price is at support/discount — a long from the demand zone is defensible.' : waitReason}`
+          : `Biais ${direction.toLowerCase()} sur ${symbol} (${timeframe})${simulated ? ' — données simulées' : ''}. ${structureDesc} ${atHigh ? 'Le prix est en zone premium sur résistance/liquidité — une vente avec stop court est privilégiée.' : atLow ? 'Le prix est en zone discount sur support — un achat depuis la zone de demande est privilégié.' : waitReason}`,
+        validationReasons: decision === 'WAIT' ? [] : (
+          isEn
+            ? [`${direction} market structure on ${timeframe}`, `Reaction at the range ${atHigh ? 'high' : 'low'}`, 'Defined stop behind the swing point']
+            : [`Structure ${direction.toLowerCase()} confirmée sur ${timeframe}`, `Réaction sur ${atHigh ? 'le sommet (résistance)' : 'le creux (support)'} du range`, 'Stop Loss protégé derrière le swing structurel']
+        ),
+        confluences: decision === 'WAIT' ? [] : (
+          isEn
+            ? ['Range extreme + liquidity', 'Defined structure', `R:R 1:${rr}`]
+            : ['Extrême de range + prise de liquidité', 'Structure claire', `Ratio R:R 1:${rr}`]
+        ),
+        risks: isEn
+          ? (atHigh ? ['Possible break of the swing high (liquidity run)'] : atLow ? ['Possible breakdown of the swing low'] : ['Entering mid-range carries choppy / fakeout risk'])
+          : (atHigh ? ['Risque de cassure du sommet récent (chasse de liquidité)'] : atLow ? ['Risque de cassure sous le creux récent'] : ['Entrer maintenant (milieu de range) expose à un faux signal']),
+        weaknesses: decision === 'WAIT'
+          ? [isEn ? 'No clear edge at current price — price sits mid-range' : 'Pas d’avantage clair au prix actuel (milieu de range)']
+          : [isEn ? 'No higher-timeframe confirmation embedded' : 'Vérifier la confluence sur l’unité de temps supérieure'],
+        missingElements: isEn ? ['Volume profile', 'Higher-timeframe context'] : ['Profil de volume', 'Contexte multi-timeframe'],
+        reasoning: isEn
+          ? [
+              `Step 1 — Structure: ${candles.length} candles show a ${trend} structure on ${timeframe} (recent closes ${last10[0]} → ${last10[last10.length - 1]}).`,
+              `Step 2 — Range position: price is ${atHigh ? `testing swing high ${swingHigh}` : atLow ? `testing swing low ${swingLow}` : `mid-range (${swingLow}–${swingHigh})`}.`,
+              `Step 3 — Decision: ${decision} (confidence ${confidenceScore}%).`,
+              `Step 4 — Plan: ${decision === 'WAIT' ? `wait around ${entry}` : `entry ${entry}, stop ${stopLoss}, targets ${tp1}/${tp2}/${tp3}, R:R 1:${rr}`}.`,
+            ]
+          : [
+              `Étape 1 — Structure : les ${candles.length} bougies montrent une structure ${trend === 'bullish' ? 'haussière' : 'baissière'} sur ${timeframe} (clôtures ${last10[0]} → ${last10[last10.length - 1]}).`,
+              `Étape 2 — Position dans le range : le prix ${atHigh ? `teste le sommet ${swingHigh} (liquidité, zone premium)` : atLow ? `teste le creux ${swingLow} (liquidité, zone discount)` : `est au milieu du range (${swingLow}–${swingHigh})`}.`,
+              `Étape 3 — Décision : ${decision === 'BUY' ? 'achat en zone discount sur support' : decision === 'SELL' ? 'vente en zone premium sur résistance' : `ATTENDRE — zone suggérée ${entry}`} (confiance ${confidenceScore}%).`,
+              `Étape 4 — Plan : ${decision === 'WAIT' ? `attendre le prix vers ${entry} avant d'entrer` : `entrée ${entry}, stop ${stopLoss}, objectifs ${tp1}/${tp2}/${tp3}, R:R 1:${rr}`}.`,
+            ],
       },
     };
 

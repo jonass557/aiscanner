@@ -313,7 +313,9 @@ export const sendMessage = asyncHandler(async (req, res) => {
     // show_risks: emphasize risks in the reply.
     if (intent.action === 'show_risks') {
       const risks = (analysis.report?.risks || []).slice(0, 5);
-      assistantText += `\n\nRISQUES DÉTECTÉS :\n${risks.length ? risks.map((r) => `- ${r}`).join('\n') : 'Aucun risque majeur détecté.'}`;
+      assistantText += lang === 'en'
+        ? `\n\nDETECTED RISKS:\n${risks.length ? risks.map((r) => `- ${r}`).join('\n') : 'No major risk detected.'}`
+        : `\n\nRISQUES DÉTECTÉS :\n${risks.length ? risks.map((r) => `- ${r}`).join('\n') : 'Aucun risque majeur détecté.'}`;
     }
   } else if (intent.action === 'compare') {
     // ---- Compare two symbols ----
