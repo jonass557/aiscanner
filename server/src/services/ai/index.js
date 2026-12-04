@@ -219,13 +219,27 @@ export const analyzeMultiTimeframe = async ({ images, timeframes, customStrategy
  */
 export const mentorReply = async ({ messages, level, lang = 'fr', providerName }) => {
   const startedAt = Date.now();
+  let reply;
+  let provider;
 
-  const { result: reply, provider } = await runWithFallback(providerName, (p) =>
-    p.chat({
+  try {
+    const res = await runWithFallback(providerName, (p) =>
+      p.chat({
+        systemPrompt: buildMentorSystemPrompt(level, lang),
+        messages,
+      })
+    );
+    reply = res.result;
+    provider = res.provider;
+  } catch (err) {
+    logger.warn(`All external AI chat providers failed (${err.message}); falling back to built-in trading assistant.`);
+    const quantFallback = new MockProvider(config.ai);
+    reply = await quantFallback.chat({
       systemPrompt: buildMentorSystemPrompt(level, lang),
       messages,
-    })
-  );
+    });
+    provider = { name: 'aiscanner-assistant', model: 'built-in-fallback' };
+  }
 
   return {
     reply: (reply || '').trim(),
@@ -289,13 +303,28 @@ export const gradeExercise = async ({ lesson, exercise, answer, level, providerN
  */
 export const analyzeMarketData = async ({ snapshot, preferences = {}, strategy, intentParams = {}, providerName }) => {
   const startedAt = Date.now();
+  const userPrompt = buildAssistantAnalysisPrompt({ snapshot, preferences, strategy, params: intentParams });
 
-  const { result: raw, provider } = await runWithFallback(providerName, (p) =>
-    p.analyzeData({
+  let raw;
+  let provider;
+  try {
+    const res = await runWithFallback(providerName, (p) =>
+      p.analyzeData({
+        systemPrompt: ASSISTANT_SYSTEM_PROMPT,
+        userPrompt,
+      })
+    );
+    raw = res.result;
+    provider = res.provider;
+  } catch (err) {
+    logger.warn(`All external AI providers failed for analyzeMarketData (${err.message}); using local quant SMC/ICT engine on live snapshot candles.`);
+    const quantEngine = new MockProvider(config.ai);
+    raw = await quantEngine.analyzeData({
       systemPrompt: ASSISTANT_SYSTEM_PROMPT,
-      userPrompt: buildAssistantAnalysisPrompt({ snapshot, preferences, strategy, params: intentParams }),
-    })
-  );
+      userPrompt,
+    });
+    provider = { name: 'aiscanner-quant', model: 'smc-ict-quant-engine' };
+  }
 
   const analysis = parseAssistantAnalysis(raw);
 

@@ -23,25 +23,24 @@ import logger from '../../config/logger.js';
 // gemini-3.8-flash: modèle avancé mais plus lourd (10-30s).
 // gemini-flash-latest: fallback de sécurité.
 const FALLBACK_CHAIN = [
-  'gemini-4-hydrogen',
-  'gemini-4-neon',
-  'gemini-4-carbon',
   'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
   'gemini-2.0-flash',
-  'gemini-2.5-pro',
+  'gemini-2.5-flash-lite',
   'gemini-flash-latest',
+  'gemini-2.5-pro',
   'gemini-pro-latest',
 ];
 
-const ATTEMPT_TIMEOUT_MS = 15000; // 15s per model attempt (fails fast to try next)
-const TOTAL_BUDGET_MS = 45000; // 45s total budget per call
+const ATTEMPT_TIMEOUT_MS = 20000; // 20s per model attempt
+const TOTAL_BUDGET_MS = 50000; // 50s total budget per call (under client 90s timeout)
 // All transient or model-specific errors should immediately switch model
 const SKIP_STATUS = new Set([400, 404, 408, 429, 500, 502, 503, 504]);
 
 const thinkingBudget = () => {
   const v = process.env.GEMINI_THINKING_BUDGET;
-  return v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null;
+  if (v !== undefined && v !== '' && Number.isFinite(Number(v))) return Number(v);
+  // Default to 0 so flash models answer in ~1-3s instead of spending 15-30s thinking and hitting timeout.
+  return 0;
 };
 
 export class GeminiProvider extends BaseProvider {
@@ -81,7 +80,8 @@ export class GeminiProvider extends BaseProvider {
    * generateContent with a model chain, per-attempt timeout and a global budget.
    */
   async executeGenerate(body) {
-    const chain = [...new Set([this.model, ...FALLBACK_CHAIN].filter(Boolean))];
+    const primary = this.model && !/^gemini-4-/i.test(this.model) ? this.model : null;
+    const chain = [...new Set([primary, ...FALLBACK_CHAIN].filter(Boolean))];
     const startedAt = Date.now();
     let lastError = null;
 

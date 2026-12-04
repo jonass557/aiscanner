@@ -6,12 +6,13 @@
  */
 
 const RETRYABLE_STATUS = [429, 500, 502, 503, 504];
-const MAX_RETRIES = 3;
-const BASE_DELAY_MS = 1000;
+const MAX_RETRIES = 2;
+const BASE_DELAY_MS = 800;
+const DEFAULT_ATTEMPT_TIMEOUT_MS = 20000;
 
 /**
- * Wraps a fetch call with retry logic.
- * @param {Function} fetchFn - async function that returns a Response
+ * Wraps a fetch call with retry logic and a bounded timeout so no provider stalls indefinitely.
+ * @param {Function} fetchFn - async function that receives an optional AbortSignal and returns a Response
  * @param {string} providerName - for logging
  * @returns {Promise<Response>}
  */
@@ -19,7 +20,12 @@ export const fetchWithRetry = async (fetchFn, providerName = 'AI provider') => {
   let lastError;
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
     try {
-      const res = await fetchFn();
+      const res = await Promise.race([
+        fetchFn(),
+        new Promise((_, reject) =>
+          setTimeout(() => reject(new Error(`${providerName} request timed out (${DEFAULT_ATTEMPT_TIMEOUT_MS}ms)`)), DEFAULT_ATTEMPT_TIMEOUT_MS)
+        ),
+      ]);
       if (res.ok || !RETRYABLE_STATUS.includes(res.status)) {
         return res; // success or non-retryable error → return immediately
       }
