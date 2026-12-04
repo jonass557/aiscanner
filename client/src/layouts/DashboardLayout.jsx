@@ -328,6 +328,25 @@ export default function DashboardLayout() {
               </button>
             )}
 
+            {/* Persistent Site Logo in Top Navbar */}
+            <Link to="/dashboard" className="flex items-center gap-2 shrink-0 pr-1">
+              {branding?.logoUrl ? (
+                <img
+                  src={branding.logoUrl}
+                  alt="AIScanner"
+                  className="h-8 w-8 rounded-lg object-cover shadow-md shadow-cyan-500/20"
+                />
+              ) : (
+                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500 via-cyan-500 to-emerald-400 text-white shadow-md shadow-cyan-500/20">
+                  <ScanLine className="h-4 w-4" />
+                </span>
+              )}
+              <span className="hidden sm:inline text-sm font-black tracking-tight leading-none">
+                <span className="text-white">AI</span>
+                <span className="text-emerald-400">Scanner</span>
+              </span>
+            </Link>
+
             {location.pathname !== '/dashboard' && (
               <button
                 onClick={() => navigate('/dashboard')}

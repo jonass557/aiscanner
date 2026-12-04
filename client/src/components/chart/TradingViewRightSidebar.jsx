@@ -3,7 +3,6 @@ import {
   AlarmClock,
   Layers,
   Sparkles,
-  Target,
   Calendar,
   Rss,
   Bell,
@@ -31,11 +30,11 @@ export default function TradingViewRightSidebar({
   ];
 
   return (
-    <aside className="hidden sm:flex w-11 shrink-0 border-l border-[#e0e3eb] bg-white flex-col items-center justify-between py-2 select-none z-20">
+    <aside className="hidden sm:flex w-11 shrink-0 border-l border-[#1e2b4e] bg-[#0d1322] flex-col items-center justify-between py-2 select-none z-20">
       <div className="flex flex-col items-center gap-1 w-full">
         {items.map((it) => {
           if (it.divider) {
-            return <div key={it.id} className="my-1.5 h-[1px] w-6 bg-[#e0e3eb]" />;
+            return <div key={it.id} className="my-1.5 h-[1px] w-6 bg-[#1e2b4e]" />;
           }
           const Icon = it.icon;
           const active = activePanel === it.id;
@@ -46,14 +45,14 @@ export default function TradingViewRightSidebar({
               onClick={() => onSelectPanel?.(active ? null : it.id)}
               className={`relative flex h-9 w-9 items-center justify-center rounded-lg transition ${
                 active
-                  ? 'bg-[#f0f3fa] text-[#2962ff]'
-                  : 'text-[#131722] hover:bg-[#f0f3fa]'
+                  ? 'bg-[#1f2b4d] text-indigo-400'
+                  : 'text-slate-300 hover:bg-[#161f38] hover:text-white'
               }`}
               title={it.title}
             >
               <Icon className="h-[18px] w-[18px] stroke-[1.75]" />
               {it.badge && (
-                <span className="absolute top-1 right-1 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-[#f23645] px-1 text-[9px] font-bold text-white">
+                <span className="absolute top-1 right-1 flex h-3.5 min-w-[14px] items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white">
                   {it.badge}
                 </span>
               )}
@@ -65,7 +64,7 @@ export default function TradingViewRightSidebar({
       <button
         type="button"
         onClick={() => onSelectPanel?.('help')}
-        className="flex h-9 w-9 items-center justify-center rounded-lg text-[#131722] hover:bg-[#f0f3fa] transition"
+        className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-300 hover:bg-[#161f38] hover:text-white transition"
         title="Help Center"
       >
         <HelpCircle className="h-[18px] w-[18px] stroke-[1.75]" />

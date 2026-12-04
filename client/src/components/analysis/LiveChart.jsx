@@ -145,7 +145,7 @@ export default function LiveChart({
   const [rightPanel, setRightPanel] = useState(null);
   const [tvSettings, setTvSettings] = useState(() => {
     try {
-      const saved = localStorage.getItem('tv_chart_settings_live_v2');
+      const saved = localStorage.getItem('tv_chart_settings_live_v3');
       return saved ? JSON.parse(saved) : DEFAULT_TV_SETTINGS;
     } catch {
       return DEFAULT_TV_SETTINGS;
@@ -160,7 +160,7 @@ export default function LiveChart({
 
   const handleApplyTvSettings = useCallback((next) => {
     setTvSettings(next);
-    localStorage.setItem('tv_chart_settings_live', JSON.stringify(next));
+    localStorage.setItem('tv_chart_settings_live_v3', JSON.stringify(next));
     if (chartRef.current && next?.canvas) {
       try {
         chartRef.current.applyOptions({
@@ -339,24 +339,24 @@ export default function LiveChart({
         width: chartContainerRef.current.clientWidth,
         height: 480,
         layout: {
-          background: { type: ColorType.Solid, color: '#ffffff' },
-          textColor: '#787b86',
+          background: { type: ColorType.Solid, color: '#090d16' },
+          textColor: '#94a3b8',
           fontSize: 12,
         },
         grid: {
-          vertLines: { color: '#f0f3fa' },
-          horzLines: { color: '#f0f3fa' },
+          vertLines: { color: 'rgba(30, 41, 59, 0.4)' },
+          horzLines: { color: 'rgba(30, 41, 59, 0.4)' },
         },
         crosshair: {
           mode: CrosshairMode.Normal,
         },
         rightPriceScale: {
-          borderColor: '#e0e3eb',
+          borderColor: 'rgba(51, 65, 85, 0.6)',
           scaleMargins: { top: 0.12, bottom: 0.12 },
           autoScale: true,
         },
         timeScale: {
-          borderColor: '#e0e3eb',
+          borderColor: 'rgba(51, 65, 85, 0.6)',
           timeVisible: true,
           secondsVisible: false,
         },
@@ -796,7 +796,7 @@ export default function LiveChart({
       )}
 
       {/* Canvas Area with TradingView Left Sidebar */}
-      <div className="flex w-full bg-white text-[#131722]">
+      <div className="flex w-full bg-[#090d16] text-slate-200">
         <TradingViewLeftSidebar
           activeTool={activeDrawingTool}
           cursorMode={cursorMode}
@@ -848,8 +848,8 @@ export default function LiveChart({
           onAiRange={() => toast('AI Range : cliquez deux points sur le graphique', { icon: '✨' })}
         />
         {/* Central Chart + Bottom Bar */}
-        <div className="flex-1 flex flex-col min-w-0 bg-white">
-          <div className="relative flex-1 min-h-[480px] w-full bg-white">
+        <div className="flex-1 flex flex-col min-w-0 bg-[#090d16]">
+          <div className="relative flex-1 min-h-[480px] w-full bg-[#090d16]">
             <TradingViewStatusOverlay
               symbol={activeSymbol}
               timeframe={activeTf}

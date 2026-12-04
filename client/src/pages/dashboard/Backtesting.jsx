@@ -378,24 +378,24 @@ export default function Backtesting() {
   const [chartTheme, setChartTheme] = useState(THEME_COLORS[0]);
   const [customChartColors, setCustomChartColors] = useState(() => {
     try {
-      const saved = localStorage.getItem('tv_backtest_chart_colors_v2');
+      const saved = localStorage.getItem('tv_backtest_chart_colors_v3');
       return saved ? JSON.parse(saved) : null;
     } catch {
       return null;
     }
   });
-  const [upColor, setUpColor] = useState(() => customChartColors?.upColor || '#089981');
-  const [downColor, setDownColor] = useState(() => customChartColors?.downColor || '#f23645');
-  const [wickUpColor, setWickUpColor] = useState(() => customChartColors?.wickUpColor || '#089981');
-  const [wickDownColor, setWickDownColor] = useState(() => customChartColors?.wickDownColor || '#f23645');
-  const [chartBg, setChartBg] = useState(() => customChartColors?.chartBg || '#ffffff');
-  const [gridColor, setGridColor] = useState(() => customChartColors?.gridColor || '#f0f3fa');
+  const [upColor, setUpColor] = useState(() => customChartColors?.upColor || '#10b981');
+  const [downColor, setDownColor] = useState(() => customChartColors?.downColor || '#ef4444');
+  const [wickUpColor, setWickUpColor] = useState(() => customChartColors?.wickUpColor || '#10b981');
+  const [wickDownColor, setWickDownColor] = useState(() => customChartColors?.wickDownColor || '#ef4444');
+  const [chartBg, setChartBg] = useState(() => customChartColors?.chartBg || '#090d16');
+  const [gridColor, setGridColor] = useState(() => customChartColors?.gridColor || 'rgba(30, 41, 59, 0.4)');
   const [showGrid, setShowGrid] = useState(() => customChartColors?.showGrid !== false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   useEffect(() => {
     localStorage.setItem(
-      'tv_backtest_chart_colors_v2',
+      'tv_backtest_chart_colors_v3',
       JSON.stringify({
         upColor,
         downColor,
@@ -2190,7 +2190,7 @@ export default function Backtesting() {
   return (
     <div
       ref={chartWrapperRef}
-      className="flex flex-col h-[calc(100vh-57px)] w-full bg-white text-[#131722] select-none overflow-hidden"
+      className="flex flex-col h-[calc(100vh-57px)] w-full bg-[#090d16] text-gray-200 select-none overflow-hidden"
     >
       {/* 1. TRADINGVIEW TOP NAVBAR (Backtesting Mode: includes Replay & Undo/Redo) */}
       <TradingViewNavbar
@@ -2446,8 +2446,8 @@ export default function Backtesting() {
         />
 
         {/* CENTRAL CHART CANVAS + BOTTOM BAR */}
-        <div className="flex-1 flex flex-col min-w-0 h-full bg-white overflow-hidden">
-          <div className="flex-1 relative h-full w-full bg-white overflow-hidden">
+        <div className="flex-1 flex flex-col min-w-0 h-full bg-[#090d16] overflow-hidden">
+          <div className="flex-1 relative h-full w-full bg-[#090d16] overflow-hidden">
             <TradingViewStatusOverlay
               symbol={selectedPair.symbol}
               timeframe={timeframe}
@@ -2467,7 +2467,7 @@ export default function Backtesting() {
               }}
             />
             {/* Floating Bottom Bar Replay Controls (moved slightly up above TradingViewBottomBar) */}
-            <div className="absolute bottom-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 rounded-xl border border-[#e0e3eb] bg-white/95 px-2.5 py-1 shadow-lg backdrop-blur-md text-[#131722]">
+            <div className="absolute bottom-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 rounded-xl border border-[#26355c] bg-[#0f1629]/95 px-2.5 py-1 shadow-xl backdrop-blur-md text-slate-200">
             <button
               onClick={() => {
                 setCutMode(!cutMode);

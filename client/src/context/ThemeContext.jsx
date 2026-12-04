@@ -13,13 +13,18 @@ export const ThemeProvider = ({ children }) => {
 
   const applyFavicon = (url) => {
     if (!url || typeof document === 'undefined') return;
-    let link = document.querySelector("link[rel~='icon']");
-    if (!link) {
-      link = document.createElement('link');
+    const links = document.querySelectorAll("link[rel*='icon']");
+    if (links.length > 0) {
+      links.forEach((l) => {
+        l.removeAttribute('type');
+        l.href = url;
+      });
+    } else {
+      const link = document.createElement('link');
       link.rel = 'icon';
+      link.href = url;
       document.head.appendChild(link);
     }
-    link.href = url;
   };
 
   const refreshBranding = useCallback(async () => {

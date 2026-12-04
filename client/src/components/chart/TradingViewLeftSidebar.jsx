@@ -24,6 +24,33 @@ import {
   CircleDot,
   Eraser,
   PlayCircle,
+  Minus,
+  SeparatorVertical,
+  Plus,
+  GitBranch,
+  Square,
+  Circle,
+  Triangle,
+  ArrowUpRight,
+  ArrowUp,
+  ArrowDown,
+  Highlighter,
+  StickyNote,
+  MapPin,
+  Table,
+  MessageSquare,
+  Flag,
+  Image as ImageIcon,
+  Lightbulb,
+  BarChart2,
+  Calendar,
+  Activity,
+  Waves,
+  Target,
+  Tag,
+  Compass,
+  MoveDiagonal,
+  Layers,
 } from 'lucide-react';
 import {
   TV_CURSOR_TOOLS,
@@ -81,7 +108,95 @@ export default function TradingViewLeftSidebar({
   const isToolInGroup = (groupObj) =>
     Object.values(groupObj).some((arr) => arr.some((t) => t.id === activeTool));
 
-  const renderGroupedMenu = (groupObj, titleKey) => (
+  const getToolIcon = (toolId) => {
+    const map = {
+      trendline: MoveDiagonal,
+      ray: ArrowUpRight,
+      info_line: Activity,
+      extended_line: MoveDiagonal,
+      trend_angle: Compass,
+      horizontal: Minus,
+      horizontal_ray: Minus,
+      vertical: SeparatorVertical,
+      crossline: Plus,
+      parallel_channel: Layers,
+      regression_trend: TrendingUp,
+      flat_channel: Layers,
+      disjoint_channel: GitBranch,
+      pitchfork: GitBranch,
+      fibonacci: AlignJustify,
+      fib_extension: AlignJustify,
+      fib_channel: Layers,
+      fib_timezone: SeparatorVertical,
+      fib_fan: Compass,
+      fib_trend_time: SeparatorVertical,
+      fib_circles: Circle,
+      fib_spiral: CircleDot,
+      fib_arcs: Waves,
+      fib_wedge: Triangle,
+      pitchfan: Compass,
+      gann_box: Table,
+      gann_square_fixed: Square,
+      gann_square: Square,
+      gann_fan: Compass,
+      xabcd: Share2,
+      cypher: Share2,
+      head_shoulders: Activity,
+      abcd: Share2,
+      triangle_pattern: Triangle,
+      three_drives: Waves,
+      elliott_impulse: Waves,
+      elliott_correction: Waves,
+      elliott_triangle: Triangle,
+      elliott_double: Waves,
+      elliott_triple: Waves,
+      cyclic_lines: SeparatorVertical,
+      time_cycles: Waves,
+      sine_line: Waves,
+      long_position: SlidersHorizontal,
+      short_position: SlidersHorizontal,
+      position_forecast: Target,
+      bars_pattern: BarChart2,
+      ghost_feed: BarChart2,
+      sector: Compass,
+      anchored_vwap: Activity,
+      fixed_vp: BarChart2,
+      anchored_vp: BarChart2,
+      price_range: Ruler,
+      date_range: Calendar,
+      date_price_range: Square,
+      brush: Paintbrush,
+      highlighter: Highlighter,
+      arrow_marker: ArrowUpRight,
+      arrow_line: ArrowUpRight,
+      arrow_up: ArrowUp,
+      arrow_down: ArrowDown,
+      rectangle: Square,
+      rotated_rectangle: Square,
+      path: Share2,
+      circle: Circle,
+      ellipse: Circle,
+      polyline: Share2,
+      triangle: Triangle,
+      arc: Waves,
+      text: Type,
+      note: StickyNote,
+      price_note: StickyNote,
+      pin: MapPin,
+      table: Table,
+      callout: MessageSquare,
+      comment: MessageSquare,
+      price_label: Tag,
+      signpost: Flag,
+      flag_mark: Flag,
+      image: ImageIcon,
+      post: MessageSquare,
+      idea_note: Lightbulb,
+    };
+    return map[toolId] || PenTool;
+  };
+
+  const renderGroupedMenu = (groupObj) => (
     <div className="w-64 max-h-[440px] overflow-y-auto rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl text-xs">
       {Object.entries(groupObj).map(([section, items], idx) => (
         <div key={section} className={idx > 0 ? 'mt-1.5 border-t border-[#1e2b4e] pt-1.5' : ''}>
@@ -90,6 +205,7 @@ export default function TradingViewLeftSidebar({
           </div>
           {items.map((item) => {
             const active = activeTool === item.id;
+            const ToolIcon = getToolIcon(item.id);
             return (
               <button
                 key={item.id}
@@ -100,11 +216,14 @@ export default function TradingViewLeftSidebar({
                 }}
                 className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition ${
                   active
-                    ? 'bg-white text-slate-900 font-bold'
+                    ? 'bg-indigo-600/30 text-white font-bold border border-indigo-500/40'
                     : 'text-slate-200 hover:bg-[#182342]'
                 }`}
               >
-                <span className="truncate">{item.label}</span>
+                <span className="flex items-center gap-2.5 min-w-0">
+                  <ToolIcon className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                  <span className="truncate">{item.label}</span>
+                </span>
                 {item.shortcut && (
                   <span className="ml-2 shrink-0 text-[10px] text-slate-400">{item.shortcut}</span>
                 )}
@@ -119,8 +238,8 @@ export default function TradingViewLeftSidebar({
   const railBtnClass = (isActive) =>
     `group relative flex h-9 w-9 items-center justify-center rounded-lg transition ${
       isActive
-        ? 'bg-[#e0e3eb] text-[#131722] font-bold'
-        : 'text-[#131722] hover:bg-[#f0f3fa]'
+        ? 'bg-[#1f2b4d] text-white shadow-sm ring-1 ring-indigo-500/40'
+        : 'text-slate-300 hover:bg-[#161f38] hover:text-white'
     }`;
 
   const activeEmojiCatObj =
@@ -129,11 +248,11 @@ export default function TradingViewLeftSidebar({
   return (
     <aside
       ref={railRef}
-      className="relative w-12 shrink-0 border-r border-[#e0e3eb] bg-white flex flex-col items-center py-2 z-30 select-none gap-0.5"
+      className="relative w-12 shrink-0 border-r border-[#1e2b4e] bg-[#0d1322] flex flex-col items-center py-2 z-30 select-none gap-0.5"
     >
       {/* Optional Backtesting Quick Slots (Order / Positions / History) */}
       {topSlot && (
-        <div className="flex flex-col items-center gap-1 pb-1.5 mb-1 border-b border-[#e0e3eb] w-full">
+        <div className="flex flex-col items-center gap-1 pb-1.5 mb-1 border-b border-[#1e2b4e] w-full">
           {topSlot}
         </div>
       )}
