@@ -80,11 +80,27 @@ const FIB_DEFAULT_COLOR_MAP = {
   4.764: '#70ccbd',
 };
 
+const tfToMinutes = (timeframe = 'H1') => {
+  const tf = String(timeframe).toUpperCase().trim();
+  if (/^M\d+$/.test(tf) && tf !== 'MN') return parseInt(tf.slice(1), 10);
+  if (/^\d+M$/.test(tf) && !/^1M$/.test(tf)) return parseInt(tf, 10);
+  if (/^H\d+$/.test(tf)) return parseInt(tf.slice(1), 10) * 60;
+  if (/^\d+H$/.test(tf)) return parseInt(tf, 10) * 60;
+  if (/^D/.test(tf) || tf === '1D') return 1440;
+  if (/^W/.test(tf) || tf === '1W') return 10080;
+  if (tf === 'MN' || tf === '1M') return 43200;
+  if (/^\d+S$/.test(tf)) return 0.5;
+  return 60;
+};
+
 export function isDrawingVisibleOnTimeframe(drawing, timeframe = 'H1') {
   if (!drawing) return false;
   if (drawing.hidden) return false;
   const vis = drawing.visibility;
   if (!vis) return true;
+  const tfMins = tfToMinutes(timeframe);
+  if (vis.minMinutes != null && tfMins < vis.minMinutes) return false;
+  if (vis.maxMinutes != null && tfMins > vis.maxMinutes) return false;
   const tf = String(timeframe).toUpperCase();
   if (/^\d+T$/.test(tf) && vis.ticks && !vis.ticks.enabled) return false;
   if (/^\d+S$/.test(tf) && vis.seconds && !vis.seconds.enabled) return false;
@@ -170,13 +186,18 @@ export default function TradingViewDrawingToolbar({
     drawing.type === 'short_position' ||
     drawing.type === 'long' ||
     drawing.type === 'short';
+  const isRectangle =
+    drawing.type === 'rectangle' ||
+    drawing.type === 'rotated_rectangle' ||
+    drawing.type === 'circle' ||
+    drawing.type === 'ellipse';
   const isLongPos = drawing.type === 'long_position' || drawing.type === 'long';
-  const lineColor = drawing.color || (isPosition ? '#787b86' : '#2962ff');
-  const fillColor = drawing.fillColor || (isPosition ? '#f23645' : drawing.color || '#2962ff');
+  const lineColor = drawing.color || (isPosition ? '#787b86' : isRectangle ? '#673ab7' : '#2962ff');
+  const fillColor = drawing.fillColor || (isPosition ? '#f23645' : isRectangle ? '#f23645' : drawing.color || '#2962ff');
   const stopColor = drawing.slColor || '#f23645';
   const profitColor = drawing.tpColor || '#089981';
-  const textColor = drawing.textColor || '#ffffff';
-  const lineWidth = drawing.lineWidth ?? (isPosition ? 1 : 2);
+  const textColor = drawing.textColor || (isRectangle ? '#9c27b0' : '#ffffff');
+  const lineWidth = drawing.lineWidth ?? (isPosition || isRectangle ? 1 : 2);
   const lineStyle = drawing.lineStyle || 'solid';
   const fillOpacityPct = Math.round((drawing.fillOpacity ?? 0.2) * 100);
   const stopOpacityPct = Math.round((drawing.slOpacity ?? 0.2) * 100);
@@ -204,6 +225,21 @@ export default function TradingViewDrawingToolbar({
       price: drawing.price ?? entryVal,
       tp: tpVal,
       sl: slVal,
+      color: lineColor,
+      fillColor,
+      lineWidth,
+      lineStyle,
+      fillOpacity: drawing.fillOpacity ?? 0.2,
+      showBg: drawing.showBg ?? true,
+      showMiddleLine: drawing.showMiddleLine ?? false,
+      middleLineColor: drawing.middleLineColor || '#ce93d8',
+      middleLineStyle: drawing.middleLineStyle || 'dashed',
+      textColor,
+      textOpacity: drawing.textOpacity ?? 1,
+      textBold: drawing.textBold ?? false,
+      textItalic: drawing.textItalic ?? false,
+      textVAlign: drawing.textVAlign || 'Top',
+      textHAlign: drawing.textHAlign || 'Left',
       accountSize: drawing.accountSize ?? 1000,
       accountCurrency: drawing.accountCurrency || 'Default',
       lotSize: drawing.lotSize ?? 1,
@@ -214,8 +250,6 @@ export default function TradingViewDrawingToolbar({
       slOpacity: drawing.slOpacity ?? 0.2,
       tpColor: drawing.tpColor || '#089981',
       tpOpacity: drawing.tpOpacity ?? 0.2,
-      textColor: drawing.textColor || '#ffffff',
-      textOpacity: drawing.textOpacity ?? 1,
       showPriceLabels: drawing.showPriceLabels ?? true,
       statsMode: drawing.statsMode || 'TP price offset, TP P&L, Qty, Ratio',
       compactStats: drawing.compactStats ?? false,
@@ -235,9 +269,7 @@ export default function TradingViewDrawingToolbar({
       labelsHAlign: drawing.labelsHAlign || 'Right',
       labelsVAlign: drawing.labelsVAlign || 'Middle',
       showText: drawing.showText ?? true,
-      textHAlign: drawing.textHAlign || 'Center',
-      textVAlign: drawing.textVAlign || 'Middle',
-      fontSize: drawing.fontSize || 12,
+      fontSize: drawing.fontSize || (isRectangle ? 14 : 12),
       fibLogScale: drawing.fibLogScale ?? false,
     })));
     setSettingsTab(isPosition ? 'inputs' : 'style');
@@ -258,6 +290,9 @@ export default function TradingViewDrawingToolbar({
       setAlertMessage(
         `${symbol}, ${timeframe} ${isLongPos ? 'long position' : 'short position'}, price hits Entry (${Number(entryVal).toFixed(5)}) / SL (${Number(drawing.sl ?? drawing.slPrice ?? 0).toFixed(5)}) / TP (${Number(drawing.tp ?? drawing.price2 ?? 0).toFixed(5)})`
       );
+    } else if (isRectangle) {
+      setAlertCondition('Entering rectangle');
+      setAlertMessage(`${symbol}, ${timeframe} Entering rectangle`);
     } else {
       setAlertCondition('Crossing');
       const label = isFib
@@ -277,6 +312,14 @@ export default function TradingViewDrawingToolbar({
       name: name.trim(),
       color: drawing.color,
       fillColor: drawing.fillColor,
+      showBg: drawing.showBg,
+      showMiddleLine: drawing.showMiddleLine,
+      middleLineColor: drawing.middleLineColor,
+      middleLineStyle: drawing.middleLineStyle,
+      textBold: drawing.textBold,
+      textItalic: drawing.textItalic,
+      textVAlign: drawing.textVAlign,
+      textHAlign: drawing.textHAlign,
       tpColor: drawing.tpColor,
       tpOpacity: drawing.tpOpacity,
       slColor: drawing.slColor,
@@ -321,18 +364,26 @@ export default function TradingViewDrawingToolbar({
 
   const handleApplyDefaultTemplate = () => {
     onUpdateDrawing(drawing.id, {
-      color: isFib ? '#2962ff' : isPosition ? '#787b86' : '#3b82f6',
-      fillColor: undefined,
+      color: isFib ? '#2962ff' : isPosition ? '#787b86' : isRectangle ? '#673ab7' : '#3b82f6',
+      fillColor: isRectangle ? '#f23645' : undefined,
+      showBg: true,
+      showMiddleLine: false,
+      middleLineColor: '#ce93d8',
+      middleLineStyle: 'dashed',
+      textBold: false,
+      textItalic: false,
+      textVAlign: 'Top',
+      textHAlign: 'Left',
       tpColor: '#089981',
       tpOpacity: 0.2,
       slColor: '#f23645',
       slOpacity: 0.2,
-      textColor: '#ffffff',
+      textColor: isRectangle ? '#9c27b0' : '#ffffff',
       textOpacity: 1,
       showPriceLabels: true,
       compactStats: false,
       alwaysShowStats: false,
-      lineWidth: isPosition ? 1 : 2,
+      lineWidth: isPosition || isRectangle ? 1 : 2,
       lineStyle: 'solid',
       fillOpacity: 0.2,
       lineOpacity: 1,
@@ -350,7 +401,7 @@ export default function TradingViewDrawingToolbar({
       levelsMode: 'Values',
       labelsHAlign: 'Right',
       labelsVAlign: 'Middle',
-      fontSize: 12,
+      fontSize: isRectangle ? 14 : 12,
       visibility: DEFAULT_VISIBILITY,
       reverse: false,
     });
@@ -622,6 +673,165 @@ export default function TradingViewDrawingToolbar({
               <TrendingUp className="h-4 w-4" />
             </button>
           </>
+        ) : isRectangle ? (
+          <>
+            {/* RECTANGLE 2. LINE TOOL (Border color + opacity) */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setOpenMenu(openMenu === 'lineColor' ? null : 'lineColor')}
+                className={`flex flex-col items-center justify-center h-7 w-7 rounded-lg transition ${
+                  openMenu === 'lineColor' ? 'bg-[#1f2b4d]' : 'hover:bg-[#182342]'
+                }`}
+                title="Line tool color"
+              >
+                <PenTool className="h-3.5 w-3.5" />
+                <span className="h-1 w-4 rounded-full mt-0.5" style={{ backgroundColor: lineColor }} />
+              </button>
+              {openMenu === 'lineColor' &&
+                renderColorPalette(
+                  lineColor,
+                  lineOpacityPct,
+                  (hex) => onUpdateDrawing(drawing.id, { color: hex, useCustomColor: true }),
+                  (op) => onUpdateDrawing(drawing.id, { lineOpacity: op / 100 })
+                )}
+            </div>
+
+            {/* RECTANGLE 3. LINE TOOL BACKGROUND */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setOpenMenu(openMenu === 'fillColor' ? null : 'fillColor')}
+                className={`flex flex-col items-center justify-center h-7 w-7 rounded-lg transition ${
+                  openMenu === 'fillColor' ? 'bg-[#1f2b4d]' : 'hover:bg-[#182342]'
+                }`}
+                title="Line tool background"
+              >
+                <PaintBucket className="h-3.5 w-3.5" />
+                <span
+                  className="h-1 w-4 rounded-full mt-0.5"
+                  style={{
+                    backgroundColor: fillColor,
+                    backgroundImage: 'repeating-linear-gradient(45deg, transparent, transparent 2px, rgba(255,255,255,0.28) 2px, rgba(255,255,255,0.28) 4px)',
+                  }}
+                />
+              </button>
+              {openMenu === 'fillColor' &&
+                renderColorPalette(
+                  fillColor,
+                  fillOpacityPct,
+                  (hex) => onUpdateDrawing(drawing.id, { fillColor: hex, showBg: true }),
+                  (op) => onUpdateDrawing(drawing.id, { fillOpacity: op / 100, showBg: op > 0 })
+                )}
+            </div>
+
+            {/* RECTANGLE 4. TEXT COLOR (T) */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setOpenMenu(openMenu === 'textColor' ? null : 'textColor')}
+                className={`flex flex-col items-center justify-center h-7 w-7 rounded-lg transition ${
+                  openMenu === 'textColor' ? 'bg-[#1f2b4d] text-white' : 'hover:bg-[#182342]'
+                }`}
+                title="Text color"
+              >
+                <span className="font-serif text-[13px] font-bold leading-none">T</span>
+                <span className="h-1 w-4 rounded-full mt-0.5 border border-slate-600/50" style={{ backgroundColor: textColor }} />
+              </button>
+              {openMenu === 'textColor' &&
+                renderColorPalette(
+                  textColor,
+                  textOpacityPct,
+                  (hex) => onUpdateDrawing(drawing.id, { textColor: hex }),
+                  (op) => onUpdateDrawing(drawing.id, { textOpacity: op / 100 })
+                )}
+            </div>
+
+            {/* RECTANGLE 5. LINE TOOL WIDTH */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setOpenMenu(openMenu === 'width' ? null : 'width')}
+                className={`flex items-center gap-1.5 h-7 px-2 rounded-lg font-mono text-[11px] font-bold transition ${
+                  openMenu === 'width' ? 'bg-[#1f2b4d] text-white' : 'hover:bg-[#182342]'
+                }`}
+                title="Line tool width"
+              >
+                <span className="w-3.5 bg-current rounded-full" style={{ height: `${Math.min(4, Math.max(1, lineWidth))}px` }} />
+                <span>{lineWidth}px</span>
+              </button>
+              {openMenu === 'width' && (
+                <div className="absolute left-0 top-full mt-1.5 w-32 rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl z-[90] space-y-1">
+                  {[1, 2, 3, 4].map((w) => (
+                    <button
+                      key={w}
+                      type="button"
+                      onClick={() => {
+                        onUpdateDrawing(drawing.id, { lineWidth: w });
+                        setOpenMenu(null);
+                      }}
+                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 ${
+                        lineWidth === w ? 'bg-indigo-600/30 text-white' : 'hover:bg-[#182342]'
+                      }`}
+                    >
+                      <span className="flex-1 bg-current rounded-full mr-2" style={{ height: `${w}px` }} />
+                      <span className="text-[11px] font-mono">{w}px</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* RECTANGLE 6. STYLE (Separate Solid / Dashed / Dotted dropdown) */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setOpenMenu(openMenu === 'lineStyle' ? null : 'lineStyle')}
+                className={`flex items-center justify-center h-7 w-8 rounded-lg transition ${
+                  openMenu === 'lineStyle' ? 'bg-[#1f2b4d] text-white' : 'hover:bg-[#182342]'
+                }`}
+                title="Style (Line, Dashed line, Dotted line)"
+              >
+                <svg width="18" height="4" viewBox="0 0 18 4">
+                  <line
+                    x1="1"
+                    y1="2"
+                    x2="17"
+                    y2="2"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeDasharray={lineStyle === 'dashed' ? '4,3' : lineStyle === 'dotted' ? '2,2' : 'none'}
+                  />
+                </svg>
+              </button>
+              {openMenu === 'lineStyle' && (
+                <div className="absolute left-0 top-full mt-1.5 w-40 rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl z-[90] space-y-1">
+                  {[
+                    { id: 'solid', label: 'Line', dash: 'none' },
+                    { id: 'dashed', label: 'Dashed line', dash: '4,3' },
+                    { id: 'dotted', label: 'Dotted line', dash: '2,2' },
+                  ].map((s) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => {
+                        onUpdateDrawing(drawing.id, { lineStyle: s.id });
+                        setOpenMenu(null);
+                      }}
+                      className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs ${
+                        lineStyle === s.id ? 'bg-indigo-600/30 text-white font-semibold' : 'text-slate-200 hover:bg-[#182342]'
+                      }`}
+                    >
+                      <svg width="20" height="4" viewBox="0 0 20 4">
+                        <line x1="1" y1="2" x2="19" y2="2" stroke="currentColor" strokeWidth="2" strokeDasharray={s.dash} />
+                      </svg>
+                      <span>{s.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </>
         ) : (
           <>
             {/* 2. LINE TOOL COLOR */}
@@ -872,7 +1082,49 @@ export default function TradingViewDrawingToolbar({
                   <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
                 </button>
                 {moreSubmenu === 'intervals' && (
-                  <div className="absolute right-full top-0 mr-1 w-52 rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl">
+                  <div className="absolute right-full top-0 mr-1 w-56 rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const mins = tfToMinutes(timeframe);
+                        onUpdateDrawing(drawing.id, {
+                          visibility: { ...DEFAULT_VISIBILITY, minMinutes: mins, maxMinutes: null },
+                        });
+                        toast.success(`Visible sur ${timeframe} et intervalles supérieurs`);
+                        setOpenMenu(null);
+                      }}
+                      className="w-full rounded-lg px-3 py-1.5 text-left text-slate-200 hover:bg-[#182342]"
+                    >
+                      Current interval and above
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const mins = tfToMinutes(timeframe);
+                        onUpdateDrawing(drawing.id, {
+                          visibility: { ...DEFAULT_VISIBILITY, minMinutes: null, maxMinutes: mins },
+                        });
+                        toast.success(`Visible sur ${timeframe} et intervalles inférieurs`);
+                        setOpenMenu(null);
+                      }}
+                      className="w-full rounded-lg px-3 py-1.5 text-left text-slate-200 hover:bg-[#182342]"
+                    >
+                      Current interval and below
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const mins = tfToMinutes(timeframe);
+                        onUpdateDrawing(drawing.id, {
+                          visibility: { ...DEFAULT_VISIBILITY, minMinutes: mins, maxMinutes: mins },
+                        });
+                        toast.success(`Visible uniquement sur ${timeframe}`);
+                        setOpenMenu(null);
+                      }}
+                      className="w-full rounded-lg px-3 py-1.5 text-left text-slate-200 hover:bg-[#182342]"
+                    >
+                      Current interval only
+                    </button>
                     <button
                       type="button"
                       onClick={() => {
@@ -883,46 +1135,6 @@ export default function TradingViewDrawingToolbar({
                       className="w-full rounded-lg px-3 py-1.5 text-left text-slate-200 hover:bg-[#182342]"
                     >
                       All intervals
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onUpdateDrawing(drawing.id, {
-                          visibility: {
-                            ...DEFAULT_VISIBILITY,
-                            ticks: { enabled: false, min: 1, max: 1000 },
-                            seconds: { enabled: false, min: 1, max: 59 },
-                            minutes: {
-                              enabled: /^M\d+$/i.test(timeframe) && timeframe !== 'MN',
-                              min: /^M\d+$/i.test(timeframe) ? parseInt(timeframe.slice(1), 10) : 1,
-                              max: /^M\d+$/i.test(timeframe) ? parseInt(timeframe.slice(1), 10) : 59,
-                            },
-                            hours: {
-                              enabled: /^H\d+$/i.test(timeframe),
-                              min: /^H\d+$/i.test(timeframe) ? parseInt(timeframe.slice(1), 10) : 1,
-                              max: /^H\d+$/i.test(timeframe) ? parseInt(timeframe.slice(1), 10) : 24,
-                            },
-                            days: { enabled: /^D/i.test(timeframe), min: 1, max: 366 },
-                            weeks: { enabled: /^W/i.test(timeframe), min: 1, max: 52 },
-                            months: { enabled: timeframe === 'MN' || /^\d+M$/i.test(timeframe), min: 1, max: 12 },
-                          },
-                        });
-                        toast.success(`Visible uniquement sur ${timeframe}`);
-                        setOpenMenu(null);
-                      }}
-                      className="w-full rounded-lg px-3 py-1.5 text-left text-slate-200 hover:bg-[#182342]"
-                    >
-                      Current interval only ({timeframe})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        openSettings();
-                        setSettingsTab('visibility');
-                      }}
-                      className="w-full rounded-lg px-3 py-1.5 text-left text-indigo-300 hover:bg-[#182342]"
-                    >
-                      Configure intervals...
                     </button>
                   </div>
                 )}
@@ -1042,6 +1254,8 @@ export default function TradingViewDrawingToolbar({
                     : 'Short position'
                   : isFib
                   ? 'Fib retracement'
+                  : isRectangle
+                  ? 'Rectangle'
                   : activeToolName || draft.type}
               </h3>
               <button
@@ -1059,6 +1273,13 @@ export default function TradingViewDrawingToolbar({
                 ? [
                     { id: 'inputs', label: 'Inputs' },
                     { id: 'style', label: 'Style' },
+                    { id: 'visibility', label: 'Visibility' },
+                  ]
+                : isRectangle
+                ? [
+                    { id: 'style', label: 'Style' },
+                    { id: 'text', label: 'Text' },
+                    { id: 'coordinates', label: 'Coordinates' },
                     { id: 'visibility', label: 'Visibility' },
                   ]
                 : [
@@ -1689,6 +1910,115 @@ export default function TradingViewDrawingToolbar({
                         </label>
                       </div>
                     </>
+                  ) : isRectangle ? (
+                    <>
+                      {/* Extend */}
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-slate-300">Extend</span>
+                        <select
+                          value={draft.extend || 'none'}
+                          onChange={(e) => setDraft({ ...draft, extend: e.target.value })}
+                          className="rounded-lg border border-slate-700 bg-[#0b1120] px-3 py-1.5 text-slate-200"
+                        >
+                          <option value="none">Don't extend</option>
+                          <option value="left">Extend left</option>
+                          <option value="right">Extend right</option>
+                          <option value="both">Extend both</option>
+                        </select>
+                      </div>
+
+                      {/* Border */}
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-slate-300">Border</span>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="color"
+                            value={draft.color || '#673ab7'}
+                            onChange={(e) => setDraft({ ...draft, color: e.target.value, useCustomColor: true })}
+                            className="h-7 w-9 cursor-pointer rounded border border-slate-700 bg-transparent p-0.5"
+                          />
+                          <select
+                            value={draft.lineWidth ?? 1}
+                            onChange={(e) => setDraft({ ...draft, lineWidth: Number(e.target.value) })}
+                            className="rounded-lg border border-slate-700 bg-[#0b1120] px-2.5 py-1 text-slate-200"
+                          >
+                            {[1, 2, 3, 4].map((w) => (
+                              <option key={w} value={w}>{w} px</option>
+                            ))}
+                          </select>
+                          <select
+                            value={draft.lineStyle || 'solid'}
+                            onChange={(e) => setDraft({ ...draft, lineStyle: e.target.value })}
+                            className="rounded-lg border border-slate-700 bg-[#0b1120] px-2.5 py-1 text-slate-200"
+                          >
+                            <option value="solid">Line</option>
+                            <option value="dashed">Dashed</option>
+                            <option value="dotted">Dotted</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      {/* Middle line */}
+                      <div className="flex items-center justify-between gap-3">
+                        <label className="flex items-center gap-2 cursor-pointer text-slate-200">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(draft.showMiddleLine)}
+                            onChange={(e) => setDraft({ ...draft, showMiddleLine: e.target.checked })}
+                            className="h-4 w-4 accent-white"
+                          />
+                          <span>Middle line</span>
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="color"
+                            value={draft.middleLineColor || '#ce93d8'}
+                            onChange={(e) => setDraft({ ...draft, middleLineColor: e.target.value })}
+                            className="h-7 w-9 cursor-pointer rounded border border-slate-700 bg-transparent p-0.5"
+                          />
+                          <select
+                            value={draft.middleLineStyle || 'dashed'}
+                            onChange={(e) => setDraft({ ...draft, middleLineStyle: e.target.value })}
+                            className="rounded-lg border border-slate-700 bg-[#0b1120] px-2.5 py-1 text-slate-200"
+                          >
+                            <option value="solid">Line</option>
+                            <option value="dashed">Dashed</option>
+                            <option value="dotted">Dotted</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      {/* Background */}
+                      <div className="flex items-center justify-between gap-3">
+                        <label className="flex items-center gap-2 cursor-pointer text-slate-200">
+                          <input
+                            type="checkbox"
+                            checked={draft.showBg ?? true}
+                            onChange={(e) => setDraft({ ...draft, showBg: e.target.checked })}
+                            className="h-4 w-4 accent-white"
+                          />
+                          <span>Background</span>
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="color"
+                            value={draft.fillColor || '#f23645'}
+                            onChange={(e) => setDraft({ ...draft, fillColor: e.target.value, showBg: true })}
+                            className="h-7 w-9 cursor-pointer rounded border border-slate-700 bg-transparent p-0.5"
+                          />
+                          <input
+                            type="range"
+                            min="0"
+                            max="100"
+                            value={Math.round((draft.fillOpacity ?? 0.2) * 100)}
+                            onChange={(e) =>
+                              setDraft({ ...draft, fillOpacity: Number(e.target.value) / 100, showBg: Number(e.target.value) > 0 })
+                            }
+                            className="w-28 accent-indigo-500"
+                          />
+                        </div>
+                      </div>
+                    </>
                   ) : (
                     <>
                       <div className="flex items-center justify-between">
@@ -2011,10 +2341,21 @@ export default function TradingViewDrawingToolbar({
                     onChange={(e) => setAlertCondition(e.target.value)}
                     className="w-full rounded-lg border border-slate-700 bg-[#0b1120] px-3 py-1.5 text-white"
                   >
-                    <option value="Crossing">Crossing</option>
-                    <option value="Crossing Up">Crossing Up</option>
-                    <option value="Crossing Down">Crossing Down</option>
-                    <option value="Hits level">Hits entry, stop, or target level</option>
+                    {isRectangle ? (
+                      <>
+                        <option value="Entering rectangle">Entering rectangle</option>
+                        <option value="Exiting rectangle">Exiting rectangle</option>
+                        <option value="Inside rectangle">Inside rectangle</option>
+                        <option value="Outside rectangle">Outside rectangle</option>
+                      </>
+                    ) : (
+                      <>
+                        <option value="Crossing">Crossing</option>
+                        <option value="Crossing Up">Crossing Up</option>
+                        <option value="Crossing Down">Crossing Down</option>
+                        <option value="Hits level">Hits entry, stop, or target level</option>
+                      </>
+                    )}
                   </select>
                   {isFib ? (
                     <div className="grid grid-cols-2 gap-2">
@@ -2041,6 +2382,10 @@ export default function TradingViewDrawingToolbar({
                   ) : isPosition ? (
                     <div className="w-full rounded-lg border border-slate-700/80 bg-[#141d35] px-3 py-1.5 text-slate-200 font-medium">
                       {isLongPos ? 'Long position' : 'Short position'} (Entry {Number(drawing.entry ?? drawing.price ?? 0).toFixed(5)})
+                    </div>
+                  ) : isRectangle ? (
+                    <div className="w-full rounded-lg border border-slate-700/80 bg-[#141d35] px-3 py-1.5 text-slate-200 font-medium">
+                      Rectangle ({Number(drawing.price || 0).toFixed(5)} – {Number(drawing.price2 || drawing.price || 0).toFixed(5)})
                     </div>
                   ) : (
                     <div className="w-full rounded-lg border border-slate-700/80 bg-[#141d35] px-3 py-1.5 text-slate-200 font-medium capitalize">

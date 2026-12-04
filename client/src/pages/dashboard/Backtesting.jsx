@@ -3069,28 +3069,76 @@ export default function Backtesting() {
                 const p1 = getCoords(d.time, d.price);
                 const p2 = getCoords(d.time2, d.price2);
                 if (!p1 || !p2) return null;
-                const rx = Math.min(p1.x, p2.x);
+                const extMode = d.extend || 'none';
+                const rx = Math.min(p1.x, p2.x) - (extMode === 'left' || extMode === 'both' ? 300 : 0);
+                const rxMax = Math.max(p1.x, p2.x) + (extMode === 'right' || extMode === 'both' ? 300 : 0);
                 const ry = Math.min(p1.y, p2.y);
-                const rw = Math.max(4, Math.abs(p2.x - p1.x));
+                const rw = Math.max(4, rxMax - rx);
                 const rh = Math.max(4, Math.abs(p2.y - p1.y));
-                const strokeCol = d.color || '#6366f1';
+                const strokeCol = d.color || '#673ab7';
+                const bgCol = d.fillColor || '#f23645';
+                const showBg = d.showBg ?? true;
+                const dash = d.lineStyle === 'dashed' ? '6,6' : d.lineStyle === 'dotted' ? '2,4' : 'none';
+                const midDash = d.middleLineStyle === 'solid' ? 'none' : d.middleLineStyle === 'dotted' ? '2,4' : '6,6';
+                const txtY =
+                  d.textVAlign === 'Bottom'
+                    ? ry + rh - 8
+                    : d.textVAlign === 'Middle'
+                    ? ry + rh / 2 + (d.fontSize || 14) / 3
+                    : ry + (d.fontSize || 14) + 6;
+                const txtX =
+                  d.textHAlign === 'Right'
+                    ? rx + rw - 8
+                    : d.textHAlign === 'Center'
+                    ? rx + rw / 2
+                    : rx + 8;
+                const txtAnchor =
+                  d.textHAlign === 'Right' ? 'end' : d.textHAlign === 'Center' ? 'middle' : 'start';
                 return (
-                  <g key={d.id} className="pointer-events-auto cursor-pointer" onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}>
+                  <g
+                    key={d.id}
+                    opacity={d.lineOpacity ?? 1}
+                    className="pointer-events-auto cursor-pointer"
+                    onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}
+                  >
                     <rect
                       x={rx}
                       y={ry}
                       width={rw}
                       height={rh}
-                      fill={strokeCol}
-                      fillOpacity={d.fillOpacity ?? 0.16}
+                      fill={showBg ? bgCol : 'transparent'}
+                      fillOpacity={showBg ? (d.fillOpacity ?? 0.2) : 0}
                       stroke={strokeCol}
-                      strokeWidth={d.lineWidth || 2}
-                      strokeDasharray={d.lineStyle === 'dashed' ? '6,6' : d.lineStyle === 'dotted' ? '2,4' : 'none'}
+                      strokeWidth={d.lineWidth ?? 1}
+                      strokeDasharray={dash}
                       cursor="move"
                       {...makeDragProps(d, 'body')}
                     />
+                    {d.showMiddleLine && (
+                      <line
+                        x1={rx}
+                        y1={ry + rh / 2}
+                        x2={rx + rw}
+                        y2={ry + rh / 2}
+                        stroke={d.middleLineColor || '#ce93d8'}
+                        strokeWidth={1.2}
+                        strokeDasharray={midDash}
+                        cursor="move"
+                        {...makeDragProps(d, 'body')}
+                      />
+                    )}
                     {d.text && (
-                      <text x={rx + 8} y={ry + 16} fill="#f8fafc" fontSize={11} fontWeight="bold" style={{ pointerEvents: 'none' }}>
+                      <text
+                        x={txtX}
+                        y={txtY}
+                        textAnchor={txtAnchor}
+                        fill={d.textColor || '#9c27b0'}
+                        opacity={d.textOpacity ?? 1}
+                        fontSize={d.fontSize || 14}
+                        fontWeight={d.textBold ? 'bold' : 'normal'}
+                        fontStyle={d.textItalic ? 'italic' : 'normal'}
+                        style={{ pointerEvents: 'none' }}
+                      >
                         {d.text}
                       </text>
                     )}

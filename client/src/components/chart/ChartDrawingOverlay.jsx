@@ -480,19 +480,76 @@ export default function ChartDrawingOverlay({
           }
 
           if ((d.type === 'rectangle' || d.type === 'rotated_rectangle') && s1 && s2) {
+            const extMode = d.extend || 'none';
+            const rx = Math.min(s1.x, s2.x) - (extMode === 'left' || extMode === 'both' ? 300 : 0);
+            const rxMax = Math.max(s1.x, s2.x) + (extMode === 'right' || extMode === 'both' ? 300 : 0);
+            const ry = Math.min(s1.y, s2.y);
+            const rw = Math.max(4, rxMax - rx);
+            const rh = Math.max(4, Math.abs(s2.y - s1.y));
+            const borderCol = d.color || '#673ab7';
+            const bgCol = d.fillColor || '#f23645';
+            const showBg = d.showBg ?? true;
+            const dash = d.lineStyle === 'dashed' ? '6,6' : d.lineStyle === 'dotted' ? '2,4' : 'none';
+            const midDash = d.middleLineStyle === 'solid' ? 'none' : d.middleLineStyle === 'dotted' ? '2,4' : '6,6';
+            const txtY =
+              d.textVAlign === 'Bottom'
+                ? ry + rh - 8
+                : d.textVAlign === 'Middle'
+                ? ry + rh / 2 + (d.fontSize || 14) / 3
+                : ry + (d.fontSize || 14) + 6;
+            const txtX =
+              d.textHAlign === 'Right'
+                ? rx + rw - 8
+                : d.textHAlign === 'Center'
+                ? rx + rw / 2
+                : rx + 8;
+            const txtAnchor =
+              d.textHAlign === 'Right' ? 'end' : d.textHAlign === 'Center' ? 'middle' : 'start';
             return (
-              <rect
+              <g
                 key={d.id}
-                x={Math.min(s1.x, s2.x)}
-                y={Math.min(s1.y, s2.y)}
-                width={Math.abs(s2.x - s1.x)}
-                height={Math.abs(s2.y - s1.y)}
-                fill="rgba(99, 102, 241, 0.16)"
-                stroke="#6366f1"
-                strokeWidth={1.5}
+                opacity={d.lineOpacity ?? 1}
                 className="pointer-events-auto cursor-pointer"
                 onClick={(e) => handleDrawingClick(d, e)}
-              />
+              >
+                <rect
+                  x={rx}
+                  y={ry}
+                  width={rw}
+                  height={rh}
+                  fill={showBg ? bgCol : 'transparent'}
+                  fillOpacity={showBg ? (d.fillOpacity ?? 0.2) : 0}
+                  stroke={borderCol}
+                  strokeWidth={d.lineWidth ?? 1}
+                  strokeDasharray={dash}
+                />
+                {d.showMiddleLine && (
+                  <line
+                    x1={rx}
+                    y1={ry + rh / 2}
+                    x2={rx + rw}
+                    y2={ry + rh / 2}
+                    stroke={d.middleLineColor || '#ce93d8'}
+                    strokeWidth={1.2}
+                    strokeDasharray={midDash}
+                  />
+                )}
+                {d.text && (
+                  <text
+                    x={txtX}
+                    y={txtY}
+                    textAnchor={txtAnchor}
+                    fill={d.textColor || '#9c27b0'}
+                    opacity={d.textOpacity ?? 1}
+                    fontSize={d.fontSize || 14}
+                    fontWeight={d.textBold ? 'bold' : 'normal'}
+                    fontStyle={d.textItalic ? 'italic' : 'normal'}
+                    style={{ pointerEvents: 'none' }}
+                  >
+                    {d.text}
+                  </text>
+                )}
+              </g>
             );
           }
 
