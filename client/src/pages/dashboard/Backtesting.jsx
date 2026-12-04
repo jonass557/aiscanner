@@ -2660,12 +2660,22 @@ export default function Backtesting() {
           {(selectedDrawing || activeDrawingTool !== 'none') && (
             <TradingViewDrawingToolbar
               drawing={
-                selectedDrawing || {
-                  ...draftToolConfig,
-                  type: activeDrawingTool,
-                }
+                selectedDrawing
+                  ? {
+                      ...selectedDrawing,
+                      idx1:
+                        selectedDrawing.idx1 ??
+                        Math.max(0, visibleCandles.findIndex((c) => c.time === selectedDrawing.time)),
+                      idx2:
+                        selectedDrawing.idx2 ??
+                        Math.max(0, visibleCandles.findIndex((c) => c.time === selectedDrawing.time2)),
+                    }
+                  : {
+                      ...draftToolConfig,
+                      type: activeDrawingTool,
+                    }
               }
-              activeToolName={selectedToolMeta?.nameFr || activeToolMeta?.nameFr || activeDrawingTool}
+              activeToolName={selectedToolMeta?.nameFr || activeDrawingTool}
               symbol={selectedPair.symbol}
               timeframe={timeframe}
               positionStyle={
@@ -2687,7 +2697,14 @@ export default function Backtesting() {
                 if (id === '__draft__') {
                   setDraftToolConfig((prev) => ({ ...prev, ...patch }));
                 } else {
-                  updateDrawingProperty(id, patch);
+                  const enriched = { ...patch };
+                  if (patch.idx1 != null && visibleCandles[patch.idx1]) {
+                    enriched.time = visibleCandles[patch.idx1].time;
+                  }
+                  if (patch.idx2 != null && visibleCandles[patch.idx2]) {
+                    enriched.time2 = visibleCandles[patch.idx2].time;
+                  }
+                  updateDrawingProperty(id, enriched);
                 }
               }}
               onDeleteDrawing={handleDeleteDrawing}
@@ -3091,24 +3108,39 @@ export default function Backtesting() {
                 const p2 = getCoords(d.time2, d.price2);
                 if (!p1 || !p2) return null;
                 const lvls = d.fibLevels || [0, 0.5, 0.62, 0.705, 0.79, 1.0];
-                const minX = Math.min(p1.x, p2.x);
-                const maxX = Math.max(Math.max(p1.x, p2.x), minX + 40) + (d.extendRight ? 260 : 0);
+                const extMode = d.extend || (d.extendRight ? 'right' : 'none');
+                const minX = Math.min(p1.x, p2.x) - (extMode === 'left' || extMode === 'both' ? 260 : 0);
+                const maxX = Math.max(Math.max(p1.x, p2.x), Math.min(p1.x, p2.x) + 40) + (extMode === 'right' || extMode === 'both' ? 260 : 0);
                 const diff = d.price2 - d.price;
                 const topY = Math.min(p1.y, p2.y);
                 const botY = Math.max(p1.y, p2.y);
 
                 const getFibColor = (lvl) => {
                   if (d.useCustomColor && d.color) return d.color;
-                  if (lvl === 0) return '#ef4444';
-                  if (lvl === 0.5) return '#22c55e';
-                  if (lvl === 0.618 || lvl === 0.62) return '#0d9488';
-                  if (lvl === 0.705) return '#2563eb';
-                  if (lvl === 0.786 || lvl === 0.79) return '#06b6d4';
-                  if (lvl === 1 || lvl === 1.0) return '#64748b';
+                  if (d.fibLevelColors && d.fibLevelColors[lvl]) return d.fibLevelColors[lvl];
+                  if (lvl === 0) return '#f23645';
+                  if (lvl === 0.236) return '#f77c80';
+                  if (lvl === 0.382) return '#ffb74d';
+                  if (lvl === 0.5) return '#4caf50';
+                  if (lvl === 0.618 || lvl === 0.62) return '#089981';
+                  if (lvl === 0.705) return '#2962ff';
+                  if (lvl === 0.786 || lvl === 0.79) return '#00bcd4';
+                  if (lvl === 1 || lvl === 1.0) return '#787b86';
                   return d.color || '#94a3b8';
                 };
                 const fibDash = d.lineStyle === 'dashed' ? '6,6' : d.lineStyle === 'dotted' ? '2,4' : 'none';
+                const trendDash = d.trendLineStyle === 'solid' ? 'none' : d.trendLineStyle === 'dotted' ? '2,4' : '6,6';
                 const fibOpacity = d.lineOpacity ?? 1;
+                const showBg = d.showBackground ?? ((d.fillOpacity ?? 0.2) > 0);
+                const fSize = d.fontSize || 11;
+                const labelAnchor =
+                  d.labelsHAlign === 'Center' ? 'middle' : d.labelsHAlign === 'Left' ? 'end' : 'start';
+                const labelX =
+                  d.labelsHAlign === 'Center'
+                    ? (minX + maxX) / 2
+                    : d.labelsHAlign === 'Left'
+                    ? minX - 8
+                    : maxX + 8;
 
                 return (
                   <g key={d.id} opacity={fibOpacity} className="pointer-events-auto cursor-pointer" onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}>
@@ -3118,29 +3150,39 @@ export default function Backtesting() {
                       y={topY}
                       width={Math.max(20, maxX - minX)}
                       height={Math.max(20, botY - topY)}
-                      fill={d.fillColor || 'transparent'}
-                      fillOpacity={d.fillColor ? (d.fillOpacity ?? 0.12) : 0}
+                      fill={showBg ? (d.fillColor || d.color || '#2962ff') : 'transparent'}
+                      fillOpacity={showBg ? (d.fillOpacity ?? 0.12) : 0}
                       cursor="move"
                       {...makeDragProps(d, 'body')}
                     />
-                    {/* Dashed diagonal trend anchor line (TradingView style) */}
-                    <line
-                      x1={p1.x}
-                      y1={p1.y}
-                      x2={p2.x}
-                      y2={p2.y}
-                      stroke={d.useCustomColor && d.color ? d.color : '#94a3b8'}
-                      strokeWidth={1.5}
-                      strokeDasharray="6,6"
-                      cursor="move"
-                      {...makeDragProps(d, 'body')}
-                    />
+                    {/* Optional dashed diagonal trend anchor line */}
+                    {(d.showTrendLine ?? true) && (
+                      <line
+                        x1={p1.x}
+                        y1={p1.y}
+                        x2={p2.x}
+                        y2={p2.y}
+                        stroke={d.useCustomColor && d.color ? d.color : (d.trendLineColor || '#787b86')}
+                        strokeWidth={1.5}
+                        strokeDasharray={trendDash}
+                        cursor="move"
+                        {...makeDragProps(d, 'body')}
+                      />
+                    )}
                     {lvls.map((lvl) => {
-                      // TradingView Fib: p2 (end) = 0, p1 (start) = 1 (or reversed)
                       const lvlPrice = d.reverse ? d.price + diff * lvl : d.price2 - diff * lvl;
                       const lvlY = mainSeriesRef.current?.priceToCoordinate(lvlPrice);
                       if (lvlY == null) return null;
                       const col = getFibColor(lvl);
+                      const lvlText = d.levelsMode === 'Percent' ? `${(lvl * 100).toFixed(1)}%` : `${lvl}`;
+                      const labelStr =
+                        (d.showLevels ?? true) && (d.showPrices ?? true)
+                          ? `${lvlText} (${formatPrice(lvlPrice)})`
+                          : (d.showLevels ?? true)
+                          ? lvlText
+                          : (d.showPrices ?? true)
+                          ? `${formatPrice(lvlPrice)}`
+                          : '';
                       return (
                         <g key={lvl}>
                           <line
@@ -3154,9 +3196,11 @@ export default function Backtesting() {
                             cursor="move"
                             {...makeDragProps(d, 'body')}
                           />
-                          <text x={maxX + 8} y={lvlY + 4} fill={col} fontSize={11} fontFamily="monospace" fontWeight="bold">
-                            {lvl} ({formatPrice(lvlPrice)})
-                          </text>
+                          {labelStr && (
+                            <text x={labelX} y={lvlY + 4} textAnchor={labelAnchor} fill={col} fontSize={fSize} fontFamily="monospace" fontWeight="bold">
+                              {labelStr}
+                            </text>
+                          )}
                         </g>
                       );
                     })}

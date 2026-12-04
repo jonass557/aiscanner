@@ -264,13 +264,36 @@ export default function ChartDrawingOverlay({
     <>
       {(selectedDrawing || activeTool !== 'none') && (
         <TradingViewDrawingToolbar
-          drawing={selectedDrawing || { ...draftStyle, type: activeTool }}
+          drawing={
+            selectedDrawing
+              ? {
+                  ...selectedDrawing,
+                  price: selectedDrawing.price ?? selectedDrawing.p1?.price,
+                  price2: selectedDrawing.price2 ?? selectedDrawing.p2?.price,
+                }
+              : { ...draftStyle, type: activeTool }
+          }
           symbol={symbol}
           timeframe={timeframe}
           positionStyle={{ top: '52px', left: '50%', transform: 'translateX(-50%)' }}
           onUpdateDrawing={(id, patch) => {
-            if (id === '__draft__') setDraftStyle((prev) => ({ ...prev, ...patch }));
-            else setDrawings((prev) => prev.map((d) => (d.id === id ? { ...d, ...patch } : d)));
+            if (id === '__draft__') {
+              setDraftStyle((prev) => ({ ...prev, ...patch }));
+            } else {
+              setDrawings((prev) =>
+                prev.map((d) => {
+                  if (d.id !== id) return d;
+                  const next = { ...d, ...patch };
+                  if (patch.price != null && d.p1) {
+                    next.p1 = { ...d.p1, price: patch.price };
+                  }
+                  if (patch.price2 != null && d.p2) {
+                    next.p2 = { ...d.p2, price: patch.price2 };
+                  }
+                  return next;
+                })
+              );
+            }
           }}
           onDeleteDrawing={(id) => {
             if (id === '__draft__') onToolFinished?.();
@@ -278,6 +301,19 @@ export default function ChartDrawingOverlay({
               setDrawings((prev) => prev.filter((d) => d.id !== id));
               if (selectedId === id) setSelectedId(null);
             }
+          }}
+          onReorderDrawing={(id, dir) => {
+            setDrawings((prev) => {
+              const idx = prev.findIndex((item) => item.id === id);
+              if (idx < 0) return prev;
+              const copy = [...prev];
+              const [item] = copy.splice(idx, 1);
+              if (dir === 'front') copy.push(item);
+              else if (dir === 'back') copy.unshift(item);
+              else if (dir === 'forward') copy.splice(Math.min(copy.length, idx + 1), 0, item);
+              else if (dir === 'backward') copy.splice(Math.max(0, idx - 1), 0, item);
+              return copy;
+            });
           }}
           onCloneDrawing={(d) => {
             const c = { ...JSON.parse(JSON.stringify(d)), id: Date.now().toString(36) };
@@ -442,11 +478,41 @@ export default function ChartDrawingOverlay({
           }
 
           if (d.type === 'fibonacci' && s1 && s2) {
-            const levels = d.fibLevels || [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
-            const xMin = Math.min(s1.x, s2.x);
-            const xMax = Math.max(s1.x, s2.x) + (d.extendRight ? 200 : 0);
-            const col = d.color || '#2962ff';
+            const levels = d.fibLevels || [0, 0.5, 0.62, 0.705, 0.79, 1];
+            const extMode = d.extend || (d.extendRight ? 'right' : 'none');
+            const xMin = Math.min(s1.x, s2.x) - (extMode === 'left' || extMode === 'both' ? 280 : 0);
+            const xMax = Math.max(s1.x, s2.x) + (extMode === 'right' || extMode === 'both' ? 280 : 0);
             const dash = d.lineStyle === 'dashed' ? '6,6' : d.lineStyle === 'dotted' ? '2,4' : 'none';
+            const trendDash = d.trendLineStyle === 'solid' ? 'none' : d.trendLineStyle === 'dotted' ? '2,4' : '6,6';
+            const fibDefaultCols = {
+              0: '#f23645',
+              0.236: '#f77c80',
+              0.382: '#ffb74d',
+              0.5: '#4caf50',
+              0.618: '#089981',
+              0.62: '#089981',
+              0.705: '#2962ff',
+              0.786: '#00bcd4',
+              0.79: '#00bcd4',
+              1: '#787b86',
+            };
+            const getFibCol = (lvl) => {
+              if (d.useCustomColor && d.color) return d.color;
+              if (d.fibLevelColors && d.fibLevelColors[lvl]) return d.fibLevelColors[lvl];
+              return fibDefaultCols[lvl] || d.color || '#2962ff';
+            };
+            const p1Val = Number(d.price ?? d.p1?.price) || 0;
+            const p2Val = Number(d.price2 ?? d.p2?.price) || p1Val;
+            const fSize = d.fontSize || 11;
+            const labelAnchor =
+              d.labelsHAlign === 'Center' ? 'middle' : d.labelsHAlign === 'Left' ? 'end' : 'start';
+            const labelX =
+              d.labelsHAlign === 'Center'
+                ? (xMin + xMax) / 2
+                : d.labelsHAlign === 'Left'
+                ? xMin - 6
+                : xMax + 6;
+            const showBg = d.showBackground ?? ((d.fillOpacity ?? 0.2) > 0);
             return (
               <g
                 key={d.id}
@@ -454,25 +520,49 @@ export default function ChartDrawingOverlay({
                 className="pointer-events-auto cursor-pointer"
                 onClick={(e) => handleDrawingClick(d, e)}
               >
-                {d.fillColor && (
+                {showBg && (
                   <rect
                     x={xMin}
                     y={Math.min(s1.y, s2.y)}
                     width={Math.max(20, xMax - xMin)}
                     height={Math.max(10, Math.abs(s2.y - s1.y))}
-                    fill={d.fillColor}
+                    fill={d.fillColor || d.color || '#2962ff'}
                     fillOpacity={d.fillOpacity ?? 0.16}
+                  />
+                )}
+                {(d.showTrendLine ?? true) && (
+                  <line
+                    x1={s1.x}
+                    y1={s1.y}
+                    x2={s2.x}
+                    y2={s2.y}
+                    stroke={d.useCustomColor && d.color ? d.color : (d.trendLineColor || '#787b86')}
+                    strokeWidth={1.5}
+                    strokeDasharray={trendDash}
                   />
                 )}
                 {levels.map((lvl) => {
                   const effLvl = d.reverse ? 1 - lvl : lvl;
-                  const y = s1.y + (s2.y - s1.y) * effLvl;
+                  const y = s2.y + (s1.y - s2.y) * effLvl;
+                  const lvlPrice = p2Val + (p1Val - p2Val) * effLvl;
+                  const col = getFibCol(lvl);
+                  const lvlText = d.levelsMode === 'Percent' ? `${(lvl * 100).toFixed(1)}%` : `${lvl}`;
+                  const labelStr =
+                    (d.showLevels ?? true) && (d.showPrices ?? true)
+                      ? `${lvlText} (${lvlPrice.toFixed(5)})`
+                      : (d.showLevels ?? true)
+                      ? lvlText
+                      : (d.showPrices ?? true)
+                      ? `${lvlPrice.toFixed(5)}`
+                      : '';
                   return (
                     <g key={lvl}>
                       <line x1={xMin} y1={y} x2={xMax} y2={y} stroke={col} strokeWidth={d.lineWidth || 1.5} strokeDasharray={dash} />
-                      <text x={xMin + 4} y={y - 3} fill={col} fontSize="10" fontWeight="bold">
-                        {lvl}
-                      </text>
+                      {labelStr && (
+                        <text x={labelX} y={y + 3} textAnchor={labelAnchor} fill={col} fontSize={fSize} fontFamily="monospace" fontWeight="bold">
+                          {labelStr}
+                        </text>
+                      )}
                     </g>
                   );
                 })}
