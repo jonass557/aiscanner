@@ -28,6 +28,22 @@ export default function ChartDrawingOverlay({
   const [brushPoints, setBrushPoints] = useState([]);
   const [isBrushing, setIsBrushing] = useState(false);
   const [selectedId, setSelectedId] = useState(null);
+  const [editingTextId, setEditingTextId] = useState(null);
+  const [editingTextDraft, setEditingTextDraft] = useState('');
+  const TEXT_TOOL_TYPES = [
+    'text',
+    'anchored_text',
+    'note',
+    'price_note',
+    'pin',
+    'callout',
+    'comment',
+    'price_label',
+    'signpost',
+    'flag_mark',
+    'idea_note',
+    'post',
+  ];
   const [draftStyle, setDraftStyle] = useState({
     id: '__draft__',
     type: 'fibonacci',
@@ -115,35 +131,47 @@ export default function ChartDrawingOverlay({
       return;
     }
 
-    if (
-      [
-        'text',
-        'note',
-        'price_note',
-        'pin',
-        'callout',
-        'comment',
-        'price_label',
-        'signpost',
-        'flag_mark',
-        'idea_note',
-        'post',
-        'image',
-      ].includes(activeTool)
-    ) {
-      const label = window.prompt('Texte / Annotation :', activeTool === 'price_label' && coords.price ? coords.price.toFixed(4) : 'Note');
-      if (label) {
-        setDrawings((prev) => [
-          ...prev,
-          {
-            id: Date.now().toString(36),
-            type: 'text',
-            text: label,
-            p1: coords,
-            color: '#facc15',
-          },
-        ]);
+    if ([...TEXT_TOOL_TYPES, 'image'].includes(activeTool)) {
+      if (activeTool === 'image') {
+        const label = window.prompt('URL ou libellé image :', 'Image');
+        if (label) {
+          const newId = Date.now().toString(36);
+          setDrawings((prev) => [
+            ...prev,
+            { id: newId, type: 'text', text: label, p1: coords, color: '#f8fafc', textColor: '#f8fafc', fontSize: 14 },
+          ]);
+          setSelectedId(newId);
+        }
+        if (!keepDrawing) onToolFinished?.();
+        return;
       }
+      const newId = Date.now().toString(36);
+      const initialText = activeTool === 'price_label' && coords.price != null ? coords.price.toFixed(4) : '';
+      const newTextDrawing = {
+        id: newId,
+        type: activeTool,
+        text: initialText,
+        p1: coords,
+        screenX: coords.x,
+        screenY: coords.y,
+        anchored: activeTool === 'anchored_text',
+        color: '#f8fafc',
+        textColor: '#f8fafc',
+        textOpacity: 1,
+        fontSize: 14,
+        textBold: false,
+        textItalic: false,
+        showBg: activeTool === 'callout' || activeTool === 'note' || activeTool === 'price_note' || activeTool === 'price_label',
+        bgColor: '#1e293b',
+        fillColor: '#1e293b',
+        showBorder: activeTool === 'callout' || activeTool === 'note',
+        borderColor: '#94a3b8',
+        textWrap: false,
+      };
+      setDrawings((prev) => [...prev, newTextDrawing]);
+      setSelectedId(newId);
+      setEditingTextId(newId);
+      setEditingTextDraft(initialText);
       if (!keepDrawing) onToolFinished?.();
       return;
     }
@@ -271,9 +299,14 @@ export default function ChartDrawingOverlay({
     if (cursorMode === 'eraser' && !locked && !d.locked) {
       setDrawings((prev) => prev.filter((item) => item.id !== d.id));
       if (selectedId === d.id) setSelectedId(null);
+      if (editingTextId === d.id) setEditingTextId(null);
       return;
     }
     setSelectedId(d.id);
+    if (TEXT_TOOL_TYPES.includes(d.type) && !locked && !d.locked) {
+      setEditingTextId(d.id);
+      setEditingTextDraft(d.text ?? '');
+    }
   };
 
   return (
@@ -304,6 +337,13 @@ export default function ChartDrawingOverlay({
                 prev.map((d) => {
                   if (d.id !== id) return d;
                   const next = { ...d, ...patch };
+                  if (patch.anchored === true && (d.screenX == null || d.screenY == null) && d.p1) {
+                    const pt = toScreen(d.p1);
+                    if (pt) {
+                      next.screenX = pt.x;
+                      next.screenY = pt.y;
+                    }
+                  }
                   const newEntry = patch.entry ?? patch.price;
                   if (newEntry != null) {
                     next.entry = newEntry;
@@ -331,6 +371,7 @@ export default function ChartDrawingOverlay({
             else {
               setDrawings((prev) => prev.filter((d) => d.id !== id));
               if (selectedId === id) setSelectedId(null);
+              if (editingTextId === id) setEditingTextId(null);
             }
           }}
           onReorderDrawing={(id, dir) => {
@@ -410,25 +451,69 @@ export default function ChartDrawingOverlay({
             );
           }
 
-          if (d.type === 'text') {
+          if (TEXT_TOOL_TYPES.includes(d.type)) {
+            if (d.hidden) return null;
+            const anchorPt = d.anchored && d.screenX != null && d.screenY != null ? { x: d.screenX, y: d.screenY } : s1;
+            if (!anchorPt) return null;
+            if (editingTextId === d.id) return null;
+            const tCol = d.textColor || d.color || '#f8fafc';
+            const tOp = d.textOpacity ?? 1;
+            const fSize = Number(d.fontSize) || 14;
+            const rawText = d.text || 'Text';
+            const lines = d.textWrap
+              ? rawText.split('\n').flatMap((line) => line.match(/.{1,28}(\s|$)/g) || [line])
+              : rawText.split('\n');
+            const longest = Math.max(4, ...lines.map((l) => l.length));
+            const boxW = Math.max(54, longest * (fSize * 0.62) + 18);
+            const lineH = Math.round(fSize * 1.35);
+            const boxH = Math.max(24, lines.length * lineH + 10);
+            const showBg = Boolean(d.showBg);
+            const showBorder = Boolean(d.showBorder);
+            const bgCol = d.bgColor || d.fillColor || '#1e293b';
+            const borderCol = d.borderColor || '#94a3b8';
             return (
               <g
                 key={d.id}
                 className="pointer-events-auto cursor-pointer"
                 onClick={(e) => handleDrawingClick(d, e)}
               >
-                <rect
-                  x={s1.x - 4}
-                  y={s1.y - 16}
-                  width={Math.max(48, (d.text?.length || 4) * 7.5 + 12)}
-                  height={22}
-                  rx={4}
-                  fill="rgba(15, 23, 42, 0.85)"
-                  stroke="#facc15"
-                  strokeWidth={1}
-                />
-                <text x={s1.x + 2} y={s1.y - 1} fill="#facc15" fontSize="11" fontWeight="bold">
-                  {d.text}
+                {(showBg || showBorder || selectedId === d.id) && (
+                  <rect
+                    x={anchorPt.x - 6}
+                    y={anchorPt.y - fSize - 2}
+                    width={boxW}
+                    height={boxH}
+                    rx={6}
+                    fill={showBg ? bgCol : 'transparent'}
+                    fillOpacity={showBg ? (d.fillOpacity ?? 0.85) : 0}
+                    stroke={selectedId === d.id ? '#38bdf8' : showBorder ? borderCol : 'transparent'}
+                    strokeWidth={selectedId === d.id ? 1.5 : 1}
+                    strokeDasharray={selectedId === d.id && !showBorder ? '3,3' : 'none'}
+                  />
+                )}
+                {!showBg && !showBorder && (
+                  <rect
+                    x={anchorPt.x - 6}
+                    y={anchorPt.y - fSize - 2}
+                    width={boxW}
+                    height={boxH}
+                    fill="transparent"
+                  />
+                )}
+                <text
+                  x={anchorPt.x}
+                  y={anchorPt.y}
+                  fill={tCol}
+                  opacity={tOp}
+                  fontSize={fSize}
+                  fontWeight={d.textBold || d.isBold ? 'bold' : 'normal'}
+                  fontStyle={d.textItalic ? 'italic' : 'normal'}
+                >
+                  {lines.map((ln, idx) => (
+                    <tspan key={idx} x={anchorPt.x} dy={idx === 0 ? 0 : lineH}>
+                      {ln || ' '}
+                    </tspan>
+                  ))}
                 </text>
               </g>
             );
@@ -903,6 +988,59 @@ export default function ChartDrawingOverlay({
         />
       )}
       </svg>
+
+      {/* Inline on-chart text editor at exact placement point */}
+      {(() => {
+        if (!editingTextId) return null;
+        const ed = drawings.find((d) => d.id === editingTextId);
+        if (!ed || !TEXT_TOOL_TYPES.includes(ed.type)) return null;
+        const pos = ed.anchored && ed.screenX != null && ed.screenY != null ? { x: ed.screenX, y: ed.screenY } : toScreen(ed.p1);
+        if (!pos) return null;
+        const fSize = Number(ed.fontSize) || 14;
+        const commitInlineText = () => {
+          const finalTxt = (editingTextDraft || '').trim() ? editingTextDraft : 'Text';
+          setDrawings((prev) =>
+            prev.map((item) => (item.id === editingTextId ? { ...item, text: finalTxt } : item))
+          );
+          setEditingTextId(null);
+        };
+        return (
+          <textarea
+            autoFocus
+            rows={2}
+            value={editingTextDraft}
+            placeholder="Tapez votre texte..."
+            onChange={(e) => {
+              const val = e.target.value;
+              setEditingTextDraft(val);
+              setDrawings((prev) =>
+                prev.map((item) => (item.id === editingTextId ? { ...item, text: val } : item))
+              );
+            }}
+            onBlur={commitInlineText}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' || (e.key === 'Enter' && !e.shiftKey)) {
+                e.preventDefault();
+                commitInlineText();
+              }
+            }}
+            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="absolute z-40 min-w-[160px] max-w-[340px] rounded-lg border-2 border-blue-500 px-2.5 py-1.5 shadow-2xl focus:outline-none resize"
+            style={{
+              left: `${Math.max(8, pos.x - 6)}px`,
+              top: `${Math.max(8, pos.y - fSize - 4)}px`,
+              color: ed.textColor || ed.color || '#f8fafc',
+              opacity: ed.textOpacity ?? 1,
+              fontSize: `${fSize}px`,
+              fontWeight: ed.textBold || ed.isBold ? 'bold' : 'normal',
+              fontStyle: ed.textItalic ? 'italic' : 'normal',
+              backgroundColor: ed.showBg ? (ed.bgColor || ed.fillColor || '#1e293b') : 'rgba(15, 23, 42, 0.92)',
+              whiteSpace: ed.textWrap ? 'pre-wrap' : 'pre',
+            }}
+          />
+        );
+      })()}
     </>
   );
 }

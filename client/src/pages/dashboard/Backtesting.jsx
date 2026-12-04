@@ -171,6 +171,21 @@ const ALL_PAIRS = [
   { symbol: 'Step Index', category: 'synthetic', label: 'Step Index Deriv', base: 8420 },
 ];
 
+const TEXT_TOOL_TYPES = [
+  'text',
+  'anchored_text',
+  'note',
+  'price_note',
+  'pin',
+  'callout',
+  'comment',
+  'price_label',
+  'signpost',
+  'flag_mark',
+  'idea_note',
+  'post',
+];
+
 export const DRAWING_TOOLS_CATEGORIES = [
   {
     id: 'lines',
@@ -524,6 +539,9 @@ export default function Backtesting() {
   const [activeDrawingTool, setActiveDrawingTool] = useState('none');
   const [pendingPoints, setPendingPoints] = useState([]);
   const [selectedDrawingId, setSelectedDrawingId] = useState(null);
+  const [editingTextId, setEditingTextId] = useState(null);
+  const [editingTextDraft, setEditingTextDraft] = useState('');
+  const didDragTextRef = useRef(false);
   const [showToolSettings, setShowToolSettings] = useState(false);
   const [toolbarPos, setToolbarPos] = useState(null); // { x, y } when dragged by mouse or finger
   const [toolbarDrag, setToolbarDrag] = useState(null);
@@ -969,27 +987,36 @@ export default function Backtesting() {
           const id = Date.now().toString(36);
           const dp = getDecimals(clickedPrice);
 
-          if (activeTool === 'text') {
+          if (TEXT_TOOL_TYPES.includes(activeTool)) {
+            const initialText = activeTool === 'price_label' ? Number(clickedPrice.toFixed(dp)).toString() : '';
             const newDrawing = {
               id,
               symbol: selectedPair.symbol,
-              type: 'text',
+              type: activeTool,
               time: clickedTime,
               price: Number(clickedPrice.toFixed(dp)),
-              text: "Texte d'analyse",
+              screenX: param.point?.x ?? null,
+              screenY: param.point?.y ?? null,
+              anchored: activeTool === 'anchored_text',
+              text: initialText,
               color: '#f8fafc',
+              textColor: '#f8fafc',
+              textOpacity: 1,
               fontSize: 14,
-              isBold: true,
-              showBg: true,
+              textBold: false,
+              textItalic: false,
+              showBg: activeTool === 'callout' || activeTool === 'note' || activeTool === 'price_note' || activeTool === 'price_label',
               bgColor: '#1e293b',
-              showBorder: true,
-              borderColor: '#3b82f6',
+              fillColor: '#1e293b',
+              showBorder: activeTool === 'callout' || activeTool === 'note',
+              borderColor: '#94a3b8',
+              textWrap: false,
             };
             setDrawings((prev) => [...prev, newDrawing]);
             setSelectedDrawingId(id);
+            setEditingTextId(id);
+            setEditingTextDraft(initialText);
             setActiveDrawingTool('none');
-            setShowToolSettings(true);
-            toast.success("Texte d'analyse ajouté. Tapez votre texte.");
             return;
           }
 
@@ -2167,9 +2194,18 @@ export default function Backtesting() {
             return d;
           }
 
-          // Text Annotation
-          if (d.type === 'text') {
-            return { ...d, price: currPrice, time: curT || init.time };
+          // Text Annotation (all Text & Annotation types)
+          if (TEXT_TOOL_TYPES.includes(d.type)) {
+            if (Math.abs(clientX - dragState.startX) > 4 || Math.abs(clientY - dragState.startY) > 4) {
+              didDragTextRef.current = true;
+            }
+            return {
+              ...d,
+              price: currPrice,
+              time: curT || init.time,
+              screenX: Math.round(clientX - rect.left),
+              screenY: Math.round(clientY - rect.top),
+            };
           }
 
           // 2-point tools (trendline, ray, rectangle, fibonacci, gann_box, fib_channel)
@@ -2701,6 +2737,16 @@ export default function Backtesting() {
                   const enriched = { ...patch };
                   if (patch.entry != null && patch.price == null) enriched.price = patch.entry;
                   if (patch.price != null && patch.entry == null) enriched.entry = patch.price;
+                  if (patch.anchored === true) {
+                    const existing = drawings.find((x) => x.id === id);
+                    if (existing && (existing.screenX == null || existing.screenY == null)) {
+                      const pt = getCoords(existing.time, existing.price);
+                      if (pt) {
+                        enriched.screenX = pt.x;
+                        enriched.screenY = pt.y;
+                      }
+                    }
+                  }
                   if (patch.idx1 != null && visibleCandles[patch.idx1]) {
                     enriched.time = visibleCandles[patch.idx1].time;
                   }
@@ -2752,47 +2798,80 @@ export default function Backtesting() {
             {!hideState.drawings && drawings.filter((d) => (!d.symbol || d.symbol === selectedPair.symbol) && isDrawingVisibleOnTimeframe(d, timeframe)).map((d) => {
               const isSelected = selectedDrawingId === d.id;
 
-              if (d.type === 'text') {
-                const p = getCoords(d.time, d.price);
+              if (TEXT_TOOL_TYPES.includes(d.type)) {
+                if (d.hidden) return null;
+                const p =
+                  d.anchored && d.screenX != null && d.screenY != null
+                    ? { x: d.screenX, y: d.screenY }
+                    : getCoords(d.time, d.price);
                 if (!p) return null;
-                const fontSize = d.fontSize || 13;
-                const textStr = d.text || "Texte d'analyse";
-                const estimatedWidth = Math.max(60, textStr.length * (fontSize * 0.6) + 16);
-                const estimatedHeight = fontSize + 14;
+                if (editingTextId === d.id) return null;
+                const fontSize = Number(d.fontSize) || 14;
+                const textStr = d.text || 'Text';
+                const lines = d.textWrap
+                  ? textStr.split('\n').flatMap((line) => line.match(/.{1,28}(\s|$)/g) || [line])
+                  : textStr.split('\n');
+                const longest = Math.max(4, ...lines.map((l) => l.length));
+                const estimatedWidth = Math.max(54, longest * (fontSize * 0.62) + 18);
+                const lineH = Math.round(fontSize * 1.35);
+                const estimatedHeight = Math.max(24, lines.length * lineH + 10);
+                const showBg = Boolean(d.showBg);
+                const showBorder = Boolean(d.showBorder);
+                const bgCol = d.bgColor || d.fillColor || '#1e293b';
+                const borderCol = d.borderColor || '#94a3b8';
+                const tCol = d.textColor || d.color || '#f8fafc';
+                const dragHandlers = makeDragProps(d, 'text');
 
                 return (
                   <g
                     key={d.id}
                     className="pointer-events-auto cursor-pointer"
-                    onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}
-                    onDoubleClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); setShowToolSettings(true); }}
+                    onMouseDown={(e) => {
+                      didDragTextRef.current = false;
+                      dragHandlers.onMouseDown?.(e);
+                    }}
+                    onTouchStart={(e) => {
+                      didDragTextRef.current = false;
+                      dragHandlers.onTouchStart?.(e);
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setSelectedDrawingId(d.id);
+                      if (!didDragTextRef.current && !d.locked) {
+                        setEditingTextId(d.id);
+                        setEditingTextDraft(d.text ?? '');
+                      }
+                    }}
                   >
-                    {d.showBg !== false && (
-                      <rect
-                        x={p.x - 8}
-                        y={p.y - fontSize - 4}
-                        width={estimatedWidth}
-                        height={estimatedHeight}
-                        rx={5}
-                        fill={d.bgColor || '#1e293b'}
-                        fillOpacity={0.9}
-                        stroke={isSelected ? '#60a5fa' : (d.borderColor || '#3b82f6')}
-                        strokeWidth={d.showBorder !== false ? (isSelected ? 2 : 1) : (isSelected ? 1.5 : 0)}
-                        cursor="move"
-                        {...makeDragProps(d, 'text')}
-                      />
-                    )}
+                    <rect
+                      x={p.x - 8}
+                      y={p.y - fontSize - 4}
+                      width={estimatedWidth}
+                      height={estimatedHeight}
+                      rx={5}
+                      fill={showBg ? bgCol : 'transparent'}
+                      fillOpacity={showBg ? (d.fillOpacity ?? 0.9) : 0}
+                      stroke={isSelected ? '#60a5fa' : showBorder ? borderCol : 'transparent'}
+                      strokeWidth={showBorder ? (isSelected ? 2 : 1) : isSelected ? 1.5 : 0}
+                      strokeDasharray={isSelected && !showBorder ? '3,3' : 'none'}
+                      cursor={d.locked ? 'pointer' : 'move'}
+                    />
                     <text
                       x={p.x}
                       y={p.y}
-                      fill={d.color || '#f8fafc'}
+                      fill={tCol}
+                      opacity={d.textOpacity ?? 1}
                       fontSize={fontSize}
-                      fontWeight={d.isBold ? 'bold' : 'normal'}
+                      fontWeight={d.textBold || d.isBold ? 'bold' : 'normal'}
+                      fontStyle={d.textItalic ? 'italic' : 'normal'}
                       fontFamily="sans-serif"
-                      cursor="move"
-                      {...makeDragProps(d, 'text')}
+                      cursor={d.locked ? 'pointer' : 'move'}
                     >
-                      {textStr}
+                      {lines.map((ln, idx) => (
+                        <tspan key={idx} x={p.x} dy={idx === 0 ? 0 : lineH}>
+                          {ln || ' '}
+                        </tspan>
+                      ))}
                     </text>
                     {isSelected && (
                       <circle
@@ -2802,8 +2881,7 @@ export default function Backtesting() {
                         fill="#60a5fa"
                         stroke="#fff"
                         strokeWidth={1.5}
-                        cursor="move"
-                        {...makeDragProps(d, 'text')}
+                        cursor={d.locked ? 'pointer' : 'move'}
                       />
                     )}
                   </g>
@@ -3913,6 +3991,62 @@ export default function Backtesting() {
               return null;
             })}
           </svg>
+
+          {/* Inline on-chart text editor at exact placement point */}
+          {(() => {
+            if (!editingTextId) return null;
+            const ed = drawings.find((d) => d.id === editingTextId);
+            if (!ed || !TEXT_TOOL_TYPES.includes(ed.type)) return null;
+            const pos =
+              ed.anchored && ed.screenX != null && ed.screenY != null
+                ? { x: ed.screenX, y: ed.screenY }
+                : getCoords(ed.time, ed.price);
+            if (!pos) return null;
+            const fSize = Number(ed.fontSize) || 14;
+            const commitInlineText = () => {
+              const finalTxt = (editingTextDraft || '').trim() ? editingTextDraft : 'Text';
+              setDrawings((prev) =>
+                prev.map((item) => (item.id === editingTextId ? { ...item, text: finalTxt } : item))
+              );
+              setEditingTextId(null);
+            };
+            return (
+              <textarea
+                autoFocus
+                rows={2}
+                value={editingTextDraft}
+                placeholder="Tapez votre texte..."
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setEditingTextDraft(val);
+                  setDrawings((prev) =>
+                    prev.map((item) => (item.id === editingTextId ? { ...item, text: val } : item))
+                  );
+                }}
+                onBlur={commitInlineText}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape' || (e.key === 'Enter' && !e.shiftKey)) {
+                    e.preventDefault();
+                    commitInlineText();
+                  }
+                }}
+                onClick={(e) => e.stopPropagation()}
+                onMouseDown={(e) => e.stopPropagation()}
+                className="absolute z-40 min-w-[160px] max-w-[340px] rounded-lg border-2 border-blue-500 px-2.5 py-1.5 shadow-2xl focus:outline-none resize"
+                style={{
+                  left: `${Math.max(8, pos.x - 8)}px`,
+                  top: `${Math.max(8, pos.y - fSize - 4)}px`,
+                  color: ed.textColor || ed.color || '#f8fafc',
+                  opacity: ed.textOpacity ?? 1,
+                  fontSize: `${fSize}px`,
+                  fontWeight: ed.textBold || ed.isBold ? 'bold' : 'normal',
+                  fontStyle: ed.textItalic ? 'italic' : 'normal',
+                  backgroundColor: ed.showBg ? (ed.bgColor || ed.fillColor || '#1e293b') : 'rgba(15, 23, 42, 0.92)',
+                  whiteSpace: ed.textWrap ? 'pre-wrap' : 'pre',
+                }}
+              />
+            );
+          })()}
 
           </div>
 
