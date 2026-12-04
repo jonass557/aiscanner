@@ -109,20 +109,14 @@ export default function TradingViewStatusOverlay({
         </button>
       </div>
 
-      {/* Bottom-Left AIScanner Brand Logo + Name (exact TradingView watermark position) */}
-      <div className="pointer-events-none absolute bottom-8 left-3 z-10 flex items-center gap-2 select-none opacity-85">
-        {branding?.logoUrl ? (
-          <img
-            src={branding.logoUrl}
-            alt="AIScanner"
-            className="h-6 w-6 rounded-md object-cover shadow"
-          />
-        ) : (
-          <span className="flex h-6 w-6 items-center justify-center rounded-md bg-gradient-to-br from-indigo-500 via-cyan-500 to-emerald-400 text-white shadow">
-            <ScanLine className="h-3.5 w-3.5" />
-          </span>
-        )}
-        <span className="text-base font-black tracking-tight leading-none">
+      {/* Bottom-Left AIScanner Brand Logo + Name (exact TradingView watermark position, larger size) */}
+      <div className="pointer-events-none absolute bottom-8 left-3 z-10 flex items-center gap-2.5 select-none opacity-95">
+        <img
+          src={branding?.logoUrl || '/aiscanner-logo.jpg'}
+          alt="AIScanner"
+          className="h-9 w-9 rounded-lg object-cover shadow-md"
+        />
+        <span className="text-xl font-black tracking-tight leading-none drop-shadow">
           <span className="text-white">AI</span>
           <span className="text-emerald-400">Scanner</span>
         </span>

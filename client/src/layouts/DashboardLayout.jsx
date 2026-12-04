@@ -140,15 +140,13 @@ export default function DashboardLayout() {
   const renderSidebar = () => (
     <div className="flex h-full flex-col overflow-hidden bg-[#0B1124] text-slate-200">
       <Link to="/dashboard" onClick={() => setOpen(false)} className="flex shrink-0 items-center gap-3 px-5 py-5 border-b border-[#1E2B4E]/80">
-        {branding?.logoUrl ? (
-          <img src={branding.logoUrl} alt="Logo" className="h-10 w-10 rounded-xl object-cover shadow-lg shadow-cyan-500/20" />
-        ) : (
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 via-cyan-500 to-emerald-400 text-white shadow-lg shadow-cyan-500/20">
-            <ScanLine className="h-5 w-5" />
-          </span>
-        )}
+        <img
+          src={branding?.logoUrl || '/aiscanner-logo.jpg'}
+          alt="AIScanner"
+          className="h-11 w-11 rounded-xl object-cover shadow-lg shadow-cyan-500/20"
+        />
         <div>
-          <div className="text-lg font-black tracking-tight leading-none">
+          <div className="text-xl font-black tracking-tight leading-none">
             <span className="text-white">AI</span>
             <span className="text-emerald-400">Scanner</span>
           </div>
@@ -329,19 +327,13 @@ export default function DashboardLayout() {
             )}
 
             {/* Persistent Site Logo in Top Navbar */}
-            <Link to="/dashboard" className="flex items-center gap-2 shrink-0 pr-1">
-              {branding?.logoUrl ? (
-                <img
-                  src={branding.logoUrl}
-                  alt="AIScanner"
-                  className="h-8 w-8 rounded-lg object-cover shadow-md shadow-cyan-500/20"
-                />
-              ) : (
-                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500 via-cyan-500 to-emerald-400 text-white shadow-md shadow-cyan-500/20">
-                  <ScanLine className="h-4 w-4" />
-                </span>
-              )}
-              <span className="hidden sm:inline text-sm font-black tracking-tight leading-none">
+            <Link to="/dashboard" className="flex items-center gap-2.5 shrink-0 pr-1">
+              <img
+                src={branding?.logoUrl || '/aiscanner-logo.jpg'}
+                alt="AIScanner"
+                className="h-9 w-9 rounded-lg object-cover shadow-md shadow-cyan-500/25"
+              />
+              <span className="hidden sm:inline text-base font-black tracking-tight leading-none">
                 <span className="text-white">AI</span>
                 <span className="text-emerald-400">Scanner</span>
               </span>

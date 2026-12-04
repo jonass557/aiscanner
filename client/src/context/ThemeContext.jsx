@@ -9,20 +9,24 @@ const ThemeContext = createContext(null);
  */
 export const ThemeProvider = ({ children }) => {
   const theme = 'dark';
-  const [branding, setBranding] = useState({ logoUrl: '', faviconUrl: '' });
+  const [branding, setBranding] = useState({
+    logoUrl: '/aiscanner-logo.jpg',
+    faviconUrl: '/aiscanner-logo.jpg',
+  });
 
   const applyFavicon = (url) => {
-    if (!url || typeof document === 'undefined') return;
+    const targetUrl = url || '/aiscanner-logo.jpg';
+    if (typeof document === 'undefined') return;
     const links = document.querySelectorAll("link[rel*='icon']");
     if (links.length > 0) {
       links.forEach((l) => {
         l.removeAttribute('type');
-        l.href = url;
+        l.href = targetUrl;
       });
     } else {
       const link = document.createElement('link');
       link.rel = 'icon';
-      link.href = url;
+      link.href = targetUrl;
       document.head.appendChild(link);
     }
   };
@@ -31,10 +35,12 @@ export const ThemeProvider = ({ children }) => {
     try {
       const { data } = await paymentApi.getConfig();
       const b = data?.data?.branding || {};
-      setBranding({ logoUrl: b.logoUrl || '', faviconUrl: b.faviconUrl || '' });
-      if (b.faviconUrl) applyFavicon(b.faviconUrl);
+      const nextLogo = b.logoUrl || '/aiscanner-logo.jpg';
+      const nextFavicon = b.faviconUrl || '/aiscanner-logo.jpg';
+      setBranding({ logoUrl: nextLogo, faviconUrl: nextFavicon });
+      applyFavicon(nextFavicon);
     } catch {
-      // keep defaults
+      applyFavicon('/aiscanner-logo.jpg');
     }
   }, []);
 

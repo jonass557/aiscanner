@@ -51,6 +51,7 @@ import {
   Compass,
   MoveDiagonal,
   Layers,
+  Star,
 } from 'lucide-react';
 import {
   TV_CURSOR_TOOLS,
@@ -62,7 +63,7 @@ import {
   TV_TEXT_TOOLS,
   TV_STICKERS,
   TV_EMOJI_CATEGORIES,
-  TV_ICONS_LIST,
+  TV_ICON_CATEGORIES,
 } from './tradingViewSidebarConstants.js';
 
 export default function TradingViewLeftSidebar({
@@ -93,6 +94,23 @@ export default function TradingViewLeftSidebar({
   const [longPressTooltip, setLongPressTooltip] = useState(true);
   const [emojiTab, setEmojiTab] = useState('emojis'); // 'emojis' | 'stickers' | 'icons'
   const [emojiCat, setEmojiCat] = useState('smiles');
+  const [iconCat, setIconCat] = useState('recent');
+  const [recentIcons, setRecentIcons] = useState(['$']);
+  const [favTools, setFavTools] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('tv_fav_tools') || '["trendline","fibonacci"]');
+    } catch {
+      return ['trendline', 'fibonacci'];
+    }
+  });
+  const toggleFavTool = (toolId, e) => {
+    e.stopPropagation();
+    setFavTools((prev) => {
+      const next = prev.includes(toolId) ? prev.filter((id) => id !== toolId) : [...prev, toolId];
+      localStorage.setItem('tv_fav_tools', JSON.stringify(next));
+      return next;
+    });
+  };
   const railRef = useRef(null);
 
   useEffect(() => {
@@ -124,6 +142,9 @@ export default function TradingViewLeftSidebar({
       flat_channel: Layers,
       disjoint_channel: GitBranch,
       pitchfork: GitBranch,
+      schiff_pitchfork: GitBranch,
+      modified_schiff_pitchfork: GitBranch,
+      inside_pitchfork: GitBranch,
       fibonacci: AlignJustify,
       fib_extension: AlignJustify,
       fib_channel: Layers,
@@ -179,6 +200,8 @@ export default function TradingViewLeftSidebar({
       polyline: Share2,
       triangle: Triangle,
       arc: Waves,
+      curve: Waves,
+      double_curve: Waves,
       text: Type,
       note: StickyNote,
       price_note: StickyNote,
@@ -206,15 +229,23 @@ export default function TradingViewLeftSidebar({
           {items.map((item) => {
             const active = activeTool === item.id;
             const ToolIcon = getToolIcon(item.id);
+            const isFav = favTools.includes(item.id);
             return (
-              <button
+              <div
                 key={item.id}
-                type="button"
                 onClick={() => {
                   onSelectTool?.(item.id, item.label);
                   setOpenFlyout(null);
                 }}
-                className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition ${
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    onSelectTool?.(item.id, item.label);
+                    setOpenFlyout(null);
+                  }
+                }}
+                className={`group/item flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left cursor-pointer transition ${
                   active
                     ? 'bg-indigo-600/30 text-white font-bold border border-indigo-500/40'
                     : 'text-slate-200 hover:bg-[#182342]'
@@ -224,10 +255,24 @@ export default function TradingViewLeftSidebar({
                   <ToolIcon className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                   <span className="truncate">{item.label}</span>
                 </span>
-                {item.shortcut && (
-                  <span className="ml-2 shrink-0 text-[10px] text-slate-400">{item.shortcut}</span>
-                )}
-              </button>
+                <span className="flex items-center gap-1.5 ml-2 shrink-0">
+                  {item.shortcut && (
+                    <span className="text-[10px] text-slate-400">{item.shortcut}</span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={(e) => toggleFavTool(item.id, e)}
+                    title="Ajouter / retirer des favoris"
+                    className={`p-0.5 rounded transition ${
+                      isFav
+                        ? 'text-amber-400 opacity-100'
+                        : 'text-slate-500 opacity-0 group-hover/item:opacity-100 hover:text-amber-300'
+                    }`}
+                  >
+                    <Star className={`h-3 w-3 ${isFav ? 'fill-amber-400' : ''}`} />
+                  </button>
+                </span>
+              </div>
             );
           })}
         </div>
@@ -511,26 +556,54 @@ export default function TradingViewLeftSidebar({
             )}
 
             {emojiTab === 'icons' && (
-              <div className="p-2.5 max-h-72 overflow-y-auto">
-                <div className="px-1 pb-2 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  TRADINGVIEW ICONS
-                </div>
-                <div className="grid grid-cols-8 gap-1">
-                  {TV_ICONS_LIST.map((ic, idx) => (
+              <>
+                <div className="flex items-center justify-between border-b border-[#1e2b4e] px-2 py-1.5 bg-[#0b1120]">
+                  {TV_ICON_CATEGORIES.map((cat) => (
                     <button
-                      key={`${ic}-${idx}`}
+                      key={cat.id}
                       type="button"
-                      onClick={() => {
-                        onSelectEmojiOrSticker?.(ic, 'icon');
-                        setOpenFlyout(null);
-                      }}
-                      className="flex h-8 w-8 items-center justify-center rounded-lg text-lg hover:bg-[#182342] transition"
+                      onClick={() => setIconCat(cat.id)}
+                      className={`rounded-md px-1.5 py-1 text-sm transition ${
+                        iconCat === cat.id
+                          ? 'bg-[#1f2b4d] ring-1 ring-indigo-500'
+                          : 'opacity-70 hover:opacity-100'
+                      }`}
+                      title={cat.label}
                     >
-                      {ic}
+                      {cat.icon}
                     </button>
                   ))}
                 </div>
-              </div>
+                <div className="p-2.5 max-h-64 overflow-y-auto space-y-3">
+                  {TV_ICON_CATEGORIES.map((cat) => {
+                    const list = cat.id === 'recent' ? recentIcons : cat.items;
+                    if (!list.length) return null;
+                    return (
+                      <div key={cat.id}>
+                        <div className="px-1 pb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          {cat.label}
+                        </div>
+                        <div className="grid grid-cols-8 gap-1">
+                          {list.map((ic, idx) => (
+                            <button
+                              key={`${cat.id}-${ic}-${idx}`}
+                              type="button"
+                              onClick={() => {
+                                setRecentIcons((prev) => [ic, ...prev.filter((x) => x !== ic)].slice(0, 8));
+                                onSelectEmojiOrSticker?.(ic, 'icon');
+                                setOpenFlyout(null);
+                              }}
+                              className="flex h-8 w-8 items-center justify-center rounded-lg text-base text-slate-100 hover:bg-[#182342] transition"
+                            >
+                              {ic}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
             )}
 
             {/* Bottom Tabs: Emojis | Stickers | Icons */}

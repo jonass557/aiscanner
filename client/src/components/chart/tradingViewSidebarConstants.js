@@ -28,6 +28,9 @@ export const TV_LINE_TOOLS = {
   ],
   PITCHFORKS: [
     { id: 'pitchfork', label: 'Pitchfork' },
+    { id: 'schiff_pitchfork', label: 'Schiff pitchfork' },
+    { id: 'modified_schiff_pitchfork', label: 'Modified Schiff pitchfork' },
+    { id: 'inside_pitchfork', label: 'Inside pitchfork' },
   ],
 };
 
@@ -117,6 +120,8 @@ export const TV_BRUSH_SHAPE_TOOLS = {
     { id: 'polyline', label: 'Polyline' },
     { id: 'triangle', label: 'Triangle' },
     { id: 'arc', label: 'Arc' },
+    { id: 'curve', label: 'Curve' },
+    { id: 'double_curve', label: 'Double curve' },
   ],
 };
 
@@ -225,6 +230,53 @@ export const TV_EMOJI_CATEGORIES = [
   },
 ];
 
-export const TV_ICONS_LIST = [
-  '⬆️','⬇️','↗️','↘️','⬅️','➡️','⭐','🌟','🔥','⚡','💥','🎯','👑','💎','🚀','💰','💵','📈','📉','📊','🔔','⚠️','✅','❌','🛑','🔒','🔓','👁️','🏁','🚩','📌','📍','✂️','✏️','🔍','⚙️','💡','🏆','🥇','🎉',
+export const TV_ICON_CATEGORIES = [
+  {
+    id: 'recent',
+    label: 'RECENTLY USED',
+    icon: '🕒',
+    items: ['$'],
+  },
+  {
+    id: 'gestures',
+    label: 'GESTURES & SMILEYS',
+    icon: '😊',
+    items: ['👍', '👎', '👉', '👈', '👤', '👆', '👇', '😊', '😐', '☹️', '🧍', '👏', '🤝', '✌️'],
+  },
+  {
+    id: 'symbols',
+    label: 'SYMBOLS & FLAGS',
+    icon: '⚑',
+    items: [
+      '⚑', '🏁', '🏴', '❤️', '★', '☆', '☑️', '✓', '✖',
+      '⏻', '📶', '↻', '⟳', '◎', '📍', '☑', '⊕', '⊖',
+      '✖', '❓', '✔', 'ℹ', '🎯', '⊗', '⊘', '🚫', '➕',
+      '➖', '✳', '❗', '▲', '👁', '🗨', '💬', '♡', '✸',
+      '◌', '●', '➤', '◯', '⚠️', '✅', '❌', '🛑', '⭐',
+    ],
+  },
+  {
+    id: 'nature',
+    label: 'NATURE',
+    icon: '🌙',
+    items: ['🍃', '⚙️', '🌙', '🐞', '⚡', '☀️', '☁️', '🔥', '❄️', '🌈', '🌊'],
+  },
+  {
+    id: 'currency',
+    label: 'CURRENCY',
+    icon: '₩',
+    items: ['€', '£', '$', '₹', '¥', '₽', '₩', '₺', '₿'],
+  },
+  {
+    id: 'objects',
+    label: 'OBJECTS & ARROWS',
+    icon: '💡',
+    items: [
+      '⬆️', '⬇️', '⬅️', '➡️', '↗️', '↘️', '↙️', '↖️', '↕️',
+      '↔️', '💡', '🔒', '🔓', '🔔', '🔑', '🔍', '✂️', '✏️',
+      '📊', '📈', '📉', '🏆', '🥇', '👑', '💎', '🚀', '🎉',
+    ],
+  },
 ];
+
+export const TV_ICONS_LIST = TV_ICON_CATEGORIES.flatMap((c) => c.items);
