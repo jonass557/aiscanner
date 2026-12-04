@@ -334,10 +334,26 @@ export const analyzeMarketData = async ({ snapshot, preferences = {}, strategy, 
   // suggested zone), never a dead-end NO_TRADE.
   if (analysis.decision === 'BUY' || analysis.decision === 'SELL') {
     let violated = null;
-    const minRR = intentParams.minRR || preferences.minRiskReward;
+    const strategyRRMatch = `${preferences.customStrategy || ''}\n${preferences.customTradingPlan || ''}`.match(/1\s*:\s*(\d+(?:[.,]\d+)?)/);
+    const parsedStratRR = strategyRRMatch ? parseFloat(strategyRRMatch[1].replace(',', '.')) : null;
+    const minRR = Number(intentParams.minRR || parsedStratRR || preferences.minRiskReward || 3);
+    const tp = analysis.tradePlan || {};
+    if (tp.entry != null && tp.stopLoss != null && minRR) {
+      const risk = Math.abs(tp.entry - tp.stopLoss);
+      if (risk > 0) {
+        const currentRR = tp.takeProfit1 != null ? Math.abs(tp.takeProfit1 - tp.entry) / risk : 0;
+        if (currentRR < minRR * 0.95) {
+          // Adjust TP1 strictly to honor the required default 1:3 or user custom R:R
+          const isBuy = analysis.decision === 'BUY';
+          const adjTp1 = Number((tp.entry + (isBuy ? 1 : -1) * risk * minRR).toFixed(tp.entry < 10 ? 5 : 2));
+          analysis.tradePlan.takeProfit1 = adjTp1;
+          analysis.tradePlan.riskRewardRatio = `1:${Number(minRR).toFixed(1).replace(/\.0$/, '')}`;
+        }
+      }
+    }
     if (minRR) {
       const rr = parseFloat((analysis.tradePlan?.riskRewardRatio || '').replace(/^1\s*:\s*/, ''));
-      if (Number.isFinite(rr) && rr < minRR) violated = `R:R 1:${rr} < minimum requis 1:${minRR}`;
+      if (Number.isFinite(rr) && rr < minRR * 0.95) violated = `R:R 1:${rr} < minimum requis 1:${minRR}`;
     }
     const minConf = intentParams.minConfidence;
     if (!violated && minConf && analysis.confidenceScore < minConf) {

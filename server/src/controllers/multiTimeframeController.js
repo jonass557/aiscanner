@@ -59,7 +59,15 @@ export const scanMultiTimeframe = asyncHandler(async (req, res) => {
   // Extract strategy from request body or fall back to user's saved strategy
   const reqStrategy = req.body.strategy || '';
   const saveStrategy = req.body.saveStrategy === true || req.body.saveStrategy === 'true';
-  const effectiveStrategy = reqStrategy.trim() || (user.preferences?.customStrategy || '');
+  const savedMtfParts = [
+    user.preferences?.customStrategyName ? `Nom de la stratégie : ${user.preferences.customStrategyName}` : '',
+    user.preferences?.customStrategy || '',
+    user.preferences?.customTradingPlan ? `Plan de trading : ${user.preferences.customTradingPlan}` : '',
+    `Ratio R:R minimum requis : 1:${user.preferences?.minRiskReward || 3}`,
+  ].filter(Boolean);
+  const effectiveStrategy = reqStrategy.trim()
+    ? `${reqStrategy.trim()}\nRatio R:R minimum requis : 1:${user.preferences?.minRiskReward || 3}`
+    : savedMtfParts.join('\n');
 
   if (saveStrategy && reqStrategy.trim()) {
     user.preferences = user.preferences || {};

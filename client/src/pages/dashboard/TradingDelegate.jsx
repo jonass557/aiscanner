@@ -103,7 +103,7 @@ export default function TradingDelegate() {
         setSelectedStrategies(c.strategies || ['SMC']);
         setSelectedSession(c.sessions?.[0] || 'Any');
         setMinConfidence(c.minConfidenceScore || 75);
-        setMinRR(c.minRiskReward || 2.0);
+        setMinRR(c.minRiskReward || 3.0);
         setMaxRisk(c.maxRiskPerTradePercent || 1.0);
         setMaxSignalsDay(c.maxSignalsPerDay || 5);
         setHoursEnabled(Boolean(c.operatingHours?.enabled));
@@ -139,6 +139,9 @@ export default function TradingDelegate() {
     setStrategyDescription(found.description || '');
     if (found.tradingPlan) setTradingPlan(found.tradingPlan);
     if (found.riskRules) setRiskRules(found.riskRules);
+    const rrMatch = `${found.riskRules || ''} ${found.tradingPlan || ''} ${found.description || ''}`.match(/1\s*:\s*(\d+(?:\.\d+)?)/);
+    if (found.targetRiskReward) setMinRR(Number(found.targetRiskReward));
+    else if (rrMatch) setMinRR(Number(rrMatch[1]));
     if (Array.isArray(found.timeframes) && found.timeframes.length > 0) {
       setSelectedTimeframes(found.timeframes);
     }
@@ -807,7 +810,7 @@ export default function TradingDelegate() {
         <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-800 dark:bg-gray-900">
           <span className="text-xs text-gray-500">{isEn ? 'Target Risk/Reward' : 'Ratio Risque/Rendement'}</span>
           <p className="mt-1 font-mono font-bold text-lg text-emerald-600 dark:text-emerald-400">
-            ≥ 1:{config?.minRiskReward || 2.0}
+            ≥ 1:{config?.minRiskReward || 3.0}
           </p>
           <p className="mt-2 text-[11px] text-gray-500">
             {isEn ? 'Protection capital manager' : 'Garde-fous mathématiques'}

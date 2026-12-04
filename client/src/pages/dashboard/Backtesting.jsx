@@ -73,6 +73,7 @@ import TradingViewBottomBar from '../../components/chart/TradingViewBottomBar.js
 import TradingViewRightSidebar from '../../components/chart/TradingViewRightSidebar.jsx';
 import TradingViewDrawingToolbar, { isDrawingVisibleOnTimeframe } from '../../components/chart/TradingViewDrawingToolbar.jsx';
 import { DEFAULT_TV_SETTINGS } from '../../components/chart/tradingViewConstants.js';
+import { renderAdvancedDrawing, ADVANCED_1PT_TOOLS, ADVANCED_LINE_TYPES } from '../../components/chart/SharedAdvancedDrawings.jsx';
 
 const INITIAL_CAPITAL = 10000;
 
@@ -542,6 +543,8 @@ export default function Backtesting() {
   const [editingTextId, setEditingTextId] = useState(null);
   const [editingTextDraft, setEditingTextDraft] = useState('');
   const didDragTextRef = useRef(false);
+  const [snapToIndicators, setSnapToIndicators] = useState(false);
+  const [longPressTooltip, setLongPressTooltip] = useState(true);
   const [showToolSettings, setShowToolSettings] = useState(false);
   const [toolbarPos, setToolbarPos] = useState(null); // { x, y } when dragged by mouse or finger
   const [toolbarDrag, setToolbarDrag] = useState(null);
@@ -1053,9 +1056,9 @@ export default function Backtesting() {
             setActiveDrawingTool('none');
             toast.success('Ligne Verticale positionnée');
           } else if (activeTool === 'long_position') {
-            const delta = clickedPrice * 0.015;
-            const tp = Number((clickedPrice + delta).toFixed(dp));
-            const sl = Number((clickedPrice - delta * 0.5).toFixed(dp));
+            const slDelta = clickedPrice * 0.005;
+            const tp = Number((clickedPrice + slDelta * 3).toFixed(dp));
+            const sl = Number((clickedPrice - slDelta).toFixed(dp));
             const newDrawing = {
               id,
               symbol: selectedPair.symbol,
@@ -1072,11 +1075,11 @@ export default function Backtesting() {
             setDrawings((prev) => [...prev, newDrawing]);
             setSelectedDrawingId(id);
             setActiveDrawingTool('none');
-            toast.success('Position Longue configurée avec suivi du prix');
+            toast.success('Position Longue configurée (R:R 1:3)');
           } else if (activeTool === 'short_position') {
-            const delta = clickedPrice * 0.015;
-            const tp = Number((clickedPrice - delta).toFixed(dp));
-            const sl = Number((clickedPrice + delta * 0.5).toFixed(dp));
+            const slDelta = clickedPrice * 0.005;
+            const tp = Number((clickedPrice - slDelta * 3).toFixed(dp));
+            const sl = Number((clickedPrice + slDelta).toFixed(dp));
             const newDrawing = {
               id,
               symbol: selectedPair.symbol,
@@ -1093,7 +1096,21 @@ export default function Backtesting() {
             setDrawings((prev) => [...prev, newDrawing]);
             setSelectedDrawingId(id);
             setActiveDrawingTool('none');
-            toast.success('Position Courte configurée avec suivi du prix');
+            toast.success('Position Courte configurée (R:R 1:3)');
+          } else if (ADVANCED_1PT_TOOLS.includes(activeTool) || activeTool === 'table') {
+            const newDrawing = {
+              id,
+              symbol: selectedPair.symbol,
+              type: activeTool,
+              price: Number(clickedPrice.toFixed(dp)),
+              time: clickedTime,
+              color: activeTool === 'anchored_vwap' ? '#f59e0b' : activeTool === 'arrow_up' ? '#10b981' : activeTool === 'arrow_down' ? '#ef4444' : '#3b82f6',
+              ...(activeTool === 'table' ? { text: 'Critère | Statut\nTendance | Validée\nR:R | 1:3' } : {}),
+            };
+            setDrawings((prev) => [...prev, newDrawing]);
+            setSelectedDrawingId(id);
+            setActiveDrawingTool('none');
+            toast.success(`Outil ${activeTool} positionné`);
           } else {
             // 2-point tools: trendline, ray, fibonacci, gann_box, fib_channel
             // Support single click to drop point 1 and stretch immediately, or two-click placement
@@ -2464,17 +2481,22 @@ export default function Backtesting() {
           onSelectEmojiOrSticker={(val, kind, label) => {
             const dp = getDecimals(currentPrice);
             const curTime = currentCandle?.time || Math.floor(Date.now() / 1000);
+            const txt = label ? `${val} ${label}` : val;
+            const newId = Date.now().toString(36);
             setDrawings((prev) => [
               ...prev,
               {
-                id: Date.now().toString(36),
+                id: newId,
                 type: 'text',
                 price: Number(currentPrice.toFixed(dp)),
                 time: curTime,
                 color: '#facc15',
-                label: label ? `${val} ${label}` : val,
+                textColor: '#facc15',
+                fontSize: 18,
+                text: txt,
               },
             ]);
+            setSelectedDrawingId(newId);
             toast.success(`${kind === 'sticker' ? 'Sticker' : kind === 'icon' ? 'Icône' : 'Emoji'} ajouté sur le graphique !`);
           }}
           magnetMode={magnetMode}
@@ -2482,6 +2504,15 @@ export default function Backtesting() {
             setMagnetMode(m);
             toast.success(`Aimant : ${m}`);
           }}
+          snapToIndicators={snapToIndicators}
+          onToggleSnapToIndicators={() => {
+            setSnapToIndicators((v) => {
+              toast.success(!v ? 'Aimantation aux indicateurs activée' : 'Aimantation aux indicateurs désactivée');
+              return !v;
+            });
+          }}
+          longPressTooltip={longPressTooltip}
+          onToggleLongPressTooltip={() => setLongPressTooltip((v) => !v)}
           keepDrawing={keepDrawing}
           onToggleKeepDrawing={() => setKeepDrawing((v) => !v)}
           lockState={lockState}
@@ -3984,6 +4015,49 @@ export default function Backtesting() {
                         />
                       </>
                     )}
+                  </g>
+                );
+              }
+
+              const advNode = renderAdvancedDrawing({
+                d: d.type === 'anchored_vwap'
+                  ? { ...d, _coordFn: (t, pr) => getCoords(t, pr) }
+                  : d,
+                p1: getCoords(d.time, d.price),
+                p2: d.time2 != null && d.price2 != null ? getCoords(d.time2, d.price2) : null,
+                candles: visibleCandles,
+                isSelected,
+                onClick: (e) => { e.stopPropagation(); setSelectedDrawingId(d.id); },
+                dragHandlers: makeDragProps(d, 'body'),
+              });
+              if (advNode) return advNode;
+
+              const p1Gen = getCoords(d.time, d.price);
+              const p2Gen = d.time2 != null && d.price2 != null ? getCoords(d.time2, d.price2) : null;
+              if (p1Gen && p2Gen) {
+                const lCol = d.color || '#3b82f6';
+                const lDash = d.lineStyle === 'dashed' ? '6,6' : d.lineStyle === 'dotted' ? '2,4' : 'none';
+                const markerId = `bt-gen-arrow-${d.id}`;
+                const hasArr = d.type === 'arrow' || d.type === 'arrow_line' || d.type === 'arrow_marker' || d.lineEndRight === 'arrow';
+                return (
+                  <g key={d.id} className="pointer-events-auto cursor-pointer" onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }} {...makeDragProps(d, 'body')}>
+                    {hasArr && (
+                      <defs>
+                        <marker id={markerId} markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto-start-reverse">
+                          <path d="M 0 0 L 8 4 L 0 8 z" fill={lCol} />
+                        </marker>
+                      </defs>
+                    )}
+                    <line
+                      x1={p1Gen.x}
+                      y1={p1Gen.y}
+                      x2={p2Gen.x}
+                      y2={p2Gen.y}
+                      stroke={lCol}
+                      strokeWidth={d.lineWidth ?? 1.5}
+                      strokeDasharray={lDash}
+                      markerEnd={hasArr ? `url(#${markerId})` : undefined}
+                    />
                   </g>
                 );
               }

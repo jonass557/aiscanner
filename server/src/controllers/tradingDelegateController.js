@@ -121,7 +121,7 @@ export const togglePassiveMode = asyncHandler(async (req, res) => {
     config.serverStatus = 'active';
     // Optimize for passive hands-free trading: high confidence, alerts via email & in-app
     config.minConfidenceScore = Math.max(config.minConfidenceScore, 78);
-    config.minRiskReward = Math.max(config.minRiskReward, 2.0);
+    config.minRiskReward = Math.max(config.minRiskReward, 3.0);
     config.notifications = {
       ...config.notifications,
       inApp: true,

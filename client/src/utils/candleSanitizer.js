@@ -390,7 +390,8 @@ export const computeStrategicOverlay = ({
         ? false
         : last.close >= refBar.close;
   const dir = isBullish ? 'BUY' : 'SELL';
-  const targetRR = Number(strategyObj?.targetRiskReward) || (isSnR ? 2.8 : isIct ? 3.8 : 3.5);
+  const rrMatch = `${customStrategyText || ''}`.match(/1\s*:\s*(\d+(?:\.\d+)?)/);
+  const targetRR = Number(strategyObj?.targetRiskReward) || (rrMatch ? parseFloat(rrMatch[1]) : 3.0);
 
   const isOrderAlreadyHit = (e, s, t1) => {
     if (e == null || s == null || t1 == null) return false;
@@ -626,9 +627,9 @@ export const computeStrategicOverlay = ({
   );
   let risk = Math.max(Math.abs(entry - sl), range * 0.05);
   let tp1 = fmt(
-    tradePlan?.takeProfit1 || (isBullish ? fvgMid + range * 0.15 : fvgMid - range * 0.15)
+    tradePlan?.takeProfit1 || (isBullish ? entry + risk * targetRR : entry - risk * targetRR)
   );
-  let tp2 = fmt(tradePlan?.takeProfit2 || (isBullish ? bslPrice : sslPrice));
+  let tp2 = fmt(tradePlan?.takeProfit2 || tp1);
 
   if (isOrderAlreadyHit(entry, sl, tp1)) {
     if (!tradePlan) {

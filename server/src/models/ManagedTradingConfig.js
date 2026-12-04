@@ -114,9 +114,9 @@ const managedTradingConfigSchema = new mongoose.Schema(
     },
     minRiskReward: {
       type: Number,
-      min: 1.0,
-      max: 10.0,
-      default: 1.5, // >= 1:1.5 RR required
+      min: 0.5,
+      max: 20.0,
+      default: 3.0, // >= 1:3 RR required by default
     },
 
     // 3. Trading Schedule

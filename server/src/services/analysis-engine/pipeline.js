@@ -86,7 +86,7 @@ export const run = async ({ imageUrl, customStrategy = '', providerName }) => {
 
   // 3. Decision (deterministic confluences + always-directional verdict,
   //    anchored on the live price when a market snapshot is available).
-  const decision = decide({ reading, perception, market });
+  const decision = decide({ reading, perception, market, customStrategy });
 
   // 4. Explanation (report + reasoning) and header fields.
   const { header, report } = explain({ perception, reading, decision, market });

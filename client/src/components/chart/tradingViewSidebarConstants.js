@@ -128,6 +128,7 @@ export const TV_BRUSH_SHAPE_TOOLS = {
 export const TV_TEXT_TOOLS = {
   'TEXT AND NOTES': [
     { id: 'text', label: 'Text' },
+    { id: 'anchored_text', label: 'Anchored text' },
     { id: 'note', label: 'Note' },
     { id: 'price_note', label: 'Price note' },
     { id: 'pin', label: 'Pin' },

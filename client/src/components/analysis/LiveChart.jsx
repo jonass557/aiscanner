@@ -137,6 +137,8 @@ export default function LiveChart({
   const [pendingSticker, setPendingSticker] = useState(null);
   const [drawings, setDrawings] = useState([]);
   const [magnetMode, setMagnetMode] = useState('off');
+  const [snapToIndicators, setSnapToIndicators] = useState(false);
+  const [longPressTooltip, setLongPressTooltip] = useState(true);
   const [keepDrawing, setKeepDrawing] = useState(false);
   const [lockState, setLockState] = useState({ drawings: false, indicators: false });
   const [hideState, setHideState] = useState({ drawings: false, indicators: false, positions: false });
@@ -533,25 +535,12 @@ export default function LiveChart({
             lineWidth: 2,
             lineStyle: LineStyle.Solid,
             axisLabelVisible: true,
-            title: getLineTitle('TAKE PROFIT 1', `TAKE PROFIT 1 (${tpVal})`),
+            title: getLineTitle('TAKE PROFIT', `TAKE PROFIT (${tpVal})`),
           });
           linesRef.current.push(lineTp);
         }
 
-        const tp2Val = Number(tradePlan?.takeProfit2 || strategicOverlay.tp2);
-        if (tp2Val && !isNaN(tp2Val) && tp2Val !== tpVal) {
-          const lineTp2 = seriesRef.current.createPriceLine({
-            price: tp2Val,
-            color: '#059669',
-            lineWidth: 1.5,
-            lineStyle: LineStyle.Dashed,
-            axisLabelVisible: true,
-            title: getLineTitle('TAKE PROFIT 2', `TAKE PROFIT 2 (${tp2Val})`),
-          });
-          linesRef.current.push(lineTp2);
-        }
-
-        // Nettoyer les zones de supply/demand pour ne pas encombrer le signal
+        // Ne tracer aucune autre zone ou niveau supplémentaire sur les graphiques de signaux
         setZoneBoxes({ supply: null, demand: null });
       } else {
       // 1. Supply Zone (clean top tag, leave inner zone clear)
@@ -822,6 +811,15 @@ export default function LiveChart({
             setMagnetMode(m);
             toast.success(`Aimant : ${m}`);
           }}
+          snapToIndicators={snapToIndicators}
+          onToggleSnapToIndicators={() => {
+            setSnapToIndicators((v) => {
+              toast.success(!v ? 'Aimantation aux indicateurs activée' : 'Aimantation aux indicateurs désactivée');
+              return !v;
+            });
+          }}
+          longPressTooltip={longPressTooltip}
+          onToggleLongPressTooltip={() => setLongPressTooltip((v) => !v)}
           keepDrawing={keepDrawing}
           onToggleKeepDrawing={() => setKeepDrawing((v) => !v)}
           lockState={lockState}
@@ -915,30 +913,30 @@ export default function LiveChart({
           </div>
         )}
 
-        {/* Minimalist Floating HUD: shows order zones and targets without obstructing candlesticks */}
+        {/* Minimalist Floating HUD: strictly Entry, SL, and TP on signal charts */}
         {autoTrace && strategicOverlay && (
           <div className="absolute top-2.5 right-16 z-10 pointer-events-none flex flex-wrap gap-1 max-w-[85%] justify-end">
-            {strategicOverlay.entry && (
+            {(tradePlan?.entry || strategicOverlay.entry) && (
               <span className="px-2 py-0.5 rounded-md bg-blue-950/80 backdrop-blur-md border border-blue-500/40 text-[9.5px] font-mono font-bold text-blue-300 shadow">
-                {strategicOverlay.direction === 'BUY' ? '▲ ACHAT' : '▼ VENTE'} {strategicOverlay.entry}
+                {(tradePlan?.direction || decision || strategicOverlay.direction) === 'BUY' ? '▲ ENTRÉE' : '▼ ENTRÉE'} {tradePlan?.entry || strategicOverlay.entry}
               </span>
             )}
-            {strategicOverlay.sl && (
+            {(tradePlan?.stopLoss || tradePlan?.sl || strategicOverlay.sl) && (
               <span className="px-2 py-0.5 rounded-md bg-rose-950/80 backdrop-blur-md border border-rose-500/40 text-[9.5px] font-mono font-bold text-rose-300 shadow">
-                SL {strategicOverlay.sl}
+                SL {tradePlan?.stopLoss || tradePlan?.sl || strategicOverlay.sl}
               </span>
             )}
-            {strategicOverlay.tp1 && (
+            {(tradePlan?.takeProfit || tradePlan?.takeProfit1 || tradePlan?.tp || strategicOverlay.tp1) && (
               <span className="px-2 py-0.5 rounded-md bg-emerald-950/80 backdrop-blur-md border border-emerald-500/40 text-[9.5px] font-mono font-bold text-emerald-300 shadow">
-                TP1 {strategicOverlay.tp1}
+                TP {tradePlan?.takeProfit || tradePlan?.takeProfit1 || tradePlan?.tp || strategicOverlay.tp1}
               </span>
             )}
-            {strategicOverlay.supplyZone && (
+            {!(singleSignalMode || (tradePlan?.entry && (tradePlan?.stopLoss || tradePlan?.sl))) && strategicOverlay.supplyZone && (
               <span className="px-2 py-0.5 rounded-md bg-red-950/70 backdrop-blur-md border border-red-500/30 text-[9px] font-mono font-semibold text-red-300 shadow">
                 OB SUPPLY
               </span>
             )}
-            {strategicOverlay.demandZone && (
+            {!(singleSignalMode || (tradePlan?.entry && (tradePlan?.stopLoss || tradePlan?.sl))) && strategicOverlay.demandZone && (
               <span className="px-2 py-0.5 rounded-md bg-emerald-950/70 backdrop-blur-md border border-emerald-500/30 text-[9px] font-mono font-semibold text-emerald-300 shadow">
                 OB DEMAND
               </span>

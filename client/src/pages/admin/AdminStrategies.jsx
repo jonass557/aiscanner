@@ -95,7 +95,7 @@ export default function AdminStrategies() {
   const openNew = () => {
     setEditing({ ...emptyStrategy });
     setRulesText(
-      'Validation de la tendance institutionnelle\nZone d\'intérêt Supply/Demand non mitigée\nPrise de liquidité préalable\nSignal de confirmation bougie de rejet\nRatio Risque/Rendement minimum 1:2.5'
+      'Validation de la tendance institutionnelle\nZone d\'intérêt Supply/Demand non mitigée\nPrise de liquidité préalable\nSignal de confirmation bougie de rejet\nRatio Risque/Rendement minimum 1:3'
     );
     setTimeframesText('H1, H4, M15');
     setIndicatorsText('RSI, EMA 200, MACD');

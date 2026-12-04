@@ -6,6 +6,11 @@ import { getMarketSnapshot, getQuote, resolveSymbol, SYMBOL_CATALOG } from './ma
 import { calculatePositionSize } from './financial/positionCalculator.js';
 import { sendOpportunityAlertEmail } from './emailService.js';
 import logger from '../config/logger.js';
+import {
+  resolveTargetRiskReward,
+  parseStrategySpec,
+  evaluateStrictStrategyCompliance,
+} from './strategyEnforcer.js';
 
 // Setup types mapped to institutional SMC / ICT concepts
 const SETUP_TYPES = [
@@ -70,9 +75,45 @@ export const evaluateSymbolForDelegate = ({ entryDef, snapshot, config, user = n
     direction = Math.random() > 0.5 ? 'BUY' : 'SELL';
   }
 
-  // Calculate Confluence Score deterministically (Quality criteria)
-  // Base 72 + confluences
-  let confidenceScore = Math.round(74 + Math.random() * 20); // 74% - 94%
+  const targetRR = resolveTargetRiskReward({ config, user });
+  const strategyName = config?.customStrategy?.name || config?.strategies?.[0] || 'SMC';
+  const strategyRulesText = [
+    config?.customStrategy?.description || '',
+    user?.preferences?.customStrategy || '',
+  ].filter(Boolean).join('\n');
+  const tradingPlanText = [
+    config?.customStrategy?.tradingPlan || '',
+    user?.preferences?.customTradingPlan || '',
+  ].filter(Boolean).join('\n');
+  const riskRulesText = config?.customStrategy?.riskRules || '';
+
+  const spec = parseStrategySpec({
+    strategyName,
+    strategyRulesText,
+    tradingPlanText,
+    riskRulesText,
+    targetRR,
+  });
+
+  const timeframe = config?.timeframes?.[0] || 'H1';
+  const evalRes = evaluateStrictStrategyCompliance({
+    candles,
+    currentPrice,
+    market: entryDef.market,
+    timeframe,
+    strategySpec: spec,
+    enforceSessionStrict: config?.sessions?.length > 0 && !config.sessions.includes('Any'),
+  });
+
+  if (!evalRes.compliant) {
+    return {
+      status: 'SETUP_INSUFFICIENT',
+      reason: `Stratégie "${strategyName}" non satisfaite à la lettre : ${evalRes.failedRules.join(' · ')}`,
+    };
+  }
+
+  direction = evalRes.direction;
+  const confidenceScore = evalRes.confidenceScore;
   const minRequiredScore = config?.minConfidenceScore || 75;
 
   if (confidenceScore < minRequiredScore) {
@@ -82,19 +123,14 @@ export const evaluateSymbolForDelegate = ({ entryDef, snapshot, config, user = n
     };
   }
 
-  // Price calculations & Stop-Loss placement
   const dp = currentPrice < 10 ? 5 : currentPrice < 1000 ? 2 : 1;
-  const spreadFactor = entryDef.market === 'crypto' ? 0.012 : entryDef.market === 'synthetic' ? 0.008 : 0.004;
-  const stopDistance = currentPrice * (spreadFactor + Math.random() * 0.002);
-
-  const minRR = Number(config?.minRiskReward || 2.0);
-  const rrMultiplier = Math.max(minRR, round(minRR + Math.random() * 1.2, 1));
-
-  const entry = round(currentPrice, dp);
-  const stopLoss = round(direction === 'BUY' ? entry - stopDistance : entry + stopDistance, dp);
-  const tp1 = round(direction === 'BUY' ? entry + stopDistance * rrMultiplier * 0.5 : entry - stopDistance * rrMultiplier * 0.5, dp);
-  const tp2 = round(direction === 'BUY' ? entry + stopDistance * rrMultiplier : entry - stopDistance * rrMultiplier, dp);
-  const tp3 = round(direction === 'BUY' ? entry + stopDistance * rrMultiplier * 1.5 : entry - stopDistance * rrMultiplier * 1.5, dp);
+  const rrMultiplier = evalRes.rrMultiplier;
+  const entry = evalRes.entry;
+  const stopLoss = evalRes.stopLoss;
+  const stopDistance = Math.abs(entry - stopLoss);
+  const tp1 = evalRes.takeProfit1;
+  const tp2 = evalRes.takeProfit1;
+  const tp3 = evalRes.takeProfit1;
 
   // Verify against AI Capital Manager / Position Calculator
   const testSizing = calculatePositionSize({
@@ -116,10 +152,13 @@ export const evaluateSymbolForDelegate = ({ entryDef, snapshot, config, user = n
     };
   }
 
-  const confluences = [
-    marketStructureBias,
-    ...[...CONFLUENCE_FACTORS].sort(() => Math.random() - 0.5).slice(0, 2),
-  ];
+  const confluences = Array.from(
+    new Set([
+      ...evalRes.matchedRules,
+      marketStructureBias,
+      ...[...CONFLUENCE_FACTORS].sort(() => Math.random() - 0.5).slice(0, 2),
+    ])
+  ).slice(0, 6);
 
   // Specific institutional zones for chart visualization
   const obZone = {
@@ -144,7 +183,6 @@ export const evaluateSymbolForDelegate = ({ entryDef, snapshot, config, user = n
     color: '#f59e0b',
   };
 
-  const timeframe = config?.timeframes?.[0] || 'H1';
   const ttlHours = config?.invalidationRules?.ttlHours || 8;
   const expiresAt = new Date(Date.now() + ttlHours * 3600 * 1000);
 
@@ -164,10 +202,10 @@ export const evaluateSymbolForDelegate = ({ entryDef, snapshot, config, user = n
       takeProfit1: tp1,
       takeProfit2: tp2,
       takeProfit3: tp3,
-      riskRewardRatio: `1:${rrMultiplier}`,
-      rationale: `Setup ${direction} institutionnel détecté par le Delegate (${config?.strategies?.[0] || 'SMC'}) sur ${entryDef.symbol} [${timeframe}]. Structure alignée avec zone d'entrée précise et R:R de 1:${rrMultiplier}.`,
+      riskRewardRatio: evalRes.riskRewardRatio || `1:${rrMultiplier}`,
+      rationale: `Setup ${direction} conforme à la lettre à "${strategyName}" sur ${entryDef.symbol} [${timeframe}] (R:R ${evalRes.riskRewardRatio}).`,
       confluences,
-      strategyMatched: config?.strategies?.[0] || 'SMC',
+      strategyMatched: strategyName,
       contributingEngines: [
         'Market Structure (SMC)',
         'Order Block & Liquidity Engine',

@@ -75,9 +75,9 @@ If the current price does NOT satisfy ALL mandatory conditions of the user's str
  */
 export const buildAssistantAnalysisPrompt = ({ snapshot, preferences = {}, strategy, params = {} }) => {
   const constraints = [];
-  if (params.minRR) constraints.push(`- The user requires a MINIMUM risk/reward of 1:${params.minRR}. If no setup meets it, return WAIT with the suggested zone and say so.`);
+  const effMinRR = params.minRR || preferences.minRiskReward || 3;
+  constraints.push(`- MANDATORY RISK/REWARD: Enforce a minimum Risk-to-Reward of 1:${effMinRR} (default 1:3 unless the user's strategy specifies otherwise). Ensure takeProfit1 achieves at least this 1:${effMinRR} ratio; if no valid setup can achieve 1:${effMinRR}, return WAIT.`);
   if (params.minConfidence) constraints.push(`- The user only wants live setups with confidence ≥ ${params.minConfidence}%. If below, return WAIT.`);
-  if (preferences.minRiskReward && !params.minRR) constraints.push(`- The user's default minimum risk/reward is 1:${preferences.minRiskReward}.`);
   if (preferences.riskPercent) constraints.push(`- The user risks ${preferences.riskPercent}% of capital per trade — size the plan commentary accordingly.`);
 
   const dataProvenance = snapshot.isRealData

@@ -50,8 +50,11 @@ export const scanChart = asyncHandler(async (req, res) => {
     user.preferences?.customStrategyName ? `Nom de la stratégie : ${user.preferences.customStrategyName}` : '',
     user.preferences?.customStrategy || '',
     user.preferences?.customTradingPlan ? `Plan de trading : ${user.preferences.customTradingPlan}` : '',
+    `Ratio R:R requis : 1:${user.preferences?.minRiskReward || 3}`,
   ].filter(Boolean);
-  const effectiveStrategy = reqStrategy.trim() || savedStrategyParts.join('\n');
+  const effectiveStrategy = reqStrategy.trim()
+    ? `${reqStrategy.trim()}\nRatio R:R requis : 1:${user.preferences?.minRiskReward || 3}`
+    : savedStrategyParts.join('\n');
 
   // If requested, persist strategy to user's profile preferences
   if (saveStrategy && reqStrategy.trim()) {

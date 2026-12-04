@@ -96,7 +96,7 @@ const analysisToText = (analysis, snapshot, lang = 'fr') => {
       `• **Take Profit 1 :** \`${tp.takeProfit1}\``,
       tp.takeProfit2 ? `• **Take Profit 2 :** \`${tp.takeProfit2}\`` : null,
       tp.takeProfit3 ? `• **Take Profit 3 :** \`${tp.takeProfit3}\`` : null,
-      `• **${isEn ? 'Risk / Reward Ratio' : 'Ratio Risque / Rendement'} :** \`${tp.riskRewardRatio || '1:2+'}\``,
+      `• **${isEn ? 'Risk / Reward Ratio' : 'Ratio Risque / Rendement'} :** \`${tp.riskRewardRatio || '1:3'}\``,
       `• **${isEn ? 'Estimated Probability' : 'Probabilité estimée'} :** ${tp.estimatedProbability || analysis.confidenceScore}%`,
       tp.tradeType ? `• **${isEn ? 'Trade Horizon' : 'Horizon'} :** ${String(tp.tradeType).toUpperCase()}` : null,
       tp.estimatedDuration ? `• **${isEn ? 'Estimated Duration' : 'Durée estimée'} :** ${tp.estimatedDuration}` : null

@@ -172,10 +172,10 @@ export default function Settings() {
                 max="20"
                 step="0.5"
                 className={selectCls}
-                value={prefs.minRiskReward ?? 2}
+                value={prefs.minRiskReward ?? 3}
                 onChange={(e) => setPref('minRiskReward', Number(e.target.value))}
               />
-              <p className="mt-1 text-[11px] text-gray-400">Ex : 3 → exiger au moins 1:3.</p>
+              <p className="mt-1 text-[11px] text-gray-400">Par défaut : 3 (1:3). Modifiable selon votre stratégie.</p>
             </div>
             <div>
               <label className={labelCls}>Langue de réponse</label>

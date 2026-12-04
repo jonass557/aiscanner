@@ -80,7 +80,7 @@ export default function Opportunities() {
   const [strategyMarket, setStrategyMarket] = useState('');
   const [strategyTimeframe, setStrategyTimeframe] = useState('H1');
   const [strategySession, setStrategySession] = useState('Toutes');
-  const [minRiskReward, setMinRiskReward] = useState('1:2.5');
+  const [minRiskReward, setMinRiskReward] = useState('1:3.0');
   const [customStrategyText, setCustomStrategyText] = useState('');
   const [customTradingPlanText, setCustomTradingPlanText] = useState('');
   const [emailAlertsEnabled, setEmailAlertsEnabled] = useState(true);
@@ -133,7 +133,7 @@ export default function Opportunities() {
         setStrategyMarket(p.favoriteMarkets?.[0] || '');
         setStrategyTimeframe(p.favoriteTimeframes?.[0] || 'H1');
         setStrategySession(p.favoriteSession || 'Toutes');
-        setMinRiskReward(p.minRiskReward || '1:2.5');
+        setMinRiskReward(p.minRiskReward ? `1:${String(p.minRiskReward).replace(/^1:/, '')}` : '1:3.0');
         setEmailAlertsEnabled(p.opportunityEmailAlerts !== false);
         setMinEmailConfidence(p.minOpportunityConfidence || 80);
       })
@@ -764,11 +764,16 @@ export default function Opportunities() {
                   onChange={(e) => setMinRiskReward(e.target.value)}
                   className="mt-1 w-full rounded-xl border border-gray-300 bg-white px-3 py-2 text-xs font-semibold dark:border-gray-700 dark:bg-gray-800"
                 >
-                  <option value="1:2.0">1:2.0 (Standard)</option>
-                  <option value="1:2.5">1:2.5 (Recommandé)</option>
-                  <option value="1:3.0">1:3.0 (Haute Rentabilité)</option>
+                  <option value="1:1.5">1:1.5</option>
+                  <option value="1:2.0">1:2.0</option>
+                  <option value="1:2.5">1:2.5</option>
+                  <option value="1:3.0">1:3.0 (Par défaut)</option>
+                  <option value="1:3.5">1:3.5</option>
                   <option value="1:4.0">1:4.0 (Sniper Institutionnel)</option>
-                  <option value="1:5.0">1:5.0 (Ultra High R:R)</option>
+                  <option value="1:5.0">1:5.0</option>
+                  <option value="1:6.0">1:6.0</option>
+                  <option value="1:8.0">1:8.0</option>
+                  <option value="1:10.0">1:10.0</option>
                 </select>
               </div>
             </div>

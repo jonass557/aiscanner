@@ -211,14 +211,15 @@ export class MockProvider extends BaseProvider {
     const confidenceScore = atHigh || atLow ? Math.round(72 + Math.random() * 18) : Math.round(50 + Math.random() * 12);
 
     const spread = range * 0.02;
-    const rr = 2 + Math.round(Math.random() * 2);
+    const rrMatch = userPrompt.match(/(?:default minimum risk\/reward is|MINIMUM risk\/reward of|R:R[^:\d]{0,15})\s*1\s*:\s*(\d+(?:\.\d+)?)/i);
+    const rr = rrMatch ? Math.max(0.5, parseFloat(rrMatch[1])) : 3;
     // On WAIT, suggest the nearer range extreme as the zone to wait for.
     const waitZone = +(Math.abs(price - swingLow) <= Math.abs(swingHigh - price) ? swingLow : swingHigh).toFixed(5);
     const entry = decision === 'BUY' ? +(price + spread * 0.2).toFixed(5) : decision === 'SELL' ? +(price - spread * 0.2).toFixed(5) : waitZone;
     const stopLoss = decision === 'BUY' ? +(price - spread).toFixed(5) : decision === 'SELL' ? +(price + spread).toFixed(5) : null;
-    const tp1 = decision === 'BUY' ? +(price + spread * rr * 0.6).toFixed(5) : decision === 'SELL' ? +(price - spread * rr * 0.6).toFixed(5) : null;
-    const tp2 = decision === 'BUY' ? +(price + spread * rr).toFixed(5) : decision === 'SELL' ? +(price - spread * rr).toFixed(5) : null;
-    const tp3 = decision === 'BUY' ? +(price + spread * rr * 1.4).toFixed(5) : decision === 'SELL' ? +(price - spread * rr * 1.4).toFixed(5) : null;
+    const tp1 = decision === 'BUY' ? +(price + spread * rr).toFixed(5) : decision === 'SELL' ? +(price - spread * rr).toFixed(5) : null;
+    const tp2 = decision === 'BUY' ? +(price + spread * rr * 1.3).toFixed(5) : decision === 'SELL' ? +(price - spread * rr * 1.3).toFixed(5) : null;
+    const tp3 = decision === 'BUY' ? +(price + spread * rr * 1.6).toFixed(5) : decision === 'SELL' ? +(price - spread * rr * 1.6).toFixed(5) : null;
     const waitSideFr = waitZone === swingLow ? 'achat' : 'vente';
     const waitReason = decision === 'WAIT'
       ? (isEn

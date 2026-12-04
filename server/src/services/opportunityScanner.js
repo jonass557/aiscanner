@@ -3,6 +3,11 @@ import User from '../models/User.js';
 import logger from '../config/logger.js';
 import { getMarketSnapshot } from './marketData/index.js';
 import { sendOpportunityAlertEmail } from './emailService.js';
+import {
+  resolveTargetRiskReward,
+  parseStrategySpec,
+  evaluateStrictStrategyCompliance,
+} from './strategyEnforcer.js';
 
 /**
  * Universal Opportunity Scanner Engine — Real-time live feeds, custom user strategies & email dispatches.
@@ -203,40 +208,64 @@ const generateSetupFromSnapshot = ({ entryDef, snapshot, user = null, customPara
   const session = customParams?.session || user?.preferences?.favoriteSession || 'London';
   const customTimeframe = customParams?.timeframe || user?.preferences?.favoriteTimeframes?.[0] || pick(TIMEFRAMES);
 
-  // Enforce high probability (confidence 78-96%)
-  const confidenceScore = Math.round(78 + Math.random() * 18);
+  const targetRR = resolveTargetRiskReward({
+    customParams,
+    user,
+    strategyText: `${strategyRulesText}\n${tradingPlanText}`,
+  });
+
+  const spec = parseStrategySpec({
+    strategyName,
+    strategyRulesText,
+    tradingPlanText,
+    targetRR,
+  });
+
+  const evalRes = evaluateStrictStrategyCompliance({
+    candles,
+    currentPrice,
+    market: entryDef.market,
+    timeframe: customTimeframe,
+    strategySpec: spec,
+    enforceSessionStrict: Boolean(strategyRulesText.trim() && !customParams?.timeframe),
+  });
+
+  // Strict execution: if user saved concrete rules and current candle data violates any rule, skip symbol
+  if ((strategyRulesText.trim() || tradingPlanText.trim()) && !evalRes.compliant) {
+    return null;
+  }
+
+  direction = evalRes.direction;
+  const confidenceScore = evalRes.confidenceScore;
   const riskLevel = confidenceScore >= 85 ? 'low' : 'medium';
 
+  const entry = evalRes.entry;
+  const stopLoss = evalRes.stopLoss;
+  const takeProfit1 = evalRes.takeProfit1;
+  const takeProfit2 = evalRes.takeProfit1;
   const dp = currentPrice < 10 ? 5 : currentPrice < 1000 ? 2 : 1;
-  const spread = currentPrice * (0.003 + Math.random() * 0.005);
-  const minRR = Number(customParams?.minRiskReward || user?.preferences?.minRiskReward || 2.5);
-  const rrMultiplier = Math.max(minRR, 2.2 + Math.random() * 1.5);
-
-  const entry = round(currentPrice, dp);
-  const stopLoss = round(direction === 'BUY' ? currentPrice - spread : currentPrice + spread, dp);
-  const takeProfit1 = round(
-    direction === 'BUY' ? currentPrice + spread * rrMultiplier * 0.6 : currentPrice - spread * rrMultiplier * 0.6,
-    dp
-  );
-  const takeProfit2 = round(
-    direction === 'BUY' ? currentPrice + spread * rrMultiplier : currentPrice - spread * rrMultiplier,
-    dp
-  );
+  const spread = Math.max(Math.abs(entry - stopLoss), currentPrice * 0.0025);
+  const rrMultiplier = evalRes.rrMultiplier;
 
   const ttlHours = { M1: 0.5, M5: 1.5, M15: 3, H1: 8, H4: 24, D1: 48 }[customTimeframe] || 8;
   const expiresAt = new Date(Date.now() + ttlHours * 3600 * 1000);
 
-  // Parse user's custom rules, indicators, and multi-timeframes with 100% strict adherence
-  const confluences = buildStrategyConfluences({
-    strategyRulesText,
-    tradingPlanText,
-    direction,
-    session,
-    timeframe: customTimeframe,
-    userIndicators: customParams?.indicators || [],
-    userTimeframes: customParams?.timeframes || [],
-    rrMultiplier,
-  });
+  // Combine strict verified rule matches + indicator confluences
+  const confluences = Array.from(
+    new Set([
+      ...evalRes.matchedRules,
+      ...buildStrategyConfluences({
+        strategyRulesText,
+        tradingPlanText,
+        direction,
+        session,
+        timeframe: customTimeframe,
+        userIndicators: customParams?.indicators || [],
+        userTimeframes: customParams?.timeframes || [],
+        rrMultiplier,
+      }),
+    ])
+  ).slice(0, 6);
 
   // Institutional Zones for chart rendering
   const obZone = {
@@ -276,7 +305,7 @@ const generateSetupFromSnapshot = ({ entryDef, snapshot, user = null, customPara
     stopLoss,
     takeProfit1,
     takeProfit2,
-    riskRewardRatio: `1:${rrMultiplier.toFixed(1)}`,
+    riskRewardRatio: evalRes.riskRewardRatio || `1:${rrMultiplier.toFixed(1).replace(/\.0$/, '')}`,
     rationale,
     confluences,
     strategyMatched: strategyName,

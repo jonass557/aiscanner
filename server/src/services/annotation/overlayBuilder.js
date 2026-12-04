@@ -82,37 +82,31 @@ const boxAnn = (layerId, shape, bbox, label, confidence, color) => ({
  */
 export const build = ({ perception, reading, decision }) => {
   const annotations = [];
-  const families = reading?.families || {};
   const priceToY = buildPriceScale(perception?.candles);
+  const tp = decision?.tradePlan || {};
 
-  // 1. Detection families → their mapped layers.
+  // Strictly display ONLY Entry, Stop Loss, and Take Profit on signal charts
+  if (priceToY && (tp.entry != null || tp.stopLoss != null || tp.takeProfit1 != null)) {
+    if (tp.entry != null) annotations.push(hLine('entry', priceToY(tp.entry), `Entry ${tp.entry}`, decision.confidenceScore));
+    if (tp.stopLoss != null) annotations.push(hLine('stopLoss', priceToY(tp.stopLoss), `SL ${tp.stopLoss}`, decision.confidenceScore));
+    const singleTp = tp.takeProfit1 ?? tp.takeProfit2 ?? tp.takeProfit3;
+    if (singleTp != null) annotations.push(hLine('takeProfit', priceToY(singleTp), `TP ${singleTp}`, decision.confidenceScore));
+    return annotations;
+  }
+
+  const families = reading?.families || {};
   for (const [family, layerId] of Object.entries(SOURCE_LAYER)) {
     const items = families[family];
     if (!Array.isArray(items)) continue;
     const layer = LAYER_BY_ID.get(layerId);
     for (const el of items) {
       if (el.bbox) {
-        // Zones/rects drawn from their bounding box.
         const shape = layer?.shape === 'label' ? 'label' : (layer?.shape === 'line' ? 'zone' : layer?.shape || 'rect');
         annotations.push(boxAnn(layerId, shape === 'line' ? 'zone' : shape, el.bbox, el.label, el.confidence, el.color));
       } else if (el.level != null && priceToY) {
-        // Level-only → horizontal line at the reconstructed price position.
         annotations.push(hLine(layerId, priceToY(el.level), el.label, el.confidence, el.color));
       }
-      // else: no position we can trust → skip (never guess).
     }
-  }
-
-  // 2. Trade levels from the decision as horizontal lines. The scanner always
-  //    returns a directional BUY/SELL with a complete plan, so this draws
-  //    entry + SL + TPs whenever the price axis could be reconstructed.
-  if (priceToY) {
-    const tp = decision?.tradePlan || {};
-    if (tp.entry != null) annotations.push(hLine('entry', priceToY(tp.entry), `Entry ${tp.entry}`, decision.confidenceScore));
-    if (tp.stopLoss != null) annotations.push(hLine('stopLoss', priceToY(tp.stopLoss), `SL ${tp.stopLoss}`, decision.confidenceScore));
-    [tp.takeProfit1, tp.takeProfit2, tp.takeProfit3].forEach((v, i) => {
-      if (v != null) annotations.push(hLine('takeProfit', priceToY(v), `TP${i + 1} ${v}`, decision.confidenceScore));
-    });
   }
 
   return annotations;

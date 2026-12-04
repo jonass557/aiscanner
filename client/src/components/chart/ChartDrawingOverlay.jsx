@@ -1,6 +1,7 @@
 import { useState, useRef } from 'react';
 import toast from 'react-hot-toast';
 import TradingViewDrawingToolbar, { isDrawingVisibleOnTimeframe } from './TradingViewDrawingToolbar.jsx';
+import { renderAdvancedDrawing, ADVANCED_1PT_TOOLS } from './SharedAdvancedDrawings.jsx';
 
 /**
  * Interactive SVG drawing overlay for LiveChart (supports all TradingView sidebar tools:
@@ -28,6 +29,7 @@ export default function ChartDrawingOverlay({
   const [brushPoints, setBrushPoints] = useState([]);
   const [isBrushing, setIsBrushing] = useState(false);
   const [selectedId, setSelectedId] = useState(null);
+  const [laserPos, setLaserPos] = useState(null);
   const [editingTextId, setEditingTextId] = useState(null);
   const [editingTextDraft, setEditingTextDraft] = useState('');
   const TEXT_TOOL_TYPES = [
@@ -176,16 +178,21 @@ export default function ChartDrawingOverlay({
       return;
     }
 
-    if (['horizontal', 'horizontal_ray', 'vertical', 'crossline'].includes(activeTool)) {
+    if (ADVANCED_1PT_TOOLS.includes(activeTool) || activeTool === 'table') {
+      const newId = Date.now().toString(36);
       setDrawings((prev) => [
         ...prev,
         {
-          id: Date.now().toString(36),
+          id: newId,
           type: activeTool,
           p1: coords,
-          color: '#3b82f6',
+          time: coords.time,
+          price: coords.price,
+          color: activeTool === 'anchored_vwap' ? '#f59e0b' : activeTool === 'arrow_up' ? '#10b981' : activeTool === 'arrow_down' ? '#ef4444' : '#3b82f6',
+          ...(activeTool === 'table' ? { text: 'Critère | Statut\nTendance | Validée\nR:R | 1:3' } : {}),
         },
       ]);
+      setSelectedId(newId);
       if (!keepDrawing) onToolFinished?.();
       return;
     }
@@ -194,7 +201,7 @@ export default function ChartDrawingOverlay({
       const entry = coords.price || 1;
       const offset = entry * 0.004;
       const isLong = activeTool === 'long_position';
-      const tpVal = isLong ? entry + offset * 2 : entry - offset * 2;
+      const tpVal = isLong ? entry + offset * 3 : entry - offset * 3;
       const slVal = isLong ? entry - offset : entry + offset;
       const newId = Date.now().toString(36);
       setDrawings((prev) => [
@@ -406,10 +413,21 @@ export default function ChartDrawingOverlay({
       <svg
         ref={svgRef}
         onPointerDown={isDrawingActive ? handlePointerDown : undefined}
-        onPointerMove={isBrushing ? handlePointerMove : undefined}
+        onPointerMove={(e) => {
+          if (cursorMode === 'demonstration') {
+            const rect = svgRef.current?.getBoundingClientRect();
+            if (rect) setLaserPos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+          } else if (laserPos) {
+            setLaserPos(null);
+          }
+          if (isBrushing) handlePointerMove(e);
+        }}
+        onPointerLeave={() => { if (laserPos) setLaserPos(null); }}
         onPointerUp={isBrushing ? handlePointerUp : undefined}
         className={`absolute inset-0 z-20 h-full w-full ${
-          isDrawingActive ? 'pointer-events-auto cursor-crosshair' : 'pointer-events-none'
+          isDrawingActive || cursorMode === 'demonstration'
+            ? `pointer-events-auto ${cursorMode === 'arrow' ? 'cursor-default' : cursorMode === 'dot' || cursorMode === 'demonstration' ? 'cursor-none' : 'cursor-crosshair'}`
+            : 'pointer-events-none'
         }`}
       >
         {!hidden &&
@@ -884,6 +902,26 @@ export default function ChartDrawingOverlay({
             );
           }
 
+          const advNode = renderAdvancedDrawing({
+            d: d.type === 'anchored_vwap'
+              ? {
+                  ...d,
+                  _coordFn: (t, pr) => {
+                    if (!chartRef.current || !seriesRef.current) return null;
+                    const x = chartRef.current.timeScale().timeToCoordinate(t);
+                    const y = seriesRef.current.priceToCoordinate(pr);
+                    return x != null && y != null ? { x, y } : null;
+                  },
+                }
+              : d,
+            p1: s1,
+            p2: s2,
+            candles,
+            isSelected: selectedId === d.id,
+            onClick: (e) => handleDrawingClick(d, e),
+          });
+          if (advNode) return advNode;
+
           if (s1 && s2) {
             const lCol = d.color || '#2962ff';
             const lDash = d.lineStyle === 'dashed' ? '6,6' : d.lineStyle === 'dotted' ? '2,4' : 'none';
@@ -977,6 +1015,14 @@ export default function ChartDrawingOverlay({
 
           return null;
         })}
+
+      {/* Demonstration Laser Pointer */}
+      {cursorMode === 'demonstration' && laserPos && (
+        <g className="pointer-events-none">
+          <circle cx={laserPos.x} cy={laserPos.y} r={10} fill="rgba(239, 68, 68, 0.25)" />
+          <circle cx={laserPos.x} cy={laserPos.y} r={4.5} fill="#ef4444" stroke="#ffffff" strokeWidth={1.2} />
+        </g>
+      )}
 
       {/* Live brush preview */}
       {isBrushing && brushPoints.length > 1 && (

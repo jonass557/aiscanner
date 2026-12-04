@@ -32,10 +32,10 @@ ${
 ${customStrategy.trim()}
 """
 INSTRUCTIONS CONCERNING USER STRATEGY:
-1. Thoroughly apply and test the chart's visible structure against this exact strategy.
-2. In the "confluences" or "risks" arrays, explicitly assess if the setup respects or invalidates the user's strategy rules.
-3. Align the candidate setup, entry, and stop loss to fulfill the strategy rules whenever valid.`
-    : ''
+1. EXECUTE THIS STRATEGY TO THE LETTER without skipping ANY condition, indicator, session, or rule.
+2. In "confluences" and "risks", explicitly verify every single rule of the user's strategy (met vs violated).
+3. Enforce the user's specified R:R if present in the strategy, otherwise enforce a strict default Risk/Reward of 1:3 for candidateSetup.`
+    : '### RISK/REWARD REQUIREMENT:\nEnforce a strict default Risk/Reward ratio of 1:3 (takeProfit1 >= entry +/- 3 * risk).'
 }
 
 Apply institutional SMC/ICT + price-action reasoning and return this exact JSON shape:

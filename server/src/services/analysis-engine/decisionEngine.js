@@ -1,4 +1,5 @@
 import { scoreConfluences } from './confluenceRules.js';
+import { DEFAULT_RISK_REWARD, extractRiskRewardFromText } from '../strategyEnforcer.js';
 
 /**
  * Engine 3 — Decision.
@@ -21,10 +22,10 @@ import { scoreConfluences } from './confluenceRules.js';
 
 // Kept for backward compatibility / reference; no longer used to gate a verdict.
 export const MIN_CONFIDENCE = 70;
-export const MIN_RR = 1.5;
+export const MIN_RR = DEFAULT_RISK_REWARD;
 
-// Reward multiples (× risk) used when synthesizing targets.
-const RR_TARGETS = [1.5, 2.5, 4];
+// Default reward multiple 1:3 (and extensions 4.5, 6.0) used when synthesizing targets.
+const RR_TARGETS = [3, 4.5, 6];
 // Stop distance as a multiple of ATR when synthesizing a stop.
 const ATR_STOP_MULT = 1.5;
 // Fallback stop distance as a fraction of price when there is no live data.
@@ -119,7 +120,7 @@ const computeRR = (entry, stopLoss, tp1) => {
  * @param {Object} params.perception
  * @returns {Object} tradePlan
  */
-const buildTradePlan = ({ direction, setup, market, perception }) => {
+const buildTradePlan = ({ direction, setup, market, perception, targetRR = DEFAULT_RISK_REWARD }) => {
   const livePrice = market?.quote?.price ?? null;
   const isRealLive = market?.isRealData && livePrice != null;
   const candles = market?.candles || [];
@@ -153,20 +154,22 @@ const buildTradePlan = ({ direction, setup, market, perception }) => {
   const synthTp = (mult) =>
     entry != null && risk != null ? entry + sign * risk * mult : null;
 
-  let takeProfit1 = setup?.takeProfit1 ?? synthTp(RR_TARGETS[0]);
-  let takeProfit2 = setup?.takeProfit2 ?? synthTp(RR_TARGETS[1]);
-  let takeProfit3 = setup?.takeProfit3 ?? synthTp(RR_TARGETS[2]);
+  const effRR = Number(targetRR) || RR_TARGETS[0];
+  let takeProfit1 = setup?.takeProfit1 ?? synthTp(effRR);
+  let takeProfit2 = setup?.takeProfit2 ?? synthTp(effRR * 1.5);
+  let takeProfit3 = setup?.takeProfit3 ?? synthTp(effRR * 2);
 
-  // Sanity check: Ensure Take Profits are strictly directional relative to entry
-  if (entry != null) {
+  // Sanity check: Ensure Take Profits strictly respect direction AND user/default targetRR (1:3 default)
+  if (entry != null && risk != null && risk > 0) {
+    const minRewardDist = risk * effRR;
     if (direction === 'BUY') {
-      if (takeProfit1 == null || takeProfit1 <= entry) takeProfit1 = synthTp(RR_TARGETS[0]);
-      if (takeProfit2 == null || takeProfit2 <= takeProfit1) takeProfit2 = synthTp(RR_TARGETS[1]);
-      if (takeProfit3 == null || takeProfit3 <= takeProfit2) takeProfit3 = synthTp(RR_TARGETS[2]);
+      if (takeProfit1 == null || takeProfit1 < entry + minRewardDist * 0.98) takeProfit1 = synthTp(effRR);
+      if (takeProfit2 == null || takeProfit2 <= takeProfit1) takeProfit2 = synthTp(effRR * 1.5);
+      if (takeProfit3 == null || takeProfit3 <= takeProfit2) takeProfit3 = synthTp(effRR * 2);
     } else {
-      if (takeProfit1 == null || takeProfit1 >= entry) takeProfit1 = synthTp(RR_TARGETS[0]);
-      if (takeProfit2 == null || takeProfit2 >= takeProfit1) takeProfit2 = synthTp(RR_TARGETS[1]);
-      if (takeProfit3 == null || takeProfit3 >= takeProfit2) takeProfit3 = synthTp(RR_TARGETS[2]);
+      if (takeProfit1 == null || takeProfit1 > entry - minRewardDist * 0.98) takeProfit1 = synthTp(effRR);
+      if (takeProfit2 == null || takeProfit2 >= takeProfit1) takeProfit2 = synthTp(effRR * 1.5);
+      if (takeProfit3 == null || takeProfit3 >= takeProfit2) takeProfit3 = synthTp(effRR * 2);
     }
   }
 
@@ -197,8 +200,9 @@ const buildTradePlan = ({ direction, setup, market, perception }) => {
  * @returns {{ decision: 'BUY'|'SELL', confidenceScore: number, confidenceLabel: string,
  *            tradePlan: Object, confluenceBreakdown: Array, riskZones: Array }}
  */
-export const decide = ({ reading, perception, market = null }) => {
+export const decide = ({ reading, perception, market = null, customStrategy = '', minRiskReward = null }) => {
   const setup = reading?.candidateSetup || null;
+  const targetRR = extractRiskRewardFromText(customStrategy) || Number(minRiskReward) || DEFAULT_RISK_REWARD;
 
   // 1. Force a direction. Priority: model setup → technical bias → live price
   //    action → last resort BUY (the scanner must always take a side).
@@ -215,8 +219,8 @@ export const decide = ({ reading, perception, market = null }) => {
   const confidenceScore = Math.min(100, Math.max(0, score));
   const confidenceLabel = confidenceLabelFor(confidenceScore);
 
-  // 3. Always-complete trade plan, anchored on the live price when available.
-  const tradePlan = buildTradePlan({ direction, setup, market, perception });
+  // 3. Always-complete trade plan, anchored on the live price when available (1:3 default or user R:R).
+  const tradePlan = buildTradePlan({ direction, setup, market, perception, targetRR });
   tradePlan.estimatedProbability = confidenceScore;
 
   const negatives = matched.filter((m) => m.weight < 0);

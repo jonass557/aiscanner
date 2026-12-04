@@ -37,15 +37,26 @@ export default function AnnotatedChart({ imageUrl, annotations = [], symbol = 'c
   const imgRef = useRef(null);
   const [dims, setDims] = useState({ w: 0, h: 0 });
 
+  // When signal lines exist (entry / stopLoss / takeProfit), show ONLY those 3 signal elements
+  const signalLayerIds = ['entry', 'stopLoss', 'takeProfit'];
+  const hasSignalLayers = useMemo(
+    () => annotations.some((a) => signalLayerIds.includes(a?.layer)),
+    [annotations]
+  );
+  const filteredAnnotations = useMemo(
+    () => (hasSignalLayers ? annotations.filter((a) => signalLayerIds.includes(a?.layer)) : annotations),
+    [annotations, hasSignalLayers]
+  );
+
   // Which layers are present, in a stable order, and their color (first seen).
   const layers = useMemo(() => {
     const map = new Map();
-    for (const a of annotations) {
+    for (const a of filteredAnnotations) {
       if (!a?.layer) continue;
       if (!map.has(a.layer)) map.set(a.layer, a.color || '#888888');
     }
     return [...map.entries()].map(([id, color]) => ({ id, color, label: LAYER_LABELS[id] || id }));
-  }, [annotations]);
+  }, [filteredAnnotations]);
 
   const [enabled, setEnabled] = useState({}); // layerId -> bool
   // Default every present layer to visible when the annotation set changes.
@@ -68,7 +79,7 @@ export default function AnnotatedChart({ imageUrl, annotations = [], symbol = 'c
     return () => ro.disconnect();
   }, [imageUrl]);
 
-  const visible = annotations.filter((a) => enabled[a.layer]);
+  const visible = filteredAnnotations.filter((a) => enabled[a.layer]);
   const { w, h } = dims;
 
   const toggle = (id) => setEnabled((e) => ({ ...e, [id]: !e[id] }));
@@ -123,7 +134,7 @@ export default function AnnotatedChart({ imageUrl, annotations = [], symbol = 'c
             <ul className="space-y-1.5">
               {layers.map((l) => {
                 const on = enabled[l.id];
-                const count = annotations.filter((a) => a.layer === l.id).length;
+                const count = filteredAnnotations.filter((a) => a.layer === l.id).length;
                 return (
                   <li key={l.id}>
                     <button

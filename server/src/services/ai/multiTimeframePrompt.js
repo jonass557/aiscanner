@@ -34,9 +34,9 @@ ${
 ${customStrategy.trim()}
 """
 INSTRUCTIONS CONCERNING USER STRATEGY:
-1. Cross-examine this multi-timeframe sequence against the user's specific strategy rules.
+1. EXECUTE THIS STRATEGY TO THE LETTER without letting any rule pass unverified across timeframes.
 2. In the "reasoning" and per-timeframe reads, verify if the strategy conditions are fulfilled.
-3. Factor this strategy into the final recommendation and risk evaluation.\n\n`
+3. Enforce the strategy's custom R:R ratio (or default 1:3 if none specified).\n\n`
     : ''
 }## STEP 1 — PER-TIMEFRAME ANALYSIS
 For EACH timeframe provided, determine:

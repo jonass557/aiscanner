@@ -172,7 +172,7 @@ const userSchema = new mongoose.Schema(
       opportunityEmailAlerts: { type: Boolean, default: true }, // receive high-probability setups by email when active
       minOpportunityConfidence: { type: Number, min: 70, max: 100, default: 80 }, // filter for email dispatch
       riskPercent: { type: Number, min: 0.1, max: 100, default: 1 },
-      minRiskReward: { type: Number, min: 0.5, max: 20, default: 2 }, // e.g. 3 → require 1:3
+      minRiskReward: { type: Number, min: 0.5, max: 20, default: 3 }, // e.g. 3 → require 1:3 by default
       favoriteMarkets: { type: [String], default: [] }, // ['forex','crypto',...] or symbols
       favoriteTimeframes: { type: [String], default: [] }, // ['H1','H4']
       language: { type: String, enum: ['fr', 'en'], default: 'fr' },

@@ -59,9 +59,9 @@ const tradingDelegateConfigSchema = new mongoose.Schema(
       },
       tradingPlan: {
         type: String,
-        default: 'Risque maîtrisé de 1% max par position. Sécurisation à BE après TP1 (1:1.5) et prise de profit finale à TP2 (1:2.5).',
+        default: 'Risque maîtrisé de 1% max par position. Prise de profit ciblée par défaut avec un Ratio Risque/Rendement minimum de 1:3.',
       },
-      riskRules: { type: String, default: 'Risque max 1% par trade, ratio R:R mini 1:2' },
+      riskRules: { type: String, default: 'Risque max 1% par trade, ratio R:R minimum 1:3' },
     },
     // Whether user confirmed and validated their configuration
     isConfigured: {
@@ -82,12 +82,12 @@ const tradingDelegateConfigSchema = new mongoose.Schema(
       max: 95,
       default: 75,
     },
-    // Minimum Risk / Reward ratio (e.g. 2.0 = 1:2)
+    // Minimum Risk / Reward ratio (default 3.0 = 1:3)
     minRiskReward: {
       type: Number,
-      min: 1.0,
-      max: 10.0,
-      default: 2.0,
+      min: 0.5,
+      max: 20.0,
+      default: 3.0,
     },
     // Risk tolerance bound (checked against AI Capital Manager)
     maxRiskPerTradePercent: {

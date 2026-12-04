@@ -52,6 +52,7 @@ import {
   MoveDiagonal,
   Layers,
   Star,
+  Heart,
 } from 'lucide-react';
 import {
   TV_CURSOR_TOOLS,
@@ -74,6 +75,10 @@ export default function TradingViewLeftSidebar({
   onSelectEmojiOrSticker,
   magnetMode = 'off', // 'off' | 'weak' | 'strong'
   onChangeMagnetMode,
+  snapToIndicators = false,
+  onToggleSnapToIndicators,
+  longPressTooltip = true,
+  onToggleLongPressTooltip,
   keepDrawing = false,
   onToggleKeepDrawing,
   lockState = { drawings: false, indicators: false },
@@ -91,7 +96,8 @@ export default function TradingViewLeftSidebar({
   topSlot = null,
 }) {
   const [openFlyout, setOpenFlyout] = useState(null); // 'cursor'|'lines'|'fib'|'patterns'|'forecast'|'brush'|'text'|'emoji'|'magnet'|'lock'|'hide'|'remove'
-  const [longPressTooltip, setLongPressTooltip] = useState(true);
+  const [localLongPressTooltip, setLocalLongPressTooltip] = useState(longPressTooltip);
+  const effectiveLongPressTooltip = onToggleLongPressTooltip ? longPressTooltip : localLongPressTooltip;
   const [emojiTab, setEmojiTab] = useState('emojis'); // 'emojis' | 'stickers' | 'icons'
   const [emojiCat, setEmojiCat] = useState('smiles');
   const [iconCat, setIconCat] = useState('recent');
@@ -352,14 +358,17 @@ export default function TradingViewLeftSidebar({
               <span>Values tooltip on long press</span>
               <button
                 type="button"
-                onClick={() => setLongPressTooltip((v) => !v)}
+                onClick={() => {
+                  if (onToggleLongPressTooltip) onToggleLongPressTooltip();
+                  else setLocalLongPressTooltip((v) => !v);
+                }}
                 className={`h-4 w-7 rounded-full p-0.5 transition ${
-                  longPressTooltip ? 'bg-emerald-500' : 'bg-slate-700'
+                  effectiveLongPressTooltip ? 'bg-emerald-500' : 'bg-slate-700'
                 }`}
               >
                 <div
                   className={`h-3 w-3 rounded-full bg-white transition ${
-                    longPressTooltip ? 'translate-x-3' : 'translate-x-0'
+                    effectiveLongPressTooltip ? 'translate-x-3' : 'translate-x-0'
                   }`}
                 />
               </button>
@@ -376,7 +385,11 @@ export default function TradingViewLeftSidebar({
           className={railBtnClass(isToolInGroup(TV_LINE_TOOLS) || openFlyout === 'lines')}
           title="Trendline, Ray, Channels, Pitchfork"
         >
-          <TrendingUp className="h-4 w-4" />
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <line x1="6.5" y1="17.5" x2="17.5" y2="6.5" />
+            <circle cx="5" cy="19" r="2" />
+            <circle cx="19" cy="5" r="2" />
+          </svg>
           <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
         </button>
         {openFlyout === 'lines' && (
@@ -394,7 +407,14 @@ export default function TradingViewLeftSidebar({
           className={railBtnClass(isToolInGroup(TV_FIB_GANN_TOOLS) || openFlyout === 'fib')}
           title="Fibonacci & Gann Tools"
         >
-          <AlignJustify className="h-4 w-4" />
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
+            <line x1="4" y1="5" x2="17" y2="5" />
+            <circle cx="19" cy="5" r="1.8" />
+            <line x1="4" y1="9.5" x2="20" y2="9.5" />
+            <line x1="4" y1="14" x2="20" y2="14" />
+            <circle cx="5" cy="18.5" r="1.8" />
+            <line x1="7" y1="18.5" x2="20" y2="18.5" />
+          </svg>
           <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
         </button>
         {openFlyout === 'fib' && (
@@ -410,9 +430,19 @@ export default function TradingViewLeftSidebar({
           type="button"
           onClick={() => setOpenFlyout(openFlyout === 'patterns' ? null : 'patterns')}
           className={railBtnClass(isToolInGroup(TV_PATTERN_TOOLS) || openFlyout === 'patterns')}
-          title="Chart Patterns, Elliott Waves, Cycles"
+          title="XABCD Pattern, Elliott Waves, Cycles"
         >
-          <Share2 className="h-4 w-4" />
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+            <polyline points="4,18 9,7 13,12 17,8 20,17" />
+            <line x1="4" y1="18" x2="13" y2="12" />
+            <line x1="13" y1="12" x2="20" y2="17" />
+            <line x1="9" y1="7" x2="17" y2="8" />
+            <circle cx="4" cy="18" r="1.6" fill="currentColor" />
+            <circle cx="9" cy="7" r="1.6" fill="currentColor" />
+            <circle cx="13" cy="12" r="1.6" fill="currentColor" />
+            <circle cx="17" cy="8" r="1.6" fill="currentColor" />
+            <circle cx="20" cy="17" r="1.6" fill="currentColor" />
+          </svg>
           <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
         </button>
         {openFlyout === 'patterns' && (
@@ -428,9 +458,16 @@ export default function TradingViewLeftSidebar({
           type="button"
           onClick={() => setOpenFlyout(openFlyout === 'forecast' ? null : 'forecast')}
           className={railBtnClass(isToolInGroup(TV_FORECAST_TOOLS) || openFlyout === 'forecast')}
-          title="Long/Short Position, Forecasting, Volume Profile, Measurers"
+          title="Long Position, Forecasting, Volume Profile, Measurers"
         >
-          <SlidersHorizontal className="h-4 w-4" />
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="5" cy="6.5" r="1.7" />
+            <line x1="6.8" y1="6.5" x2="20" y2="6.5" />
+            <line x1="5" y1="12" x2="19" y2="12" />
+            <polyline points="11,7.5 11,11.2 14,11.2" strokeWidth="1.5" />
+            <circle cx="5" cy="17.5" r="1.7" />
+            <line x1="6.8" y1="17.5" x2="20" y2="17.5" />
+          </svg>
           <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
         </button>
         {openFlyout === 'forecast' && (
@@ -440,15 +477,24 @@ export default function TradingViewLeftSidebar({
         )}
       </div>
 
-      {/* 6. BRUSH / ARROWS / SHAPES */}
+      {/* 6. RECTANGLE / BRUSHES / ARROWS / SHAPES */}
       <div className="relative flex items-center">
         <button
           type="button"
           onClick={() => setOpenFlyout(openFlyout === 'brush' ? null : 'brush')}
           className={railBtnClass(isToolInGroup(TV_BRUSH_SHAPE_TOOLS) || openFlyout === 'brush')}
-          title="Brush, Highlighter, Arrows, Shapes"
+          title="Rectangle, Brushes, Arrows, Shapes"
         >
-          <Paintbrush className="h-4 w-4" />
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+            <line x1="7.5" y1="6" x2="16.5" y2="6" />
+            <line x1="7.5" y1="18" x2="16.5" y2="18" />
+            <line x1="6" y1="7.5" x2="6" y2="16.5" />
+            <line x1="18" y1="7.5" x2="18" y2="16.5" />
+            <circle cx="6" cy="6" r="1.7" />
+            <circle cx="18" cy="6" r="1.7" />
+            <circle cx="6" cy="18" r="1.7" />
+            <circle cx="18" cy="18" r="1.7" />
+          </svg>
           <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
         </button>
         {openFlyout === 'brush' && (
@@ -466,7 +512,7 @@ export default function TradingViewLeftSidebar({
           className={railBtnClass(isToolInGroup(TV_TEXT_TOOLS) || openFlyout === 'text')}
           title="Text, Notes, Callout, Pin, Flag"
         >
-          <Type className="h-4 w-4" />
+          <span className="font-serif text-[17px] leading-none font-normal">T</span>
           <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
         </button>
         {openFlyout === 'text' && (
@@ -482,9 +528,13 @@ export default function TradingViewLeftSidebar({
           type="button"
           onClick={() => setOpenFlyout(openFlyout === 'emoji' ? null : 'emoji')}
           className={railBtnClass(activeTool === 'sticker' || openFlyout === 'emoji')}
-          title="Emojis, Stickers & Icons"
+          title="Icons, Emojis & Stickers"
         >
-          <Smile className="h-4 w-4" />
+          {emojiTab === 'stickers' ? (
+            <StickyNote className="h-4 w-4" />
+          ) : (
+            <Heart className="h-4 w-4" />
+          )}
           <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
         </button>
         {openFlyout === 'emoji' && (
@@ -643,14 +693,18 @@ export default function TradingViewLeftSidebar({
         className={railBtnClass(activeTool === 'ai_range')}
         title="AI Range"
       >
-        <Sparkles className="h-4 w-4 text-indigo-400" />
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+          <line x1="4" y1="5" x2="4" y2="19" />
+          <line x1="20" y1="5" x2="20" y2="19" />
+          <path d="M12 7l1.5 3.5L17 12l-3.5 1.5L12 17l-1.5-3.5L7 12l3.5-1.5Z" />
+        </svg>
       </button>
 
       {/* 10. MEASURE */}
       <button
         type="button"
         onClick={() => onSelectTool?.('measure', 'Measure')}
-        className={railBtnClass(activeTool === 'measure')}
+        className={railBtnClass(activeTool === 'measure' || activeTool === 'ruler')}
         title="Measure (Prix / Pips / Temps)"
       >
         <Ruler className="h-4 w-4" />
@@ -668,41 +722,60 @@ export default function TradingViewLeftSidebar({
 
       <div className="my-1 h-[1px] w-7 bg-[#1e2b4e]" />
 
-      {/* 12. MAGNETS */}
+      {/* 12. MAGNET MODE SNAPS */}
       <div className="relative flex items-center">
         <button
           type="button"
           onClick={() => setOpenFlyout(openFlyout === 'magnet' ? null : 'magnet')}
           className={railBtnClass(magnetMode !== 'off' || openFlyout === 'magnet')}
-          title={`Magnet (${magnetMode})`}
+          title={`Magnet mode snaps (${magnetMode})`}
         >
-          <Magnet className="h-4 w-4" />
+          <Magnet className={`h-4 w-4 ${magnetMode === 'strong' ? 'text-indigo-400' : ''}`} />
           <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
         </button>
         {openFlyout === 'magnet' && (
-          <div className="absolute left-full top-0 ml-1.5 w-44 rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl text-xs z-50">
+          <div className="absolute left-full top-0 ml-1.5 w-52 rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl text-xs z-50">
             {[
-              { id: 'weak', label: 'Weak magnet' },
-              { id: 'strong', label: 'Strong magnet' },
-              { id: 'off', label: 'Magnet Off' },
+              { id: 'weak', label: 'Weak magnet', strong: false },
+              { id: 'strong', label: 'Strong magnet', strong: true },
             ].map((m) => (
               <button
                 key={m.id}
                 type="button"
                 onClick={() => {
-                  onChangeMagnetMode?.(m.id);
+                  onChangeMagnetMode?.(magnetMode === m.id ? 'off' : m.id);
                   setOpenFlyout(null);
                 }}
-                className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 ${
+                className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 ${
                   magnetMode === m.id
                     ? 'bg-white text-slate-900 font-bold'
                     : 'text-slate-200 hover:bg-[#182342]'
                 }`}
               >
-                <span>{m.label}</span>
+                <span className="flex items-center gap-2">
+                  <Magnet className={`h-3.5 w-3.5 ${m.strong ? 'text-indigo-500' : ''}`} />
+                  <span>{m.label}</span>
+                </span>
                 {magnetMode === m.id && <Check className="h-3.5 w-3.5" />}
               </button>
             ))}
+            <div className="my-1 border-t border-[#1e2b4e]" />
+            <div className="flex items-center justify-between px-2.5 py-2 text-slate-300">
+              <span>Snap to indicators</span>
+              <button
+                type="button"
+                onClick={() => onToggleSnapToIndicators?.()}
+                className={`h-4 w-7 rounded-full p-0.5 transition ${
+                  snapToIndicators ? 'bg-emerald-500' : 'bg-slate-600'
+                }`}
+              >
+                <div
+                  className={`h-3 w-3 rounded-full bg-white transition ${
+                    snapToIndicators ? 'translate-x-3' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
           </div>
         )}
       </div>
@@ -714,7 +787,11 @@ export default function TradingViewLeftSidebar({
         className={railBtnClass(keepDrawing)}
         title="Stay in Drawing Mode (Keep drawing)"
       >
-        <PenTool className="h-4 w-4" />
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M13.5 4.5l3 3-9 9H4.5v-3l9-9Z" />
+          <rect x="13" y="13" width="6.5" height="6" rx="1.2" />
+          <path d="M14.7 13v-1.5a1.5 1.5 0 0 1 3 0V13" />
+        </svg>
       </button>
 
       {/* 14. LOCK DRAWINGS AND INDICATORS */}
@@ -725,7 +802,7 @@ export default function TradingViewLeftSidebar({
           className={railBtnClass(
             lockState.drawings || lockState.indicators || openFlyout === 'lock'
           )}
-          title="Lock Drawings & Indicators"
+          title="Lock drawings and indicators"
         >
           {lockState.drawings || lockState.indicators ? (
             <Lock className="h-4 w-4 text-amber-400" />
@@ -735,13 +812,13 @@ export default function TradingViewLeftSidebar({
           <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
         </button>
         {openFlyout === 'lock' && (
-          <div className="absolute left-full top-0 ml-1.5 w-48 rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl text-xs z-50">
+          <div className="absolute left-full top-0 ml-1.5 w-56 rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl text-xs z-50">
             <button
               type="button"
               onClick={() =>
                 onChangeLockState?.({ ...lockState, drawings: !lockState.drawings })
               }
-              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-slate-200 hover:bg-[#182342]"
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-slate-200 hover:bg-[#182342]"
             >
               <span>Lock drawings</span>
               {lockState.drawings && <Check className="h-3.5 w-3.5 text-emerald-400" />}
@@ -751,7 +828,7 @@ export default function TradingViewLeftSidebar({
               onClick={() =>
                 onChangeLockState?.({ ...lockState, indicators: !lockState.indicators })
               }
-              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-slate-200 hover:bg-[#182342]"
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-slate-200 hover:bg-[#182342]"
             >
               <span>Lock indicators</span>
               {lockState.indicators && <Check className="h-3.5 w-3.5 text-emerald-400" />}
@@ -763,7 +840,7 @@ export default function TradingViewLeftSidebar({
                 onChangeLockState?.({ drawings: allLocked, indicators: allLocked });
                 setOpenFlyout(null);
               }}
-              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-slate-200 hover:bg-[#182342]"
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-slate-200 hover:bg-[#182342]"
             >
               <span>Lock all</span>
               {lockState.drawings && lockState.indicators && (
@@ -774,7 +851,7 @@ export default function TradingViewLeftSidebar({
         )}
       </div>
 
-      {/* 15. HIDE ALL DRAWING */}
+      {/* 15. HIDE ALL DRAWINGS */}
       <div className="relative flex items-center">
         <button
           type="button"
@@ -785,12 +862,16 @@ export default function TradingViewLeftSidebar({
               hideState.positions ||
               openFlyout === 'hide'
           )}
-          title="Hide Drawings, Indicators, Positions"
+          title="Hide drawings, indicators, positions and orders"
         >
-          {hideState.drawings || hideState.indicators ? (
+          {hideState.drawings || hideState.indicators || hideState.positions ? (
             <EyeOff className="h-4 w-4 text-amber-400" />
           ) : (
-            <Eye className="h-4 w-4" />
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M2 11s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6Z" />
+              <circle cx="12" cy="11" r="2.5" />
+              <path d="M16 19l4-4" strokeWidth="1.6" />
+            </svg>
           )}
           <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
         </button>

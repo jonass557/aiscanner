@@ -48,7 +48,7 @@ const buildExplainReply = (action, analysis) => {
     case 'explain_take_profit':
       return `Take Profit 1 à ${tp.takeProfit1 || 'non défini'}, Take Profit 2 à ${tp.takeProfit2 || 'non défini'}. Ces cibles correspondent à des zones de liquidité visibles sur le graphique.`;
     case 'explain_rr':
-      return `Le ratio risque/rendement est ${tp.riskRewardRatio || 'indisponible'}. ${tp.riskRewardRatio && tp.riskRewardRatio.replace('1:', '') > 2 ? 'C\'est favorable, au-dessus du seuil de 1:2.' : 'Visez au moins 1:2 avant de prendre ce trade.'}`;
+      return `Le ratio risque/rendement est ${tp.riskRewardRatio || 'indisponible'}. ${tp.riskRewardRatio && parseFloat(String(tp.riskRewardRatio).replace('1:', '')) >= 3 ? 'C\'est favorable, conforme à l\'objectif par défaut de 1:3.' : 'Visez au moins 1:3 avant de prendre ce trade.'}`;
     case 'explain_confidence':
       return `Score de confiance : ${analysis.confidenceScore}%. Ce score est basé sur ${(rep.confluences || []).length} confluences techniques détectées.`;
     case 'explain_why_buy':
