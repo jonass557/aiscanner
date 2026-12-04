@@ -1,5 +1,6 @@
 import { useState, useRef } from 'react';
 import toast from 'react-hot-toast';
+import TradingViewDrawingToolbar, { isDrawingVisibleOnTimeframe } from './TradingViewDrawingToolbar.jsx';
 
 /**
  * Interactive SVG drawing overlay for LiveChart (supports all TradingView sidebar tools:
@@ -9,6 +10,8 @@ export default function ChartDrawingOverlay({
   chartRef,
   seriesRef,
   candles = [],
+  symbol = 'EURUSD',
+  timeframe = '1h',
   activeTool = 'none',
   cursorMode = 'cross',
   pendingSticker = null,
@@ -24,6 +27,19 @@ export default function ChartDrawingOverlay({
   const [pendingPt, setPendingPt] = useState(null);
   const [brushPoints, setBrushPoints] = useState([]);
   const [isBrushing, setIsBrushing] = useState(false);
+  const [selectedId, setSelectedId] = useState(null);
+  const [draftStyle, setDraftStyle] = useState({
+    id: '__draft__',
+    type: 'fibonacci',
+    color: '#2962ff',
+    lineWidth: 2,
+    lineStyle: 'solid',
+    fillOpacity: 0.2,
+    lineOpacity: 1,
+    fibLevels: [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1],
+  });
+
+  const selectedDrawing = drawings.find((d) => d.id === selectedId) || null;
 
   const isDrawingActive =
     activeTool !== 'none' || cursorMode === 'eraser' || Boolean(pendingSticker);
@@ -186,16 +202,23 @@ export default function ChartDrawingOverlay({
     if (!pendingPt) {
       setPendingPt(coords);
     } else {
+      const newId = Date.now().toString(36);
       setDrawings((prev) => [
         ...prev,
         {
-          id: Date.now().toString(36),
+          id: newId,
           type: activeTool,
           p1: pendingPt,
           p2: coords,
-          color: activeTool === 'fibonacci' ? '#2962ff' : '#3b82f6',
+          color: draftStyle.color || (activeTool === 'fibonacci' ? '#2962ff' : '#3b82f6'),
+          lineWidth: draftStyle.lineWidth || 2,
+          lineStyle: draftStyle.lineStyle || 'solid',
+          fillOpacity: draftStyle.fillOpacity ?? 0.2,
+          lineOpacity: draftStyle.lineOpacity ?? 1,
+          fibLevels: draftStyle.fibLevels || [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1],
         },
       ]);
+      setSelectedId(newId);
       setPendingPt(null);
       if (!keepDrawing) onToolFinished?.();
     }
@@ -227,25 +250,55 @@ export default function ChartDrawingOverlay({
     if (!keepDrawing) onToolFinished?.();
   };
 
-  const handleRemoveDrawing = (id, e) => {
-    if (cursorMode === 'eraser' && !locked) {
-      e.stopPropagation();
-      setDrawings((prev) => prev.filter((d) => d.id !== id));
+  const handleDrawingClick = (d, e) => {
+    e.stopPropagation();
+    if (cursorMode === 'eraser' && !locked && !d.locked) {
+      setDrawings((prev) => prev.filter((item) => item.id !== d.id));
+      if (selectedId === d.id) setSelectedId(null);
+      return;
     }
+    setSelectedId(d.id);
   };
 
   return (
-    <svg
-      ref={svgRef}
-      onPointerDown={isDrawingActive ? handlePointerDown : undefined}
-      onPointerMove={isBrushing ? handlePointerMove : undefined}
-      onPointerUp={isBrushing ? handlePointerUp : undefined}
-      className={`absolute inset-0 z-20 h-full w-full ${
-        isDrawingActive ? 'pointer-events-auto cursor-crosshair' : 'pointer-events-none'
-      }`}
-    >
-      {!hidden &&
-        drawings.map((d) => {
+    <>
+      {(selectedDrawing || activeTool !== 'none') && (
+        <TradingViewDrawingToolbar
+          drawing={selectedDrawing || { ...draftStyle, type: activeTool }}
+          symbol={symbol}
+          timeframe={timeframe}
+          positionStyle={{ top: '52px', left: '50%', transform: 'translateX(-50%)' }}
+          onUpdateDrawing={(id, patch) => {
+            if (id === '__draft__') setDraftStyle((prev) => ({ ...prev, ...patch }));
+            else setDrawings((prev) => prev.map((d) => (d.id === id ? { ...d, ...patch } : d)));
+          }}
+          onDeleteDrawing={(id) => {
+            if (id === '__draft__') onToolFinished?.();
+            else {
+              setDrawings((prev) => prev.filter((d) => d.id !== id));
+              if (selectedId === id) setSelectedId(null);
+            }
+          }}
+          onCloneDrawing={(d) => {
+            const c = { ...JSON.parse(JSON.stringify(d)), id: Date.now().toString(36) };
+            setDrawings((prev) => [...prev, c]);
+            setSelectedId(c.id);
+          }}
+          onCopyDrawing={() => toast.success('Copié')}
+          onCreateAlert={() => toast.success('Alerte enregistrée')}
+        />
+      )}
+      <svg
+        ref={svgRef}
+        onPointerDown={isDrawingActive ? handlePointerDown : undefined}
+        onPointerMove={isBrushing ? handlePointerMove : undefined}
+        onPointerUp={isBrushing ? handlePointerUp : undefined}
+        className={`absolute inset-0 z-20 h-full w-full ${
+          isDrawingActive ? 'pointer-events-auto cursor-crosshair' : 'pointer-events-none'
+        }`}
+      >
+        {!hidden &&
+          drawings.filter((d) => isDrawingVisibleOnTimeframe(d, timeframe)).map((d) => {
           const s1 = toScreen(d.p1);
           const s2 = toScreen(d.p2);
 
@@ -260,8 +313,8 @@ export default function ChartDrawingOverlay({
                 strokeWidth={d.type === 'highlighter' ? 12 : 2.5}
                 strokeLinecap="round"
                 strokeLinejoin="round"
-                className={cursorMode === 'eraser' ? 'pointer-events-auto cursor-pointer' : ''}
-                onClick={(e) => handleRemoveDrawing(d.id, e)}
+                className="pointer-events-auto cursor-pointer"
+                onClick={(e) => handleDrawingClick(d, e)}
               />
             );
           }
@@ -275,8 +328,8 @@ export default function ChartDrawingOverlay({
                 fontSize="24"
                 textAnchor="middle"
                 dominantBaseline="central"
-                className={cursorMode === 'eraser' ? 'pointer-events-auto cursor-pointer' : ''}
-                onClick={(e) => handleRemoveDrawing(d.id, e)}
+                className="pointer-events-auto cursor-pointer"
+                onClick={(e) => handleDrawingClick(d, e)}
               >
                 {d.text}
               </text>
@@ -287,8 +340,8 @@ export default function ChartDrawingOverlay({
             return (
               <g
                 key={d.id}
-                className={cursorMode === 'eraser' ? 'pointer-events-auto cursor-pointer' : ''}
-                onClick={(e) => handleRemoveDrawing(d.id, e)}
+                className="pointer-events-auto cursor-pointer"
+                onClick={(e) => handleDrawingClick(d, e)}
               >
                 <rect
                   x={s1.x - 4}
@@ -317,8 +370,8 @@ export default function ChartDrawingOverlay({
                 y2={s1.y}
                 stroke={d.color || '#3b82f6'}
                 strokeWidth={2}
-                className={cursorMode === 'eraser' ? 'pointer-events-auto cursor-pointer' : ''}
-                onClick={(e) => handleRemoveDrawing(d.id, e)}
+                className="pointer-events-auto cursor-pointer"
+                onClick={(e) => handleDrawingClick(d, e)}
               />
             );
           }
@@ -333,8 +386,8 @@ export default function ChartDrawingOverlay({
                 y2="100%"
                 stroke={d.color || '#3b82f6'}
                 strokeWidth={2}
-                className={cursorMode === 'eraser' ? 'pointer-events-auto cursor-pointer' : ''}
-                onClick={(e) => handleRemoveDrawing(d.id, e)}
+                className="pointer-events-auto cursor-pointer"
+                onClick={(e) => handleDrawingClick(d, e)}
               />
             );
           }
@@ -343,8 +396,8 @@ export default function ChartDrawingOverlay({
             return (
               <g
                 key={d.id}
-                className={cursorMode === 'eraser' ? 'pointer-events-auto cursor-pointer' : ''}
-                onClick={(e) => handleRemoveDrawing(d.id, e)}
+                className="pointer-events-auto cursor-pointer"
+                onClick={(e) => handleDrawingClick(d, e)}
               >
                 <line x1={0} y1={s1.y} x2="100%" y2={s1.y} stroke="#3b82f6" strokeWidth={1.5} />
                 <line x1={s1.x} y1={0} x2={s1.x} y2="100%" stroke="#3b82f6" strokeWidth={1.5} />
@@ -363,8 +416,8 @@ export default function ChartDrawingOverlay({
                 fill="rgba(99, 102, 241, 0.16)"
                 stroke="#6366f1"
                 strokeWidth={1.5}
-                className={cursorMode === 'eraser' ? 'pointer-events-auto cursor-pointer' : ''}
-                onClick={(e) => handleRemoveDrawing(d.id, e)}
+                className="pointer-events-auto cursor-pointer"
+                onClick={(e) => handleDrawingClick(d, e)}
               />
             );
           }
@@ -382,28 +435,42 @@ export default function ChartDrawingOverlay({
                 fill="rgba(59, 130, 246, 0.12)"
                 stroke="#3b82f6"
                 strokeWidth={1.5}
-                className={cursorMode === 'eraser' ? 'pointer-events-auto cursor-pointer' : ''}
-                onClick={(e) => handleRemoveDrawing(d.id, e)}
+                className="pointer-events-auto cursor-pointer"
+                onClick={(e) => handleDrawingClick(d, e)}
               />
             );
           }
 
           if (d.type === 'fibonacci' && s1 && s2) {
-            const levels = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
+            const levels = d.fibLevels || [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1];
             const xMin = Math.min(s1.x, s2.x);
-            const xMax = Math.max(s1.x, s2.x);
+            const xMax = Math.max(s1.x, s2.x) + (d.extendRight ? 200 : 0);
+            const col = d.color || '#2962ff';
+            const dash = d.lineStyle === 'dashed' ? '6,6' : d.lineStyle === 'dotted' ? '2,4' : 'none';
             return (
               <g
                 key={d.id}
-                className={cursorMode === 'eraser' ? 'pointer-events-auto cursor-pointer' : ''}
-                onClick={(e) => handleRemoveDrawing(d.id, e)}
+                opacity={d.lineOpacity ?? 1}
+                className="pointer-events-auto cursor-pointer"
+                onClick={(e) => handleDrawingClick(d, e)}
               >
+                {d.fillColor && (
+                  <rect
+                    x={xMin}
+                    y={Math.min(s1.y, s2.y)}
+                    width={Math.max(20, xMax - xMin)}
+                    height={Math.max(10, Math.abs(s2.y - s1.y))}
+                    fill={d.fillColor}
+                    fillOpacity={d.fillOpacity ?? 0.16}
+                  />
+                )}
                 {levels.map((lvl) => {
-                  const y = s1.y + (s2.y - s1.y) * lvl;
+                  const effLvl = d.reverse ? 1 - lvl : lvl;
+                  const y = s1.y + (s2.y - s1.y) * effLvl;
                   return (
                     <g key={lvl}>
-                      <line x1={xMin} y1={y} x2={xMax} y2={y} stroke="#2962ff" strokeWidth={1.2} />
-                      <text x={xMin + 4} y={y - 3} fill="#93c5fd" fontSize="9">
+                      <line x1={xMin} y1={y} x2={xMax} y2={y} stroke={col} strokeWidth={d.lineWidth || 1.5} strokeDasharray={dash} />
+                      <text x={xMin + 4} y={y - 3} fill={col} fontSize="10" fontWeight="bold">
                         {lvl}
                       </text>
                     </g>
@@ -423,8 +490,8 @@ export default function ChartDrawingOverlay({
             return (
               <g
                 key={d.id}
-                className={cursorMode === 'eraser' ? 'pointer-events-auto cursor-pointer' : ''}
-                onClick={(e) => handleRemoveDrawing(d.id, e)}
+                className="pointer-events-auto cursor-pointer"
+                onClick={(e) => handleDrawingClick(d, e)}
               >
                 <rect
                   x={s1.x}
@@ -450,8 +517,8 @@ export default function ChartDrawingOverlay({
             return (
               <g
                 key={d.id}
-                className={cursorMode === 'eraser' ? 'pointer-events-auto cursor-pointer' : ''}
-                onClick={(e) => handleRemoveDrawing(d.id, e)}
+                className="pointer-events-auto cursor-pointer"
+                onClick={(e) => handleDrawingClick(d, e)}
               >
                 <line
                   x1={s1.x}
@@ -482,6 +549,7 @@ export default function ChartDrawingOverlay({
           strokeWidth={activeTool === 'highlighter' ? 12 : 2.5}
         />
       )}
-    </svg>
+      </svg>
+    </>
   );
 }

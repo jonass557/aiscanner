@@ -861,9 +861,11 @@ export default function LiveChart({
               onBuy={() => toast.success(`Ordre BUY ${activeSymbol} @ ${lastBar?.close}`)}
             />
             <ChartDrawingOverlay
-            chartRef={chartRef}
-            seriesRef={seriesRef}
-            candles={candles}
+              chartRef={chartRef}
+              seriesRef={seriesRef}
+              candles={candles}
+              symbol={activeSymbol}
+              timeframe={activeTf}
             activeTool={activeDrawingTool}
             cursorMode={cursorMode}
             pendingSticker={pendingSticker}

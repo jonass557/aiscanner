@@ -71,6 +71,7 @@ import TradingViewLeftSidebar from '../../components/chart/TradingViewLeftSideba
 import TradingViewStatusOverlay from '../../components/chart/TradingViewStatusOverlay.jsx';
 import TradingViewBottomBar from '../../components/chart/TradingViewBottomBar.jsx';
 import TradingViewRightSidebar from '../../components/chart/TradingViewRightSidebar.jsx';
+import TradingViewDrawingToolbar, { isDrawingVisibleOnTimeframe } from '../../components/chart/TradingViewDrawingToolbar.jsx';
 import { DEFAULT_TV_SETTINGS } from '../../components/chart/tradingViewConstants.js';
 
 const INITIAL_CAPITAL = 10000;
@@ -428,6 +429,21 @@ export default function Backtesting() {
   const [alwaysRemoveDrawings, setAlwaysRemoveDrawings] = useState(false);
   const [activeRange, setActiveRange] = useState('1Y');
   const [rightPanel, setRightPanel] = useState(null);
+  const [copiedDrawing, setCopiedDrawing] = useState(null);
+  const [draftToolConfig, setDraftToolConfig] = useState({
+    id: '__draft__',
+    type: 'fibonacci',
+    color: '#2962ff',
+    lineWidth: 2,
+    lineStyle: 'solid',
+    fillOpacity: 0.16,
+    lineOpacity: 1,
+    fibLevels: [0, 0.5, 0.62, 0.705, 0.79, 1.0],
+  });
+  const draftToolConfigRef = useRef(draftToolConfig);
+  useEffect(() => {
+    draftToolConfigRef.current = draftToolConfig;
+  }, [draftToolConfig]);
   const [tvSettings, setTvSettings] = useState(() => {
     try {
       const saved = localStorage.getItem('tv_chart_settings_backtest');
@@ -1057,7 +1073,9 @@ export default function Backtesting() {
             const pts = pendingPointsRef.current;
             if (pts.length === 0) {
               const p1 = { time: clickedTime, price: Number(clickedPrice.toFixed(dp)) };
+              const cfg = draftToolConfigRef.current || {};
               const newDrawing = {
+                ...cfg,
                 id,
                 symbol: selectedPair.symbol,
                 type: activeTool,
@@ -1065,11 +1083,11 @@ export default function Backtesting() {
                 price: p1.price,
                 time2: p1.time,
                 price2: p1.price,
-                color: activeTool === 'fibonacci' ? '#2962ff' : activeTool === 'rectangle' ? '#6366f1' : '#3b82f6',
-                lineWidth: 2,
-                lineStyle: 'solid',
-                fillOpacity: 0.16,
-                fibLevels: [0, 0.5, 0.62, 0.705, 0.79, 1.0],
+                color: cfg.useCustomColor ? cfg.color : (activeTool === 'fibonacci' ? '#2962ff' : activeTool === 'rectangle' ? '#6366f1' : '#3b82f6'),
+                lineWidth: cfg.lineWidth || 2,
+                lineStyle: cfg.lineStyle || 'solid',
+                fillOpacity: cfg.fillOpacity ?? 0.16,
+                fibLevels: cfg.fibLevels || [0, 0.5, 0.62, 0.705, 0.79, 1.0],
               };
               setDrawings((prev) => [...prev, newDrawing]);
               setSelectedDrawingId(id);
@@ -1900,10 +1918,64 @@ export default function Backtesting() {
 
   // Delete a drawing
   const handleDeleteDrawing = (id) => {
+    if (id === '__draft__') {
+      setActiveDrawingTool('none');
+      setPendingPoints([]);
+      return;
+    }
     setDrawings((prev) => prev.filter((d) => d.id !== id));
     if (selectedDrawingId === id) setSelectedDrawingId(null);
     toast.success('Outil supprimé du graphique.');
   };
+
+  const handleReorderDrawing = (id, orderAction) => {
+    setDrawings((prev) => {
+      const idx = prev.findIndex((d) => d.id === id);
+      if (idx === -1) return prev;
+      const copy = [...prev];
+      const [item] = copy.splice(idx, 1);
+      if (orderAction === 'front') copy.push(item);
+      else if (orderAction === 'back') copy.unshift(item);
+      else if (orderAction === 'forward') copy.splice(Math.min(copy.length, idx + 1), 0, item);
+      else if (orderAction === 'backward') copy.splice(Math.max(0, idx - 1), 0, item);
+      return copy;
+    });
+    toast.success('Ordre visuel mis à jour');
+  };
+
+  const handleCloneDrawing = (d) => {
+    const dp = getDecimals(d.price || currentPrice);
+    const shift = (d.price || currentPrice) * 0.002;
+    const cloned = {
+      ...JSON.parse(JSON.stringify(d)),
+      id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+      price: d.price != null ? Number((d.price + shift).toFixed(dp)) : d.price,
+      price2: d.price2 != null ? Number((d.price2 + shift).toFixed(dp)) : d.price2,
+      tp: d.tp != null ? Number((d.tp + shift).toFixed(dp)) : d.tp,
+      sl: d.sl != null ? Number((d.sl + shift).toFixed(dp)) : d.sl,
+    };
+    setDrawings((prev) => [...prev, cloned]);
+    setSelectedDrawingId(cloned.id);
+    toast.success('Outil cloné sur le graphique');
+  };
+
+  const handleCopyDrawing = (d) => {
+    setCopiedDrawing(JSON.parse(JSON.stringify(d)));
+    toast.success('Outil copié (Ctrl+V pour coller)');
+  };
+
+  useEffect(() => {
+    const onKey = (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && selectedDrawingId) {
+        const found = drawings.find((x) => x.id === selectedDrawingId);
+        if (found) handleCopyDrawing(found);
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v' && copiedDrawing) {
+        handleCloneDrawing(copiedDrawing);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectedDrawingId, drawings, copiedDrawing]);
 
   const handleClearDrawings = () => {
     setDrawings([]);
@@ -2001,9 +2073,12 @@ export default function Backtesting() {
   const handleStartDrag = useCallback((e, drawing, handle) => {
     e.stopPropagation();
     if (e.cancelable) e.preventDefault();
+    setSelectedDrawingId(drawing.id);
+    if (drawing.locked || lockState.drawings) {
+      return;
+    }
     const clientX = e.touches ? e.touches[0].clientX : (e.clientX ?? 0);
     const clientY = e.touches ? e.touches[0].clientY : (e.clientY ?? 0);
-    setSelectedDrawingId(drawing.id);
     setDragState({
       drawingId: drawing.id,
       handle,
@@ -2011,7 +2086,7 @@ export default function Backtesting() {
       startY: clientY,
       initialDrawing: { ...drawing },
     });
-  }, []);
+  }, [lockState.drawings]);
 
   // Drag props generator for SVG elements (Mouse, Touch, Pointer unified)
   const makeDragProps = useCallback((drawing, handle) => ({
@@ -2581,127 +2656,50 @@ export default function Backtesting() {
             </div>
           )}
 
-          {/* Floating TradingView Properties Toolbar when a drawing is selected (Draggable on PC & Mobile) */}
-          {selectedDrawing && (
-            <div
-              style={
+          {/* Floating TradingView Drawing Properties Toolbar (appears on Fib Retracement activation OR when any drawing is selected) */}
+          {(selectedDrawing || activeDrawingTool !== 'none') && (
+            <TradingViewDrawingToolbar
+              drawing={
+                selectedDrawing || {
+                  ...draftToolConfig,
+                  type: activeDrawingTool,
+                }
+              }
+              activeToolName={selectedToolMeta?.nameFr || activeToolMeta?.nameFr || activeDrawingTool}
+              symbol={selectedPair.symbol}
+              timeframe={timeframe}
+              positionStyle={
                 toolbarPos
                   ? { left: `${toolbarPos.x}px`, top: `${toolbarPos.y}px` }
-                  : { top: '12px', left: '50%', transform: 'translateX(-50%)' }
+                  : { top: '52px', left: '50%', transform: 'translateX(-50%)' }
               }
-              className="absolute z-20 flex flex-wrap items-center gap-2 rounded-xl border border-gray-700 bg-[#0d1322]/95 px-2.5 py-1.5 shadow-2xl backdrop-blur-md animate-fadeIn text-xs max-w-[94vw]"
-            >
-              {/* Drag Grip Handle (Mouse & Touch) */}
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  if (!chartContainerRef.current) return;
-                  const rect = chartContainerRef.current.getBoundingClientRect();
-                  const curX = toolbarPos ? toolbarPos.x : Math.max(8, rect.width / 2 - 180);
-                  const curY = toolbarPos ? toolbarPos.y : 12;
-                  setToolbarDrag({ startX: e.clientX, startY: e.clientY, origX: curX, origY: curY });
-                }}
-                onTouchStart={(e) => {
-                  e.stopPropagation();
-                  if (!chartContainerRef.current || !e.touches[0]) return;
-                  const rect = chartContainerRef.current.getBoundingClientRect();
-                  const curX = toolbarPos ? toolbarPos.x : Math.max(8, rect.width / 2 - 180);
-                  const curY = toolbarPos ? toolbarPos.y : 12;
-                  setToolbarDrag({ startX: e.touches[0].clientX, startY: e.touches[0].clientY, origX: curX, origY: curY });
-                }}
-                className="flex h-6 w-5 items-center justify-center rounded text-gray-400 hover:bg-gray-800 hover:text-white cursor-grab active:cursor-grabbing touch-none"
-                title="Déplacer cette barre"
-              >
-                ⋮⋮
-              </button>
-              <div className="flex items-center gap-1.5 border-r border-gray-700 pr-2">
-                <span className="flex h-5 w-5 items-center justify-center rounded bg-gray-800 text-amber-400 font-bold text-xs">
-                  {selectedToolMeta?.symbol || '✏️'}
-                </span>
-                <span className="font-bold text-gray-200">
-                  {selectedToolMeta?.nameFr?.split('(')[0] || selectedDrawing.type}
-                </span>
-              </div>
-
-              {/* Colors */}
-              <div className="flex items-center gap-1 border-r border-gray-700 pr-2">
-                {['#3b82f6', '#10b981', '#ef4444', '#eab308', '#a855f7', '#06b6d4', '#ffffff'].map((c) => (
-                  <button
-                    key={c}
-                    onClick={() => updateDrawingProperty(selectedDrawing.id, { color: c })}
-                    className={`h-4 w-4 rounded-full border transition ${
-                      selectedDrawing.color === c ? 'scale-125 border-white ring-2 ring-brand-400' : 'border-gray-600 hover:scale-110'
-                    }`}
-                    style={{ backgroundColor: c }}
-                    title={`Couleur ${c}`}
-                  />
-                ))}
-              </div>
-
-              {/* Line Width */}
-              <div className="flex items-center gap-1 border-r border-gray-700 pr-2">
-                {[1, 2, 3, 4].map((w) => (
-                  <button
-                    key={w}
-                    onClick={() => updateDrawingProperty(selectedDrawing.id, { lineWidth: w })}
-                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold transition ${
-                      (selectedDrawing.lineWidth || 2) === w ? 'bg-brand-500 text-white' : 'text-gray-400 hover:text-white hover:bg-gray-800'
-                    }`}
-                    title={`Épaisseur ${w}px`}
-                  >
-                    {w}px
-                  </button>
-                ))}
-              </div>
-
-              {/* Line Style */}
-              <div className="flex items-center gap-1 border-r border-gray-700 pr-2">
-                {[
-                  { id: 'solid', label: '—' },
-                  { id: 'dashed', label: '--' },
-                  { id: 'dotted', label: '···' },
-                ].map((st) => (
-                  <button
-                    key={st.id}
-                    onClick={() => updateDrawingProperty(selectedDrawing.id, { lineStyle: st.id })}
-                    className={`px-1.5 py-0.5 rounded text-[11px] font-mono font-bold transition ${
-                      (selectedDrawing.lineStyle || 'solid') === st.id ? 'bg-brand-500 text-white' : 'text-gray-400 hover:text-white hover:bg-gray-800'
-                    }`}
-                    title={`Style ${st.id}`}
-                  >
-                    {st.label}
-                  </button>
-                ))}
-              </div>
-
-              {/* Settings Button */}
-              <button
-                onClick={() => setShowToolSettings(true)}
-                className="p-1.5 rounded-lg text-gray-400 hover:bg-gray-800 hover:text-white transition"
-                title="Paramètres avancés"
-              >
-                <Sliders className="h-3.5 w-3.5" />
-              </button>
-
-              {/* Delete Button */}
-              <button
-                onClick={() => handleDeleteDrawing(selectedDrawing.id)}
-                className="p-1.5 rounded-lg text-rose-400 hover:bg-rose-950/40 hover:text-rose-300 transition"
-                title="Supprimer cet outil"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-
-              {/* Close */}
-              <button
-                onClick={() => setSelectedDrawingId(null)}
-                className="p-1 rounded text-gray-500 hover:text-white ml-1"
-                title="Désélectionner"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
+              onStartDrag={(e) => {
+                e.stopPropagation();
+                if (!chartContainerRef.current) return;
+                const rect = chartContainerRef.current.getBoundingClientRect();
+                const cx = e.touches ? e.touches[0].clientX : e.clientX;
+                const cy = e.touches ? e.touches[0].clientY : e.clientY;
+                const curX = toolbarPos ? toolbarPos.x : Math.max(8, rect.width / 2 - 180);
+                const curY = toolbarPos ? toolbarPos.y : 52;
+                setToolbarDrag({ startX: cx, startY: cy, origX: curX, origY: curY });
+              }}
+              onUpdateDrawing={(id, patch) => {
+                if (id === '__draft__') {
+                  setDraftToolConfig((prev) => ({ ...prev, ...patch }));
+                } else {
+                  updateDrawingProperty(id, patch);
+                }
+              }}
+              onDeleteDrawing={handleDeleteDrawing}
+              onReorderDrawing={handleReorderDrawing}
+              onCloneDrawing={handleCloneDrawing}
+              onCopyDrawing={handleCopyDrawing}
+              onCreateAlert={(al) => setTvAlerts((prev) => [al, ...prev])}
+              onPlaceLimitOrder={(d) => {
+                setOrderType(d.type === 'long' ? 'BUY' : 'SELL');
+                setActiveDrawer('order');
+              }}
+            />
           )}
 
           {/* Top-Left Live Candle Inspector HUD (Full date and exact hour of creation) */}
@@ -2731,7 +2729,7 @@ export default function Backtesting() {
 
           {/* SVG Overlay for Interactive Drawings & Live Setup Tracking (Touch & Mouse unified) */}
           <svg className="absolute inset-0 h-full w-full pointer-events-none z-10 touch-none" style={{ overflow: 'hidden', touchAction: 'none' }}>
-            {drawings.filter((d) => !d.symbol || d.symbol === selectedPair.symbol).map((d) => {
+            {!hideState.drawings && drawings.filter((d) => (!d.symbol || d.symbol === selectedPair.symbol) && isDrawingVisibleOnTimeframe(d, timeframe)).map((d) => {
               const isSelected = selectedDrawingId === d.id;
 
               if (d.type === 'text') {
@@ -3100,6 +3098,7 @@ export default function Backtesting() {
                 const botY = Math.max(p1.y, p2.y);
 
                 const getFibColor = (lvl) => {
+                  if (d.useCustomColor && d.color) return d.color;
                   if (lvl === 0) return '#ef4444';
                   if (lvl === 0.5) return '#22c55e';
                   if (lvl === 0.618 || lvl === 0.62) return '#0d9488';
@@ -3108,16 +3107,19 @@ export default function Backtesting() {
                   if (lvl === 1 || lvl === 1.0) return '#64748b';
                   return d.color || '#94a3b8';
                 };
+                const fibDash = d.lineStyle === 'dashed' ? '6,6' : d.lineStyle === 'dotted' ? '2,4' : 'none';
+                const fibOpacity = d.lineOpacity ?? 1;
 
                 return (
-                  <g key={d.id} className="pointer-events-auto cursor-pointer" onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}>
-                    {/* Full-area transparent hit zone for easy dragging */}
+                  <g key={d.id} opacity={fibOpacity} className="pointer-events-auto cursor-pointer" onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}>
+                    {/* Optional shaded Fibonacci zone */}
                     <rect
                       x={minX}
                       y={topY}
                       width={Math.max(20, maxX - minX)}
                       height={Math.max(20, botY - topY)}
-                      fill="transparent"
+                      fill={d.fillColor || 'transparent'}
+                      fillOpacity={d.fillColor ? (d.fillOpacity ?? 0.12) : 0}
                       cursor="move"
                       {...makeDragProps(d, 'body')}
                     />
@@ -3127,15 +3129,15 @@ export default function Backtesting() {
                       y1={p1.y}
                       x2={p2.x}
                       y2={p2.y}
-                      stroke="#94a3b8"
+                      stroke={d.useCustomColor && d.color ? d.color : '#94a3b8'}
                       strokeWidth={1.5}
                       strokeDasharray="6,6"
                       cursor="move"
                       {...makeDragProps(d, 'body')}
                     />
                     {lvls.map((lvl) => {
-                      // TradingView Fib: p2 (end) = 0, p1 (start) = 1
-                      const lvlPrice = d.price2 - diff * lvl;
+                      // TradingView Fib: p2 (end) = 0, p1 (start) = 1 (or reversed)
+                      const lvlPrice = d.reverse ? d.price + diff * lvl : d.price2 - diff * lvl;
                       const lvlY = mainSeriesRef.current?.priceToCoordinate(lvlPrice);
                       if (lvlY == null) return null;
                       const col = getFibColor(lvl);
@@ -3148,6 +3150,7 @@ export default function Backtesting() {
                             y2={lvlY}
                             stroke={col}
                             strokeWidth={d.lineWidth || 1.75}
+                            strokeDasharray={fibDash}
                             cursor="move"
                             {...makeDragProps(d, 'body')}
                           />

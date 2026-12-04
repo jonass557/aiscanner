@@ -1,0 +1,1165 @@
+import { useState, useRef, useEffect } from 'react';
+import toast from 'react-hot-toast';
+import {
+  LayoutTemplate,
+  PenTool,
+  PaintBucket,
+  Settings,
+  AlarmClock,
+  Lock,
+  Unlock,
+  Trash2,
+  MoreHorizontal,
+  ChevronDown,
+  ChevronRight,
+  Layers,
+  Copy,
+  EyeOff,
+  ArrowLeftRight,
+  Plus,
+  X,
+  TrendingUp,
+} from 'lucide-react';
+
+// Exact 10x8 TradingView color grid from screenshots
+const TV_COLOR_GRID = [
+  ['#ffffff', '#e0e3eb', '#b2b5be', '#9598a1', '#787b86', '#5d606b', '#434651', '#2a2e39', '#131722', '#000000'],
+  ['#f23645', '#ff9800', '#ffeb3b', '#4caf50', '#089981', '#00bcd4', '#2962ff', '#673ab7', '#9c27b0', '#e91e63'],
+  ['#fccbcd', '#ffe0b2', '#fff9c4', '#c8e6c9', '#ace5dc', '#b2ebf2', '#bbd9fb', '#d1c4e9', '#e1bee7', '#f8bbd0'],
+  ['#faa1a4', '#ffcc80', '#fff59d', '#a5d6a7', '#70ccbd', '#80deea', '#90bff9', '#b39ddb', '#ce93d8', '#f48fb1'],
+  ['#f77c80', '#ffb74d', '#fff176', '#81c784', '#42bda8', '#4dd0e1', '#5b9cf6', '#9575cd', '#ba68c8', '#f06292'],
+  ['#f7525f', '#ffa726', '#ffee58', '#66bb6a', '#22ab94', '#26c6da', '#3179f5', '#7e57c2', '#ab47bc', '#ec407a'],
+  ['#b22833', '#f57c00', '#fbc02d', '#388e3c', '#056656', '#0097a7', '#1848cc', '#512da8', '#7b1fa2', '#c2185b'],
+  ['#801922', '#e65100', '#f57f17', '#1b5e20', '#00332a', '#006064', '#0c3299', '#311b92', '#4a148c', '#880e4f'],
+];
+
+const DEFAULT_VISIBILITY = {
+  ticks: { enabled: true, min: 1, max: 1000 },
+  seconds: { enabled: true, min: 1, max: 59 },
+  minutes: { enabled: true, min: 1, max: 59 },
+  hours: { enabled: true, min: 1, max: 24 },
+  days: { enabled: true, min: 1, max: 366 },
+  weeks: { enabled: true, min: 1, max: 52 },
+  months: { enabled: true, min: 1, max: 12 },
+  ranges: { enabled: true },
+};
+
+const FIB_PRESET_LEVELS = [0, 0.236, 0.382, 0.5, 0.618, 0.705, 0.786, 1.0];
+
+export function isDrawingVisibleOnTimeframe(drawing, timeframe = 'H1') {
+  if (!drawing) return false;
+  if (drawing.hidden) return false;
+  const vis = drawing.visibility;
+  if (!vis) return true;
+  const tf = String(timeframe).toUpperCase();
+  if (/^\d+T$/.test(tf) && vis.ticks && !vis.ticks.enabled) return false;
+  if (/^\d+S$/.test(tf) && vis.seconds && !vis.seconds.enabled) return false;
+  if (/^M\d+$/.test(tf) && tf !== 'MN') {
+    const val = parseInt(tf.slice(1), 10);
+    if (vis.minutes && (!vis.minutes.enabled || val < vis.minutes.min || val > vis.minutes.max)) {
+      return false;
+    }
+  }
+  if (/^H\d+$/.test(tf)) {
+    const val = parseInt(tf.slice(1), 10);
+    if (vis.hours && (!vis.hours.enabled || val < vis.hours.min || val > vis.hours.max)) {
+      return false;
+    }
+  }
+  if (/^D\d*$/.test(tf) || tf === '1D') {
+    if (vis.days && !vis.days.enabled) return false;
+  }
+  if (/^W\d*$/.test(tf) || tf === '1W') {
+    if (vis.weeks && !vis.weeks.enabled) return false;
+  }
+  if (tf === 'MN' || /^\d+M$/.test(tf)) {
+    if (vis.months && !vis.months.enabled) return false;
+  }
+  return true;
+}
+
+export default function TradingViewDrawingToolbar({
+  drawing,
+  activeToolName = '',
+  symbol = 'EURUSD',
+  timeframe = 'H1',
+  positionStyle,
+  onStartDrag,
+  onUpdateDrawing,
+  onDeleteDrawing,
+  onReorderDrawing, // (id, 'front'|'back'|'forward'|'backward')
+  onCloneDrawing,
+  onCopyDrawing,
+  onCreateAlert,
+  onPlaceLimitOrder,
+}) {
+  const [openMenu, setOpenMenu] = useState(null); // 'template' | 'lineColor' | 'fillColor' | 'targetColor' | 'width' | 'more' | 'visualOrder' | 'visIntervals'
+  const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [showAlertModal, setShowAlertModal] = useState(false);
+  const [settingsTab, setSettingsTab] = useState('style'); // 'style' | 'coordinates' | 'visibility' | 'inputs'
+  const [draft, setDraft] = useState(null);
+  const [moreSubmenu, setMoreSubmenu] = useState(null); // 'order' | 'intervals'
+
+  // Drawing Templates (persisted in localStorage)
+  const [savedTemplates, setSavedTemplates] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('tv_drawing_templates') || '[]');
+    } catch {
+      return [];
+    }
+  });
+
+  // Alert draft state
+  const [alertTrigger, setAlertTrigger] = useState('Once only');
+  const [alertCondition, setAlertCondition] = useState('Crossing');
+  const [alertMessage, setAlertMessage] = useState('');
+
+  const barRef = useRef(null);
+
+  useEffect(() => {
+    const handleOutside = (e) => {
+      if (barRef.current && !barRef.current.contains(e.target)) {
+        setOpenMenu(null);
+        setMoreSubmenu(null);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
+
+  if (!drawing) return null;
+
+  const isFib = drawing.type === 'fibonacci';
+  const isPosition = drawing.type === 'long' || drawing.type === 'short';
+  const lineColor = drawing.color || '#2962ff';
+  const fillColor = drawing.fillColor || (isPosition ? '#ef4444' : drawing.color || '#2962ff');
+  const targetColor = drawing.tpColor || '#089981';
+  const lineWidth = drawing.lineWidth || 2;
+  const lineStyle = drawing.lineStyle || 'solid';
+  const fillOpacityPct = Math.round((drawing.fillOpacity ?? 0.2) * 100);
+  const lineOpacityPct = Math.round((drawing.lineOpacity ?? 1) * 100);
+
+  const openSettings = () => {
+    setDraft(JSON.parse(JSON.stringify({
+      ...drawing,
+      visibility: drawing.visibility || DEFAULT_VISIBILITY,
+      fibLevels: drawing.fibLevels || [0, 0.5, 0.62, 0.705, 0.79, 1.0],
+    })));
+    setSettingsTab('style');
+    setShowSettingsModal(true);
+    setOpenMenu(null);
+  };
+
+  const openAlert = () => {
+    const label = isFib
+      ? `${symbol}, ${timeframe} Fib Retracement (${drawing.price?.toFixed?.(4) || ''})`
+      : `${symbol}, ${timeframe} ${drawing.type} (${drawing.price?.toFixed?.(4) || ''})`;
+    setAlertMessage(label);
+    setShowAlertModal(true);
+    setOpenMenu(null);
+  };
+
+  const handleSaveTemplateAs = () => {
+    const name = window.prompt('Save Drawing Template As...', `${drawing.type} Custom`);
+    if (!name || !name.trim()) return;
+    const tpl = {
+      id: Date.now().toString(36),
+      name: name.trim(),
+      color: drawing.color,
+      fillColor: drawing.fillColor,
+      tpColor: drawing.tpColor,
+      lineWidth: drawing.lineWidth,
+      lineStyle: drawing.lineStyle,
+      fillOpacity: drawing.fillOpacity,
+      lineOpacity: drawing.lineOpacity,
+      fibLevels: drawing.fibLevels,
+      visibility: drawing.visibility,
+    };
+    const next = [tpl, ...savedTemplates.filter((t) => t.name !== tpl.name)];
+    setSavedTemplates(next);
+    localStorage.setItem('tv_drawing_templates', JSON.stringify(next));
+    toast.success(`Template "${tpl.name}" sauvegardé`);
+    setOpenMenu(null);
+  };
+
+  const handleApplyDefaultTemplate = () => {
+    onUpdateDrawing(drawing.id, {
+      color: isFib ? '#2962ff' : '#3b82f6',
+      fillColor: undefined,
+      tpColor: '#10b981',
+      lineWidth: 2,
+      lineStyle: 'solid',
+      fillOpacity: 0.2,
+      lineOpacity: 1,
+      fibLevels: [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1.0],
+      visibility: DEFAULT_VISIBILITY,
+      reverse: false,
+    });
+    toast.success('Template par défaut appliqué');
+    setOpenMenu(null);
+  };
+
+  const renderColorPalette = (currentColor, currentOpacityPct, onPickColor, onChangeOpacity) => (
+    <div
+      className="absolute left-0 top-full mt-1.5 w-64 rounded-xl border border-[#26355c] bg-[#0f1629] p-3 shadow-2xl z-[90] space-y-2.5"
+      onClick={(e) => e.stopPropagation()}
+    >
+      <div className="space-y-1">
+        {TV_COLOR_GRID.map((row, rIdx) => (
+          <div key={rIdx} className="grid grid-cols-10 gap-1">
+            {row.map((hex) => {
+              const selected = currentColor?.toLowerCase() === hex.toLowerCase();
+              return (
+                <button
+                  key={hex}
+                  type="button"
+                  onClick={() => onPickColor(hex)}
+                  className={`h-5 w-5 rounded border transition ${
+                    selected ? 'ring-2 ring-white scale-110 border-white' : 'border-slate-700/60 hover:scale-110'
+                  }`}
+                  style={{ backgroundColor: hex }}
+                  title={hex}
+                />
+              );
+            })}
+          </div>
+        ))}
+      </div>
+
+      <div className="border-t border-[#1e2b4e] pt-2 flex items-center justify-between">
+        <label className="flex items-center gap-1.5 text-xs text-slate-300 cursor-pointer hover:text-white">
+          <Plus className="h-4 w-4" />
+          <span>Custom</span>
+          <input
+            type="color"
+            value={currentColor || '#2962ff'}
+            onChange={(e) => onPickColor(e.target.value)}
+            className="sr-only"
+          />
+        </label>
+        <span className="font-mono text-[10px] text-slate-400">{currentColor}</span>
+      </div>
+
+      <div className="space-y-1">
+        <div className="flex items-center justify-between text-[11px] text-slate-300">
+          <span>Opacity</span>
+          <span className="font-mono font-bold text-white">{currentOpacityPct}%</span>
+        </div>
+        <input
+          type="range"
+          min="0"
+          max="100"
+          value={currentOpacityPct}
+          onChange={(e) => onChangeOpacity(Number(e.target.value))}
+          className="w-full accent-indigo-500 cursor-pointer"
+        />
+      </div>
+    </div>
+  );
+
+  return (
+    <>
+      <div
+        ref={barRef}
+        style={positionStyle}
+        className="absolute z-30 flex items-center gap-0.5 rounded-xl border border-[#26355c] bg-[#0f1629]/95 px-1.5 py-1 shadow-2xl backdrop-blur-md text-xs text-slate-200 select-none"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Drag Grip */}
+        <button
+          type="button"
+          onPointerDown={onStartDrag}
+          onTouchStart={onStartDrag}
+          className="flex h-7 w-5 items-center justify-center rounded text-slate-400 hover:bg-[#182342] hover:text-white cursor-grab active:cursor-grabbing touch-none"
+          title="Déplacer la barre"
+        >
+          ⋮⋮
+        </button>
+
+        {/* 1. TEMPLATE */}
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setOpenMenu(openMenu === 'template' ? null : 'template')}
+            className={`flex h-7 w-7 items-center justify-center rounded-lg transition ${
+              openMenu === 'template' ? 'bg-[#1f2b4d] text-white' : 'hover:bg-[#182342]'
+            }`}
+            title="Template (Save / Apply Default)"
+          >
+            <LayoutTemplate className="h-4 w-4" />
+          </button>
+          {openMenu === 'template' && (
+            <div className="absolute left-0 top-full mt-1.5 w-56 rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl z-[90]">
+              <button
+                type="button"
+                onClick={handleSaveTemplateAs}
+                className="w-full rounded-lg px-3 py-2 text-left text-xs text-slate-200 hover:bg-[#182342]"
+              >
+                Save Drawing Template As...
+              </button>
+              <button
+                type="button"
+                onClick={handleApplyDefaultTemplate}
+                className="w-full rounded-lg px-3 py-2 text-left text-xs text-slate-200 hover:bg-[#182342]"
+              >
+                Apply Default Drawing Template
+              </button>
+              {savedTemplates.length > 0 && (
+                <div className="mt-1 border-t border-[#1e2b4e] pt-1">
+                  <div className="px-3 py-1 text-[10px] font-bold uppercase text-slate-400">
+                    Saved Templates
+                  </div>
+                  {savedTemplates.map((tpl) => (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      onClick={() => {
+                        onUpdateDrawing(drawing.id, {
+                          color: tpl.color,
+                          fillColor: tpl.fillColor,
+                          tpColor: tpl.tpColor,
+                          lineWidth: tpl.lineWidth,
+                          lineStyle: tpl.lineStyle,
+                          fillOpacity: tpl.fillOpacity,
+                          lineOpacity: tpl.lineOpacity,
+                          fibLevels: tpl.fibLevels || drawing.fibLevels,
+                          visibility: tpl.visibility || drawing.visibility,
+                        });
+                        toast.success(`Template "${tpl.name}" appliqué`);
+                        setOpenMenu(null);
+                      }}
+                      className="w-full rounded-lg px-3 py-1.5 text-left text-xs text-indigo-300 hover:bg-[#182342]"
+                    >
+                      {tpl.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* 2. LINE TOOL COLOR */}
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setOpenMenu(openMenu === 'lineColor' ? null : 'lineColor')}
+            className={`flex flex-col items-center justify-center h-7 w-7 rounded-lg transition ${
+              openMenu === 'lineColor' ? 'bg-[#1f2b4d]' : 'hover:bg-[#182342]'
+            }`}
+            title="Line tool color"
+          >
+            <PenTool className="h-3.5 w-3.5" />
+            <span className="h-1 w-4 rounded-full mt-0.5" style={{ backgroundColor: lineColor }} />
+          </button>
+          {openMenu === 'lineColor' &&
+            renderColorPalette(
+              lineColor,
+              lineOpacityPct,
+              (hex) => onUpdateDrawing(drawing.id, { color: hex, useCustomColor: true }),
+              (op) => onUpdateDrawing(drawing.id, { lineOpacity: op / 100 })
+            )}
+        </div>
+
+        {/* 3. FILL / BACKGROUND / STOP COLOR */}
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setOpenMenu(openMenu === 'fillColor' ? null : 'fillColor')}
+            className={`flex flex-col items-center justify-center h-7 w-7 rounded-lg transition ${
+              openMenu === 'fillColor' ? 'bg-[#1f2b4d]' : 'hover:bg-[#182342]'
+            }`}
+            title={isPosition ? 'Stop / Zone fill color' : 'Background fill color & opacity'}
+          >
+            <PaintBucket className="h-3.5 w-3.5" />
+            <span className="h-1 w-4 rounded-full mt-0.5" style={{ backgroundColor: fillColor }} />
+          </button>
+          {openMenu === 'fillColor' &&
+            renderColorPalette(
+              fillColor,
+              fillOpacityPct,
+              (hex) =>
+                onUpdateDrawing(
+                  drawing.id,
+                  isPosition ? { slColor: hex, fillColor: hex } : { fillColor: hex, showBg: true }
+                ),
+              (op) => onUpdateDrawing(drawing.id, { fillOpacity: op / 100 })
+            )}
+        </div>
+
+        {/* 4. LINE TOOL WIDTH & STYLE */}
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setOpenMenu(openMenu === 'width' ? null : 'width')}
+            className={`flex items-center gap-1 h-7 px-2 rounded-lg font-mono text-[11px] font-bold transition ${
+              openMenu === 'width' ? 'bg-[#1f2b4d] text-white' : 'hover:bg-[#182342]'
+            }`}
+            title="Line tool width & style"
+          >
+            <span>{lineWidth}px</span>
+            <ChevronDown className="h-3 w-3 text-slate-400" />
+          </button>
+          {openMenu === 'width' && (
+            <div className="absolute left-0 top-full mt-1.5 w-44 rounded-xl border border-[#26355c] bg-[#0f1629] p-2 shadow-2xl z-[90] space-y-2">
+              <div className="text-[10px] font-bold uppercase text-slate-400 px-1">Thickness</div>
+              <div className="space-y-1">
+                {[1, 2, 3, 4].map((w) => (
+                  <button
+                    key={w}
+                    type="button"
+                    onClick={() => {
+                      onUpdateDrawing(drawing.id, { lineWidth: w });
+                      setOpenMenu(null);
+                    }}
+                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 ${
+                      lineWidth === w ? 'bg-indigo-600/30 text-white' : 'hover:bg-[#182342]'
+                    }`}
+                  >
+                    <span className="flex-1 bg-current rounded-full mr-2" style={{ height: `${w}px` }} />
+                    <span className="text-[10px] font-mono">{w}px</span>
+                  </button>
+                ))}
+              </div>
+              <div className="border-t border-[#1e2b4e] pt-1.5 text-[10px] font-bold uppercase text-slate-400 px-1">
+                Line style
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {[
+                  { id: 'solid', label: 'Line' },
+                  { id: 'dashed', label: 'Dash' },
+                  { id: 'dotted', label: 'Dot' },
+                ].map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => {
+                      onUpdateDrawing(drawing.id, { lineStyle: s.id });
+                      setOpenMenu(null);
+                    }}
+                    className={`rounded-md py-1 text-[10px] font-semibold ${
+                      lineStyle === s.id ? 'bg-indigo-600 text-white' : 'bg-[#161f38] text-slate-300'
+                    }`}
+                  >
+                    {s.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* 5. TOOL QUICK ACTION (Order / Fib Preset) */}
+        <button
+          type="button"
+          onClick={() => {
+            if (isPosition && onPlaceLimitOrder) {
+              onPlaceLimitOrder(drawing);
+            } else if (isFib) {
+              onUpdateDrawing(drawing.id, { fibLevels: FIB_PRESET_LEVELS });
+              toast.success('Niveaux Fibonacci complets activés (0 -> 1.0)');
+            } else {
+              openSettings();
+            }
+          }}
+          className="flex h-7 w-7 items-center justify-center rounded-lg hover:bg-[#182342] text-indigo-400 transition"
+          title={isFib ? 'Activer tous les niveaux Fibonacci' : isPosition ? 'Create Limit Order' : 'Options de l’outil'}
+        >
+          <TrendingUp className="h-4 w-4" />
+        </button>
+
+        {/* 6. SETTINGS */}
+        <button
+          type="button"
+          onClick={openSettings}
+          className="flex h-7 w-7 items-center justify-center rounded-lg hover:bg-[#182342] transition"
+          title="Settings (Style, Coordinates, Visibility)"
+        >
+          <Settings className="h-4 w-4" />
+        </button>
+
+        {/* 7. ADD ALERT */}
+        <button
+          type="button"
+          onClick={openAlert}
+          className="flex h-7 w-7 items-center justify-center rounded-lg hover:bg-[#182342] text-amber-400 transition"
+          title="Add Alert"
+        >
+          <AlarmClock className="h-4 w-4" />
+        </button>
+
+        {/* 8. LOCK */}
+        <button
+          type="button"
+          onClick={() => {
+            const nextLocked = !drawing.locked;
+            onUpdateDrawing(drawing.id, { locked: nextLocked });
+            toast.success(nextLocked ? 'Outil verrouillé' : 'Outil déverrouillé');
+          }}
+          className={`flex h-7 w-7 items-center justify-center rounded-lg transition ${
+            drawing.locked ? 'bg-amber-500/20 text-amber-400' : 'hover:bg-[#182342]'
+          }`}
+          title={drawing.locked ? 'Unlock' : 'Lock'}
+        >
+          {drawing.locked ? <Lock className="h-4 w-4" /> : <Unlock className="h-4 w-4" />}
+        </button>
+
+        {/* 9. REMOVE */}
+        <button
+          type="button"
+          onClick={() => onDeleteDrawing(drawing.id)}
+          className="flex h-7 w-7 items-center justify-center rounded-lg text-rose-400 hover:bg-rose-950/50 transition"
+          title="Remove"
+        >
+          <Trash2 className="h-4 w-4" />
+        </button>
+
+        {/* 10. MORE (•••) */}
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => {
+              setOpenMenu(openMenu === 'more' ? null : 'more');
+              setMoreSubmenu(null);
+            }}
+            className={`flex h-7 w-7 items-center justify-center rounded-lg transition ${
+              openMenu === 'more' ? 'bg-[#1f2b4d] text-white' : 'hover:bg-[#182342]'
+            }`}
+            title="More (Visual order, Visibility on intervals, Clone, Copy, Hide)"
+          >
+            <MoreHorizontal className="h-4 w-4" />
+          </button>
+
+          {openMenu === 'more' && (
+            <div className="absolute right-0 top-full mt-1.5 w-60 rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl z-[90] text-xs">
+              {/* Visual order > */}
+              <div
+                className="relative"
+                onMouseEnter={() => setMoreSubmenu('order')}
+              >
+                <button
+                  type="button"
+                  onClick={() => setMoreSubmenu(moreSubmenu === 'order' ? null : 'order')}
+                  className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-slate-200 hover:bg-[#182342]"
+                >
+                  <span className="flex items-center gap-2">
+                    <Layers className="h-3.5 w-3.5 text-slate-400" />
+                    <span>Visual order</span>
+                  </span>
+                  <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+                </button>
+                {moreSubmenu === 'order' && (
+                  <div className="absolute right-full top-0 mr-1 w-44 rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl">
+                    {[
+                      { id: 'front', label: 'Bring to front' },
+                      { id: 'back', label: 'Send to back' },
+                      { id: 'forward', label: 'Bring forward' },
+                      { id: 'backward', label: 'Send backward' },
+                    ].map((ord) => (
+                      <button
+                        key={ord.id}
+                        type="button"
+                        onClick={() => {
+                          onReorderDrawing?.(drawing.id, ord.id);
+                          setOpenMenu(null);
+                        }}
+                        className="w-full rounded-lg px-3 py-1.5 text-left text-slate-200 hover:bg-[#182342]"
+                      >
+                        {ord.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Visibility on intervals > */}
+              <div
+                className="relative"
+                onMouseEnter={() => setMoreSubmenu('intervals')}
+              >
+                <button
+                  type="button"
+                  onClick={() => setMoreSubmenu(moreSubmenu === 'intervals' ? null : 'intervals')}
+                  className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-slate-200 hover:bg-[#182342]"
+                >
+                  <span className="pl-5">Visibility on intervals</span>
+                  <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+                </button>
+                {moreSubmenu === 'intervals' && (
+                  <div className="absolute right-full top-0 mr-1 w-52 rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUpdateDrawing(drawing.id, { visibility: DEFAULT_VISIBILITY });
+                        toast.success('Visible sur tous les intervalles');
+                        setOpenMenu(null);
+                      }}
+                      className="w-full rounded-lg px-3 py-1.5 text-left text-slate-200 hover:bg-[#182342]"
+                    >
+                      All intervals
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUpdateDrawing(drawing.id, {
+                          visibility: {
+                            ...DEFAULT_VISIBILITY,
+                            ticks: { enabled: false, min: 1, max: 1000 },
+                            seconds: { enabled: false, min: 1, max: 59 },
+                            minutes: {
+                              enabled: /^M\d+$/i.test(timeframe) && timeframe !== 'MN',
+                              min: /^M\d+$/i.test(timeframe) ? parseInt(timeframe.slice(1), 10) : 1,
+                              max: /^M\d+$/i.test(timeframe) ? parseInt(timeframe.slice(1), 10) : 59,
+                            },
+                            hours: {
+                              enabled: /^H\d+$/i.test(timeframe),
+                              min: /^H\d+$/i.test(timeframe) ? parseInt(timeframe.slice(1), 10) : 1,
+                              max: /^H\d+$/i.test(timeframe) ? parseInt(timeframe.slice(1), 10) : 24,
+                            },
+                            days: { enabled: /^D/i.test(timeframe), min: 1, max: 366 },
+                            weeks: { enabled: /^W/i.test(timeframe), min: 1, max: 52 },
+                            months: { enabled: timeframe === 'MN' || /^\d+M$/i.test(timeframe), min: 1, max: 12 },
+                          },
+                        });
+                        toast.success(`Visible uniquement sur ${timeframe}`);
+                        setOpenMenu(null);
+                      }}
+                      className="w-full rounded-lg px-3 py-1.5 text-left text-slate-200 hover:bg-[#182342]"
+                    >
+                      Current interval only ({timeframe})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        openSettings();
+                        setSettingsTab('visibility');
+                      }}
+                      className="w-full rounded-lg px-3 py-1.5 text-left text-indigo-300 hover:bg-[#182342]"
+                    >
+                      Configure intervals...
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="my-1 border-t border-[#1e2b4e]" />
+
+              <button
+                type="button"
+                onClick={() => {
+                  onCloneDrawing?.(drawing);
+                  setOpenMenu(null);
+                }}
+                className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-slate-200 hover:bg-[#182342]"
+              >
+                <span className="flex items-center gap-2">
+                  <Copy className="h-3.5 w-3.5 text-slate-400" />
+                  <span>Clone</span>
+                </span>
+                <span className="text-[10px] text-slate-500">Ctrl + Drag</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onCopyDrawing?.(drawing);
+                  setOpenMenu(null);
+                }}
+                className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-slate-200 hover:bg-[#182342]"
+              >
+                <span className="pl-5">Copy</span>
+                <span className="text-[10px] text-slate-500">Ctrl + C</span>
+              </button>
+
+              {(isPosition || isFib) && (
+                <>
+                  <div className="my-1 border-t border-[#1e2b4e]" />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isFib) {
+                        onUpdateDrawing(drawing.id, {
+                          price: drawing.price2,
+                          price2: drawing.price,
+                        });
+                      } else if (isPosition) {
+                        onUpdateDrawing(drawing.id, {
+                          type: drawing.type === 'long' ? 'short' : 'long',
+                          tp: drawing.sl,
+                          sl: drawing.tp,
+                        });
+                      }
+                      toast.success('Sens inversé');
+                      setOpenMenu(null);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-slate-200 hover:bg-[#182342]"
+                  >
+                    <ArrowLeftRight className="h-3.5 w-3.5 text-slate-400" />
+                    <span>Reverse</span>
+                  </button>
+                </>
+              )}
+
+              <div className="my-1 border-t border-[#1e2b4e]" />
+
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdateDrawing(drawing.id, { hidden: true });
+                  toast.success('Outil masqué');
+                  setOpenMenu(null);
+                }}
+                className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-slate-200 hover:bg-[#182342]"
+              >
+                <EyeOff className="h-3.5 w-3.5 text-slate-400" />
+                <span>Hide</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* SETTINGS MODAL (Style, Coordinates, Visibility) */}
+      {showSettingsModal && draft && (
+        <div
+          className="fixed inset-0 z-[130] flex items-center justify-center bg-black/75 backdrop-blur-sm p-3"
+          onClick={() => setShowSettingsModal(false)}
+        >
+          <div
+            className="flex flex-col w-full max-w-[460px] max-h-[88vh] rounded-xl border border-[#26355c] bg-[#0f1629] text-slate-100 shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#1e2b4e]">
+              <h3 className="text-base font-bold text-white capitalize">
+                {activeToolName || (isFib ? 'Fib retracement' : draft.type)}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowSettingsModal(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {/* Tabs: Style | Coordinates | Visibility */}
+            <div className="flex items-center gap-6 px-5 border-b border-[#1e2b4e] bg-[#0b1120] text-xs font-bold">
+              {[
+                { id: 'style', label: 'Style' },
+                { id: 'coordinates', label: isPosition ? 'Inputs' : 'Coordinates' },
+                { id: 'visibility', label: 'Visibility' },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setSettingsTab(tab.id)}
+                  className={`py-2.5 border-b-2 transition ${
+                    settingsTab === tab.id
+                      ? 'border-white text-white'
+                      : 'border-transparent text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Body */}
+            <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
+              {settingsTab === 'style' && (
+                <div className="space-y-3.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-300">Lines</span>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="color"
+                        value={draft.color || '#2962ff'}
+                        onChange={(e) => setDraft({ ...draft, color: e.target.value, useCustomColor: true })}
+                        className="h-7 w-9 cursor-pointer rounded border border-slate-700 bg-transparent p-0.5"
+                      />
+                      <select
+                        value={draft.lineWidth || 2}
+                        onChange={(e) => setDraft({ ...draft, lineWidth: Number(e.target.value) })}
+                        className="rounded-lg border border-slate-700 bg-[#0b1120] px-2.5 py-1 text-slate-200"
+                      >
+                        {[1, 2, 3, 4].map((w) => (
+                          <option key={w} value={w}>{w} px</option>
+                        ))}
+                      </select>
+                      <select
+                        value={draft.lineStyle || 'solid'}
+                        onChange={(e) => setDraft({ ...draft, lineStyle: e.target.value })}
+                        className="rounded-lg border border-slate-700 bg-[#0b1120] px-2.5 py-1 text-slate-200"
+                      >
+                        <option value="solid">Solid</option>
+                        <option value="dashed">Dashed</option>
+                        <option value="dotted">Dotted</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between">
+                    <span className="text-slate-300">{isPosition ? 'Target / Fill color' : 'Background opacity'}</span>
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="color"
+                        value={draft.fillColor || draft.color || '#2962ff'}
+                        onChange={(e) => setDraft({ ...draft, fillColor: e.target.value })}
+                        className="h-7 w-9 cursor-pointer rounded border border-slate-700 bg-transparent p-0.5"
+                      />
+                      <input
+                        type="range"
+                        min="0"
+                        max="100"
+                        value={Math.round((draft.fillOpacity ?? 0.2) * 100)}
+                        onChange={(e) => setDraft({ ...draft, fillOpacity: Number(e.target.value) / 100 })}
+                        className="w-28 accent-indigo-500"
+                      />
+                    </div>
+                  </div>
+
+                  {isFib && (
+                    <>
+                      <div className="flex items-center justify-between border-t border-[#1e2b4e] pt-3">
+                        <label className="flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(draft.extendRight)}
+                            onChange={(e) => setDraft({ ...draft, extendRight: e.target.checked })}
+                            className="h-4 w-4 accent-white"
+                          />
+                          <span>Extend lines right</span>
+                        </label>
+                        <label className="flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(draft.reverse)}
+                            onChange={(e) => setDraft({ ...draft, reverse: e.target.checked })}
+                            className="h-4 w-4 accent-white"
+                          />
+                          <span>Reverse</span>
+                        </label>
+                      </div>
+
+                      <div className="border-t border-[#1e2b4e] pt-3">
+                        <div className="text-[10px] font-bold uppercase text-slate-400 mb-2">
+                          FIBONACCI LEVELS
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          {FIB_PRESET_LEVELS.map((lvl) => {
+                            const active = (draft.fibLevels || []).includes(lvl);
+                            return (
+                              <label
+                                key={lvl}
+                                className="flex items-center gap-2 rounded-lg bg-[#0b1120] px-2.5 py-1.5 border border-[#1e2b4e] cursor-pointer"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={active}
+                                  onChange={(e) => {
+                                    const cur = draft.fibLevels || [];
+                                    const next = e.target.checked
+                                      ? [...new Set([...cur, lvl])].sort((a, b) => a - b)
+                                      : cur.filter((x) => x !== lvl);
+                                    setDraft({ ...draft, fibLevels: next });
+                                  }}
+                                  className="h-4 w-4 accent-white"
+                                />
+                                <span className="font-mono font-bold text-slate-200">{lvl}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {settingsTab === 'coordinates' && (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                        {isPosition ? 'Entry Price' : '#1 Price'}
+                      </label>
+                      <input
+                        type="number"
+                        step="any"
+                        value={draft.price ?? ''}
+                        onChange={(e) => setDraft({ ...draft, price: parseFloat(e.target.value) || 0 })}
+                        className="w-full rounded-lg border border-slate-700 bg-[#0b1120] px-3 py-1.5 text-white font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                        {isPosition ? 'Take Profit' : '#2 Price'}
+                      </label>
+                      <input
+                        type="number"
+                        step="any"
+                        value={isPosition ? (draft.tp ?? '') : (draft.price2 ?? '')}
+                        onChange={(e) =>
+                          setDraft(
+                            isPosition
+                              ? { ...draft, tp: parseFloat(e.target.value) || 0 }
+                              : { ...draft, price2: parseFloat(e.target.value) || 0 }
+                          )
+                        }
+                        className="w-full rounded-lg border border-slate-700 bg-[#0b1120] px-3 py-1.5 text-white font-mono"
+                      />
+                    </div>
+                  </div>
+                  {isPosition && (
+                    <div>
+                      <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                        Stop Loss
+                      </label>
+                      <input
+                        type="number"
+                        step="any"
+                        value={draft.sl ?? ''}
+                        onChange={(e) => setDraft({ ...draft, sl: parseFloat(e.target.value) || 0 })}
+                        className="w-full rounded-lg border border-slate-700 bg-[#0b1120] px-3 py-1.5 text-white font-mono"
+                      />
+                    </div>
+                  )}
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
+                      Note / Label
+                    </label>
+                    <input
+                      type="text"
+                      value={draft.text || ''}
+                      onChange={(e) => setDraft({ ...draft, text: e.target.value })}
+                      className="w-full rounded-lg border border-slate-700 bg-[#0b1120] px-3 py-1.5 text-white"
+                    />
+                  </div>
+                </div>
+              )}
+
+              {settingsTab === 'visibility' && (
+                <div className="space-y-2.5">
+                  {[
+                    { key: 'ticks', label: 'Ticks', hasRange: false },
+                    { key: 'seconds', label: 'Seconds', hasRange: true, maxLimit: 59 },
+                    { key: 'minutes', label: 'Minutes', hasRange: true, maxLimit: 59 },
+                    { key: 'hours', label: 'Hours', hasRange: true, maxLimit: 24 },
+                    { key: 'days', label: 'Days', hasRange: true, maxLimit: 366 },
+                    { key: 'weeks', label: 'Weeks', hasRange: true, maxLimit: 52 },
+                    { key: 'months', label: 'Months', hasRange: true, maxLimit: 12 },
+                    { key: 'ranges', label: 'Ranges', hasRange: false },
+                  ].map((row) => {
+                    const v = draft.visibility?.[row.key] || { enabled: true, min: 1, max: row.maxLimit || 59 };
+                    return (
+                      <div key={row.key} className="flex items-center justify-between gap-3 py-1">
+                        <label className="flex items-center gap-2.5 w-28 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(v.enabled)}
+                            onChange={(e) =>
+                              setDraft({
+                                ...draft,
+                                visibility: {
+                                  ...draft.visibility,
+                                  [row.key]: { ...v, enabled: e.target.checked },
+                                },
+                              })
+                            }
+                            className="h-4 w-4 accent-white"
+                          />
+                          <span>{row.label}</span>
+                        </label>
+                        {row.hasRange && (
+                          <div className="flex items-center gap-2 flex-1">
+                            <input
+                              type="number"
+                              min="1"
+                              max={row.maxLimit}
+                              value={v.min}
+                              disabled={!v.enabled}
+                              onChange={(e) =>
+                                setDraft({
+                                  ...draft,
+                                  visibility: {
+                                    ...draft.visibility,
+                                    [row.key]: { ...v, min: Number(e.target.value) },
+                                  },
+                                })
+                              }
+                              className="w-16 rounded-lg border border-slate-700 bg-[#0b1120] px-2 py-1 text-center text-white disabled:opacity-40"
+                            />
+                            <input
+                              type="range"
+                              min="1"
+                              max={row.maxLimit}
+                              value={v.max}
+                              disabled={!v.enabled}
+                              onChange={(e) =>
+                                setDraft({
+                                  ...draft,
+                                  visibility: {
+                                    ...draft.visibility,
+                                    [row.key]: { ...v, max: Number(e.target.value) },
+                                  },
+                                })
+                              }
+                              className="flex-1 accent-indigo-500"
+                            />
+                            <input
+                              type="number"
+                              min="1"
+                              max={row.maxLimit}
+                              value={v.max}
+                              disabled={!v.enabled}
+                              onChange={(e) =>
+                                setDraft({
+                                  ...draft,
+                                  visibility: {
+                                    ...draft.visibility,
+                                    [row.key]: { ...v, max: Number(e.target.value) },
+                                  },
+                                })
+                              }
+                              className="w-16 rounded-lg border border-slate-700 bg-[#0b1120] px-2 py-1 text-center text-white disabled:opacity-40"
+                            />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="flex items-center justify-between px-5 py-3.5 border-t border-[#1e2b4e] bg-[#0b1120]">
+              <button
+                type="button"
+                onClick={handleApplyDefaultTemplate}
+                className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[#141d35] px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-[#1c2847]"
+              >
+                <span>Template</span>
+                <ChevronDown className="h-3.5 w-3.5" />
+              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowSettingsModal(false)}
+                  className="rounded-lg border border-slate-700 px-4 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUpdateDrawing(drawing.id, draft);
+                    toast.success('Paramètres de l’outil appliqués');
+                    setShowSettingsModal(false);
+                  }}
+                  className="rounded-lg bg-white px-5 py-1.5 text-xs font-bold text-slate-900 hover:bg-slate-200"
+                >
+                  Ok
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ADD ALERT MODAL */}
+      {showAlertModal && (
+        <div
+          className="fixed inset-0 z-[130] flex items-center justify-center bg-black/75 backdrop-blur-sm p-3"
+          onClick={() => setShowAlertModal(false)}
+        >
+          <div
+            className="flex flex-col w-full max-w-[420px] rounded-xl border border-[#26355c] bg-[#0f1629] text-slate-100 shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#1e2b4e]">
+              <h3 className="text-sm font-bold text-white">
+                Create alert on <span className="text-indigo-400">{symbol}, {timeframe}</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowAlertModal(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 text-xs">
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-slate-400 w-24">Condition</span>
+                <select
+                  value={alertCondition}
+                  onChange={(e) => setAlertCondition(e.target.value)}
+                  className="flex-1 rounded-lg border border-slate-700 bg-[#0b1120] px-3 py-1.5 text-white"
+                >
+                  <option value="Crossing">Crossing {drawing.type}</option>
+                  <option value="Crossing Up">Crossing Up</option>
+                  <option value="Crossing Down">Crossing Down</option>
+                  <option value="Hits level">Hits entry, stop, or target level</option>
+                </select>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-slate-400 w-24">Trigger</span>
+                <select
+                  value={alertTrigger}
+                  onChange={(e) => setAlertTrigger(e.target.value)}
+                  className="flex-1 rounded-lg border border-slate-700 bg-[#0b1120] px-3 py-1.5 text-white"
+                >
+                  <option value="Once only">Once only</option>
+                  <option value="Every time">Every time</option>
+                </select>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-slate-400 w-24">Message</span>
+                <input
+                  type="text"
+                  value={alertMessage}
+                  onChange={(e) => setAlertMessage(e.target.value)}
+                  className="flex-1 rounded-lg border border-slate-700 bg-[#0b1120] px-3 py-1.5 text-white"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-slate-400 w-24">Notifications</span>
+                <span className="flex-1 text-slate-200 font-semibold">App, Toasts</span>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-[#1e2b4e] bg-[#0b1120]">
+              <button
+                type="button"
+                onClick={() => setShowAlertModal(false)}
+                className="rounded-lg border border-slate-700 px-4 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onCreateAlert?.({
+                    id: Date.now(),
+                    symbol,
+                    price: drawing.price || 0,
+                    condition: alertCondition,
+                    trigger: alertTrigger,
+                    message: alertMessage || `${symbol} ${drawing.type}`,
+                    createdAt: new Date().toISOString(),
+                  });
+                  toast.success(`Alerte créée sur ${drawing.type} !`);
+                  setShowAlertModal(false);
+                }}
+                className="rounded-lg bg-white px-5 py-1.5 text-xs font-bold text-slate-900 hover:bg-slate-200"
+              >
+                Create
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
