@@ -61,12 +61,28 @@ export const listOpportunities = asyncHandler(async (req, res) => {
       };
     }
   } else {
-    // Active signals: currently alive
+    // Active signals: strictly prioritize user's own strategy-matched signals; avoid polluting saved custom strategy users with generic SMC signals
+    const hasCustomStrategy = Boolean(
+      isUserAuthenticated &&
+        (user.preferences?.customStrategy?.trim() ||
+          user.preferences?.customStrategyName?.trim() ||
+          (user.preferences?.favoriteStrategy && user.preferences.favoriteStrategy !== 'smc'))
+    );
+    const hasPersonalActive = isUserAuthenticated
+      ? await Opportunity.exists({
+          userId: user._id,
+          status: { $in: ['active', 'NEW_OPPORTUNITY', 'CONFIRMED', 'TRIGGERED', 'ACTIVE'] },
+          expiresAt: { $gt: new Date() },
+        })
+      : false;
+
     filter = {
-      status: 'active',
+      status: { $in: ['active', 'NEW_OPPORTUNITY', 'CONFIRMED', 'TRIGGERED', 'ACTIVE'] },
       expiresAt: { $gt: new Date() },
       outcome: { $in: ['pending', 'hit_tp1'] },
-      $or: isUserAuthenticated ? [{ userId: user._id }, { userId: null }] : [{ userId: null }],
+      ...(isUserAuthenticated && (hasCustomStrategy || hasPersonalActive)
+        ? { userId: user._id }
+        : { $or: isUserAuthenticated ? [{ userId: user._id }, { userId: null }] : [{ userId: null }] }),
     };
   }
 
@@ -250,19 +266,34 @@ export const getOpportunity = asyncHandler(async (req, res) => {
  * Trigger an immediate scan sweep on demand, applying the user's strategy and preferences to the letter.
  */
 export const triggerScan = asyncHandler(async (req, res) => {
-  const customParams = req.body || {};
+  const rawBody = req.body || {};
+  const customParams = rawBody.customParams && typeof rawBody.customParams === 'object'
+    ? { ...rawBody.customParams, market: rawBody.customParams.market || rawBody.market }
+    : rawBody;
   const user = req.user; // contains user preferences & trading plan
 
+  // Expire outdated active opportunities for this user when running a fresh strategy scan so old R:R/SMC signals never linger
+  if (user?._id) {
+    await Opportunity.updateMany(
+      { userId: user._id, status: { $in: ['active', 'NEW_OPPORTUNITY', 'CONFIRMED', 'TRIGGERED', 'ACTIVE'] } },
+      { $set: { status: 'expired' } }
+    );
+  }
+
   const result = await runScan({
-    market: customParams.market,
+    market: customParams.market || rawBody.market,
     user,
     customParams,
   });
 
-  const stratName = customParams.strategyName || user?.preferences?.customStrategyName || 'votre stratégie';
+  const stratName =
+    customParams.strategyName ||
+    user?.preferences?.customStrategyName ||
+    user?.preferences?.favoriteStrategy ||
+    'votre stratégie';
 
   return sendSuccess(res, {
-    message: `Scan du Robot terminé : ${result.created} signaux conformes à "${stratName}" ont été détectés.`,
+    message: `Scan du Robot terminé : ${result.created} signaux strictement conformes à "${stratName}" détectés.`,
     data: result,
   });
 });

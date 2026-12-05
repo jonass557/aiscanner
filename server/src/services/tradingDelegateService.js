@@ -193,7 +193,7 @@ export const evaluateSymbolForDelegate = ({ entryDef, snapshot, config, user = n
       market: entryDef.market,
       timeframe,
       currentPrice: entry,
-      setupType: pick(SETUP_TYPES),
+      setupType: evalRes.setupTypeDetected || pick(SETUP_TYPES),
       direction,
       confidenceScore,
       riskLevel: confidenceScore >= 85 ? 'low' : 'medium',
@@ -407,10 +407,10 @@ export const runDelegateSweep = async () => {
 
         if (recentOpp) continue;
 
-        // Fetch live snapshot
+        // Fetch deep live snapshot (120 bars for accurate multi-indicator & price-action evaluation)
         let snapshot = null;
         try {
-          snapshot = await getMarketSnapshot(resolved.symbol, config.timeframes[0] || 'H1', 30);
+          snapshot = await getMarketSnapshot(resolved.symbol, config.timeframes[0] || 'H1', 120);
         } catch {
           continue;
         }

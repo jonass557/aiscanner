@@ -394,8 +394,21 @@ export const computeStrategicOverlay = ({
   const targetRR = Number(strategyObj?.targetRiskReward) || (rrMatch ? parseFloat(rrMatch[1]) : 3.0);
 
   const isOrderAlreadyHit = (e, s, t1) => {
+    if (tradePlan && (tradePlan.entry || tradePlan.stopLoss || tradePlan.takeProfit1)) return false;
     if (e == null || s == null || t1 == null) return false;
     return isBullish ? last.close >= t1 || last.close <= s : last.close <= t1 || last.close >= s;
+  };
+
+  const computeCleanRR = (e, s, t) => {
+    if (tradePlan?.riskReward && String(tradePlan.riskReward).includes(':')) {
+      const m = String(tradePlan.riskReward).match(/1\s*:\s*(\d+(?:\.\d+)?)/);
+      if (m && parseFloat(m[1]) > 0.1) return `1:${parseFloat(m[1]).toFixed(1)}`;
+    }
+    if (e == null || s == null || t == null) return `1:${targetRR.toFixed(1)}`;
+    const r = Math.abs(e - s);
+    const rew = Math.abs(t - e);
+    if (r <= 1e-9 || rew <= 1e-9) return `1:${targetRR.toFixed(1)}`;
+    return `1:${Math.max(0.5, rew / r).toFixed(1)}`;
   };
 
   if (isSnR) {
@@ -439,11 +452,12 @@ export const computeStrategicOverlay = ({
     );
     const risk = Math.max(Math.abs(entry - sl), range * 0.05);
     let tp1 = fmt(
-      tradePlan?.takeProfit1 || (isBullish ? entry + risk * 1.6 : entry - risk * 1.6)
+      tradePlan?.takeProfit1 || (isBullish ? entry + risk * targetRR : entry - risk * targetRR)
     );
     let tp2 = fmt(
-      tradePlan?.takeProfit2 || (isBullish ? resistanceZone.bottom : supportZone.top)
+      tradePlan?.takeProfit2 || tp1
     );
+    const rrLabel = computeCleanRR(entry, sl, tp2);
     if (isOrderAlreadyHit(entry, sl, tp1)) {
       entry = null;
       sl = null;
@@ -452,7 +466,7 @@ export const computeStrategicOverlay = ({
     }
 
     return {
-      strategyName: strategyObj?.name || 'Support & Résistance Institutionnel (Price Action)',
+      strategyName: strategyObj?.name || 'Price Action Institutionnel (Support & Résistance)',
       methodology: 'support_resistance',
       direction: dir,
       trend: isBullish
@@ -483,16 +497,21 @@ export const computeStrategicOverlay = ({
       sl,
       tp1,
       tp2,
-      riskReward: `1:${(Math.abs(tp2 - entry) / risk).toFixed(1)}`,
+      riskReward: rrLabel,
       confluences:
-        strategyObj?.rules?.length > 0
-          ? strategyObj.rules
-          : [
-              'Barrière horizontale majeure testée à plusieurs reprises',
-              'Poches de liquidité Equal Highs / Equal Lows identifiées près des bornes',
-              'Confirmation par rejet de mèche (Pinbar / Englobante)',
-              `Objectif de prise de profit sur la borne opposée (R:R 1:${targetRR})`,
-            ],
+        customStrategyText?.trim()
+          ? customStrategyText
+              .split(/\n|•|-/)
+              .map((s) => s.trim())
+              .filter(Boolean)
+          : strategyObj?.rules?.length > 0
+            ? strategyObj.rules
+            : [
+                'Barrière horizontale majeure testée à plusieurs reprises',
+                'Poches de liquidité Equal Highs / Equal Lows identifiées près des bornes',
+                'Confirmation par rejet de mèche (Pinbar / Englobante)',
+                `Objectif de prise de profit strict (R:R 1:${targetRR})`,
+              ],
     };
   }
 
@@ -530,10 +549,9 @@ export const computeStrategicOverlay = ({
         (isBullish ? demandZone.bottom - range * 0.04 : supplyZone.top + range * 0.04)
     );
     const risk = Math.max(Math.abs(entry - sl), range * 0.05);
-    let tp1 = fmt(tradePlan?.takeProfit1 || (isBullish ? entry + risk * 1.8 : entry - risk * 1.8));
-    let tp2 = fmt(
-      tradePlan?.takeProfit2 || (isBullish ? entry + risk * targetRR : entry - risk * targetRR)
-    );
+    let tp1 = fmt(tradePlan?.takeProfit1 || (isBullish ? entry + risk * targetRR : entry - risk * targetRR));
+    let tp2 = fmt(tradePlan?.takeProfit2 || tp1);
+    const rrLabel = computeCleanRR(entry, sl, tp2);
     if (isOrderAlreadyHit(entry, sl, tp1)) {
       entry = null;
       sl = null;
@@ -569,7 +587,7 @@ export const computeStrategicOverlay = ({
       sl,
       tp1,
       tp2,
-      riskReward: `1:${(Math.abs(tp2 - entry) / risk).toFixed(1)}`,
+      riskReward: rrLabel,
       confluences:
         strategyObj?.rules?.length > 0
           ? strategyObj.rules
@@ -630,6 +648,7 @@ export const computeStrategicOverlay = ({
     tradePlan?.takeProfit1 || (isBullish ? entry + risk * targetRR : entry - risk * targetRR)
   );
   let tp2 = fmt(tradePlan?.takeProfit2 || tp1);
+  const rrLabelSmc = computeCleanRR(entry, sl, tp2);
 
   if (isOrderAlreadyHit(entry, sl, tp1)) {
     if (!tradePlan) {
@@ -696,7 +715,7 @@ export const computeStrategicOverlay = ({
     sl,
     tp1,
     tp2,
-    riskReward: `1:${(Math.abs(tp2 - entry) / risk).toFixed(1)}`,
+    riskReward: rrLabelSmc,
     confluences:
       customStrategyText?.trim()
         ? customStrategyText

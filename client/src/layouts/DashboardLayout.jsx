@@ -47,12 +47,15 @@ function SubscriptionCountdown({ user, isLifetime, canScan, lang, variant = 'pil
   const diffMs = targetEndDate ? new Date(targetEndDate).getTime() - nowMs : 0;
 
   let countdownText = '';
+  let mobileCountdownText = '';
   let isExpiredCountdown = false;
   if (isLifetime) {
     countdownText = lang === 'fr' ? 'Accès à Vie ∞' : 'Lifetime ∞';
+    mobileCountdownText = lang === 'fr' ? 'À vie ∞' : 'Lifetime ∞';
   } else if (!targetEndDate || diffMs <= 0 || !canScan) {
     isExpiredCountdown = true;
     countdownText = lang === 'fr' ? 'Expiré' : 'Expired';
+    mobileCountdownText = countdownText;
   } else {
     const days = Math.floor(diffMs / 86400000);
     const hours = Math.floor((diffMs % 86400000) / 3600000);
@@ -60,6 +63,7 @@ function SubscriptionCountdown({ user, isLifetime, canScan, lang, variant = 'pil
     const secs = Math.floor((diffMs % 60000) / 1000);
     const dUnit = lang === 'fr' ? 'j' : 'd';
     countdownText = `${days}${dUnit} ${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    mobileCountdownText = `${days}${dUnit} ${String(hours).padStart(2, '0')}h`;
   }
 
   if (variant === 'sidebar') {
@@ -86,7 +90,7 @@ function SubscriptionCountdown({ user, isLifetime, canScan, lang, variant = 'pil
     <Link
       to="/dashboard/subscription"
       title={lang === 'fr' ? 'Temps restant avant expiration de votre abonnement' : 'Remaining time before subscription expiration'}
-      className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-bold transition shadow-sm ${
+      className={`flex items-center gap-1 rounded-lg border px-1.5 py-1 sm:px-2.5 text-[10px] sm:text-xs font-bold whitespace-nowrap shrink-0 transition shadow-sm ${
         isExpiredCountdown
           ? 'border-rose-500/40 bg-rose-500/10 text-rose-400 animate-pulse'
           : isLifetime
@@ -94,8 +98,9 @@ function SubscriptionCountdown({ user, isLifetime, canScan, lang, variant = 'pil
           : 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
       }`}
     >
-      <Clock className="h-3.5 w-3.5 shrink-0" />
-      <span className="font-mono tabular-nums">{countdownText}</span>
+      <Clock className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0" />
+      <span className="font-mono tabular-nums sm:hidden">{mobileCountdownText}</span>
+      <span className="font-mono tabular-nums hidden sm:inline">{countdownText}</span>
     </Link>
   );
 }
@@ -314,13 +319,13 @@ export default function DashboardLayout() {
 
       {/* Main Container */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex items-center justify-between border-b border-[#1E2B4E] bg-[#0B1124]/95 px-4 py-2.5 backdrop-blur-md lg:px-6">
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+        <header className="sticky top-0 z-30 flex items-center justify-between gap-1.5 border-b border-[#1E2B4E] bg-[#0B1124]/95 px-2.5 py-2 sm:px-4 sm:py-2.5 backdrop-blur-md lg:px-6">
+          <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 shrink">
             {/* Sidebar Menu Toggle Button (hidden on Backtesting) */}
             {!isBacktesting && (
               <button
                 onClick={() => setOpen(!open)}
-                className="flex items-center gap-1.5 rounded-xl border border-[#1E2B4E] bg-[#101730] px-2.5 py-1.5 text-xs font-bold text-slate-200 hover:bg-[#182246] transition"
+                className="flex items-center gap-1.5 rounded-xl border border-[#1E2B4E] bg-[#101730] px-2 py-1.5 sm:px-2.5 text-xs font-bold text-slate-200 hover:bg-[#182246] transition shrink-0"
                 title={t('featuresMenu')}
               >
                 <Menu className="h-4 w-4 text-emerald-400" />
@@ -329,12 +334,12 @@ export default function DashboardLayout() {
             )}
 
             {/* Persistent Site Logo in Top Navbar */}
-            <Link to="/dashboard" className="flex items-center gap-2.5 shrink-0 pr-1">
+            <Link to="/dashboard" className="flex items-center gap-2 shrink-0">
               {branding?.logoUrl && (
                 <img
                   src={branding.logoUrl}
                   alt="AIScanner"
-                  className="h-9 w-9 rounded-lg object-cover shadow-md shadow-cyan-500/25"
+                  className="h-8 w-8 sm:h-9 sm:w-9 rounded-lg object-cover shadow-md shadow-cyan-500/25"
                 />
               )}
               <span className="hidden sm:inline text-base font-black tracking-tight leading-none">
@@ -346,10 +351,11 @@ export default function DashboardLayout() {
             {location.pathname !== '/dashboard' && (
               <button
                 onClick={() => navigate('/dashboard')}
-                className="flex items-center gap-1.5 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 px-3 py-1.5 text-xs font-bold transition border border-indigo-500/30"
+                className="flex items-center gap-1 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 px-2 py-1.5 sm:px-3 text-xs font-bold transition border border-indigo-500/30 shrink-0"
+                title="Retour au Dashboard"
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">{lang === 'fr' ? 'Dashboard' : 'Dashboard'}</span>
+                <span className="hidden sm:inline">Dashboard</span>
               </button>
             )}
 
@@ -366,22 +372,22 @@ export default function DashboardLayout() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 sm:gap-3">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             {/* Live Subscription Countdown Pill */}
             <SubscriptionCountdown user={user} isLifetime={isLifetime} canScan={canScan} lang={lang} variant="pill" />
 
             {/* Language Switcher Button */}
             <button
               onClick={toggleLanguage}
-              className="flex items-center gap-1.5 rounded-lg border border-[#1E2B4E] bg-[#101730] px-2.5 py-1 text-xs font-bold text-slate-200 hover:bg-[#182246] transition shadow-sm"
+              className="flex items-center gap-1 rounded-lg border border-[#1E2B4E] bg-[#101730] px-1.5 py-1 sm:px-2.5 text-[10px] sm:text-xs font-bold text-slate-200 hover:bg-[#182246] transition shadow-sm whitespace-nowrap shrink-0"
               title="Changer de langue / Switch language"
             >
-              <Globe className="h-3.5 w-3.5 text-cyan-400" />
-              <span>{lang === 'fr' ? 'EN 🇬🇧' : 'FR 🇫🇷'}</span>
+              <Globe className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-cyan-400 shrink-0" />
+              <span>{lang === 'fr' ? 'EN' : 'FR'}</span>
             </button>
 
-            <div className="flex items-center gap-2">
-              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-cyan-500 text-sm font-bold text-white shadow-sm">
+            <div className="flex items-center gap-2 shrink-0">
+              <div className="flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-cyan-500 text-xs sm:text-sm font-bold text-white shadow-sm">
                 {(user?.firstName?.[0] || user?.email?.[0] || 'U').toUpperCase()}
               </div>
               <span className="hidden text-sm font-semibold sm:block text-slate-200">

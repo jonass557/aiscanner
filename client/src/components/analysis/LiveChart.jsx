@@ -121,6 +121,7 @@ export default function LiveChart({
     }
   }, [initialTf]);
   const [candles, setCandles] = useState([]);
+  const [chartHeight, setChartHeight] = useState(() => (singleSignalMode ? 440 : 480));
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [isRealFeed, setIsRealFeed] = useState(false);
@@ -310,18 +311,22 @@ export default function LiveChart({
   const strategicOverlay = useMemo(() => {
     if (!candles || candles.length < 20) return null;
 
-    const stratText = typeof strategy === 'string' ? strategy : strategy?.rules?.join('\n') || '';
+    const stratObj = typeof strategy === 'object' && strategy ? strategy : null;
+    const stratName = stratObj?.name || (typeof strategy === 'string' ? strategy : '');
+    const stratText = typeof strategy === 'string' ? strategy : (stratObj?.rules || []).join('\n');
+    const norm = `${stratName} ${stratText}`.toLowerCase();
     const strategyKey =
-      stratText.toLowerCase().includes('support') || stratText.toLowerCase().includes('résistance')
+      norm.includes('support') || norm.includes('résistance') || norm.includes('resistance') || norm.includes('price action')
         ? 'support_resistance'
-        : stratText.toLowerCase().includes('trend') || stratText.toLowerCase().includes('ema')
+        : norm.includes('trend') || norm.includes('ema')
           ? 'trend_following'
-          : stratText.toLowerCase().includes('ict')
+          : norm.includes('ict')
             ? 'ict'
             : 'smc';
 
     return computeStrategicOverlay({
       candles,
+      strategyObj: stratObj,
       strategyKey,
       customStrategyText: stratText,
       tradePlan,
@@ -348,11 +353,15 @@ export default function LiveChart({
     if (!chartRef.current) {
       const chart = createChart(chartContainerRef.current, {
         width: chartContainerRef.current.clientWidth,
-        height: 480,
+        height: chartHeight,
         layout: {
           background: { type: ColorType.Solid, color: '#090d16' },
           textColor: '#94a3b8',
           fontSize: 12,
+          attributionLogo: false,
+        },
+        watermark: {
+          visible: false,
         },
         grid: {
           vertLines: { color: 'rgba(30, 41, 59, 0.4)' },
@@ -363,19 +372,21 @@ export default function LiveChart({
         },
         rightPriceScale: {
           borderColor: 'rgba(51, 65, 85, 0.6)',
-          scaleMargins: { top: 0.12, bottom: 0.12 },
+          scaleMargins: { top: 0.14, bottom: 0.14 },
           autoScale: true,
         },
         timeScale: {
           borderColor: 'rgba(51, 65, 85, 0.6)',
           timeVisible: true,
           secondsVisible: false,
+          rightOffset: 10,
+          barSpacing: 8,
         },
         handleScroll: {
           mouseWheel: true,
           pressedMouseMove: true,
           horzTouchDrag: true,
-          vertTouchDrag: false, // Allows natural vertical page scrolling on mobile
+          vertTouchDrag: true,
         },
         handleScale: {
           axisPressedMouseMove: { time: true, price: true },
@@ -482,6 +493,14 @@ export default function LiveChart({
     }
   }, [chartType, tvSettings?.symbol]);
 
+  useEffect(() => {
+    if (chartRef.current) {
+      try {
+        chartRef.current.applyOptions({ height: chartHeight });
+      } catch {}
+    }
+  }, [chartHeight]);
+
   // Update candle data & plot strategic lines
   useEffect(() => {
     if (!seriesRef.current || candles.length === 0) return;
@@ -492,7 +511,14 @@ export default function LiveChart({
     );
     if (chartRef.current) {
       try {
-        chartRef.current.timeScale().fitContent();
+        if (singleSignalMode && candles.length > 70) {
+          chartRef.current.timeScale().setVisibleLogicalRange({
+            from: Math.max(0, candles.length - 68),
+            to: candles.length + 10,
+          });
+        } else {
+          chartRef.current.timeScale().fitContent();
+        }
       } catch {}
     }
     clearChartLines();
@@ -886,10 +912,18 @@ export default function LiveChart({
               provider={activeProvider}
               bar={lastBar}
               decimals={getDecimals(lastBar?.close || 1)}
-              showBuySell={tvSettings?.trading?.buySellButtons !== false}
+              showBuySell={!singleSignalMode && tvSettings?.trading?.buySellButtons !== false}
               onSell={() => toast.success(`Ordre SELL ${activeSymbol} @ ${lastBar?.close}`)}
               onBuy={() => toast.success(`Ordre BUY ${activeSymbol} @ ${lastBar?.close}`)}
             />
+            <style>{`
+              #tv-attr-logo, a[href*="tradingview.com"], [data-tv-attr-logo] {
+                display: none !important;
+                visibility: hidden !important;
+                opacity: 0 !important;
+                pointer-events: none !important;
+              }
+            `}</style>
             <ChartDrawingOverlay
               chartRef={chartRef}
               seriesRef={seriesRef}
@@ -949,9 +983,9 @@ export default function LiveChart({
           </div>
         )}
 
-        {/* Minimalist Floating HUD: strictly Entry, SL, and TP on signal charts */}
+        {/* Minimalist Floating HUD: hidden on narrow mobile in signal mode to keep candles crystal clear */}
         {autoTrace && strategicOverlay && (
-          <div className="absolute top-2.5 right-16 z-10 pointer-events-none flex flex-wrap gap-1 max-w-[85%] justify-end">
+          <div className={`absolute top-2.5 right-16 z-10 pointer-events-none flex-wrap gap-1 max-w-[85%] justify-end ${singleSignalMode ? 'hidden md:flex' : 'flex'}`}>
             {(tradePlan?.entry || strategicOverlay.entry) && (
               <span className="px-2 py-0.5 rounded-md bg-blue-950/80 backdrop-blur-md border border-blue-500/40 text-[9.5px] font-mono font-bold text-blue-300 shadow">
                 {(tradePlan?.direction || decision || strategicOverlay.direction) === 'BUY' ? '▲ ENTRÉE' : '▼ ENTRÉE'} {tradePlan?.entry || strategicOverlay.entry}
@@ -980,7 +1014,77 @@ export default function LiveChart({
           </div>
         )}
 
-          <div ref={chartContainerRef} className="h-[480px] w-full" />
+          <div ref={chartContainerRef} style={{ height: `${chartHeight}px` }} className="w-full touch-pan-x touch-pan-y" />
+          {/* Interactive Chart Stretch & Zoom Bar */}
+          <div className="flex items-center justify-between border-t border-slate-800/80 bg-[#0b1020] px-3 py-1 text-[11px] text-slate-400">
+            <div
+              className="flex items-center gap-1.5 cursor-ns-resize select-none hover:text-white transition touch-none"
+              title="Glisser verticalement pour étirer la hauteur du graphique"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                const startY = e.clientY;
+                const startH = chartHeight;
+                const onMove = (mv) => setChartHeight(Math.max(300, Math.min(920, startH + (mv.clientY - startY))));
+                const onUp = () => {
+                  window.removeEventListener('pointermove', onMove);
+                  window.removeEventListener('pointerup', onUp);
+                };
+                window.addEventListener('pointermove', onMove);
+                window.addEventListener('pointerup', onUp);
+              }}
+            >
+              <span>↕</span>
+              <span className="font-semibold">Étirer graphique ({chartHeight}px)</span>
+            </div>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    const r = chartRef.current?.timeScale().getVisibleLogicalRange();
+                    if (r) {
+                      const span = (r.to - r.from) * 0.25;
+                      chartRef.current.timeScale().setVisibleLogicalRange({ from: r.from - span, to: r.to + span * 0.2 });
+                    }
+                  } catch {}
+                }}
+                className="rounded px-1.5 py-0.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold"
+                title="Dézoomer horizontalement"
+              >
+                −
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    const r = chartRef.current?.timeScale().getVisibleLogicalRange();
+                    if (r) {
+                      const span = (r.to - r.from) * 0.2;
+                      chartRef.current.timeScale().setVisibleLogicalRange({ from: r.from + span, to: r.to - span * 0.2 });
+                    }
+                  } catch {}
+                }}
+                className="rounded px-1.5 py-0.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold"
+                title="Zoomer / Étirer les bougies"
+              >
+                +
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setChartHeight((h) => (h >= 620 ? 440 : 640));
+                  try {
+                    chartRef.current?.priceScale('right').applyOptions({ autoScale: true });
+                    chartRef.current?.timeScale().fitContent();
+                  } catch {}
+                }}
+                className="rounded px-2 py-0.5 bg-slate-800 hover:bg-slate-700 text-brand-400 font-semibold"
+                title="Agrandir / Réinitialiser la vue"
+              >
+                {chartHeight >= 620 ? 'Réduire' : 'Agrandir'}
+              </button>
+            </div>
+          </div>
           </div>
           <TradingViewBottomBar
             activeRange={activeRange}

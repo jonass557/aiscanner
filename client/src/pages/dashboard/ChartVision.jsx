@@ -197,6 +197,8 @@ export default function ChartVision() {
   const [candles, setCandles] = useState([]);
   const [analysis, setAnalysis] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [chartHeight, setChartHeight] = useState(640);
+  const updateOverlaysRef = useRef(null);
   const [refreshing, setRefreshing] = useState(false);
   const [autoTrace, setAutoTrace] = useState(true);
   const [isRealFeed, setIsRealFeed] = useState(false);
@@ -344,11 +346,15 @@ export default function ChartVision() {
     if (!chartRef.current) {
       const chart = createChart(chartContainerRef.current, {
         width: chartContainerRef.current.clientWidth,
-        height: chartContainerRef.current.clientHeight || 700,
+        height: chartHeight,
         layout: {
           background: { type: ColorType.Solid, color: '#090d16' },
           textColor: '#94a3b8',
           fontSize: 12,
+          attributionLogo: false,
+        },
+        watermark: {
+          visible: false,
         },
         grid: {
           vertLines: { color: 'rgba(30, 41, 59, 0.4)' },
@@ -366,12 +372,14 @@ export default function ChartVision() {
           borderColor: 'rgba(51, 65, 85, 0.6)',
           timeVisible: true,
           secondsVisible: false,
+          barSpacing: 8,
+          minBarSpacing: 1,
         },
         handleScroll: {
           mouseWheel: true,
           pressedMouseMove: true,
           horzTouchDrag: true,
-          vertTouchDrag: false, // Permet le défilement vertical fluide sur mobile
+          vertTouchDrag: true,
         },
         handleScale: {
           axisPressedMouseMove: { time: true, price: true },
@@ -391,11 +399,17 @@ export default function ChartVision() {
       chartRef.current = chart;
       seriesRef.current = series;
 
+      chart.timeScale().subscribeVisibleTimeRangeChange(() => {
+        updateOverlaysRef.current?.();
+      });
+      chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
+        updateOverlaysRef.current?.();
+      });
+
       const handleResize = () => {
         if (chartContainerRef.current && chartRef.current) {
           chartRef.current.applyOptions({
             width: chartContainerRef.current.clientWidth,
-            height: chartContainerRef.current.clientHeight || 700,
           });
         }
       };
@@ -409,6 +423,15 @@ export default function ChartVision() {
       };
     }
   }, []);
+
+  useEffect(() => {
+    if (chartRef.current) {
+      try {
+        chartRef.current.applyOptions({ height: chartHeight });
+        updateOverlaysRef.current?.();
+      } catch {}
+    }
+  }, [chartHeight]);
 
   // Update chart data & plot strategy overlays & Long/Short Position Tool
   useEffect(() => {
@@ -606,6 +629,7 @@ export default function ChartVision() {
       }
     };
 
+    updateOverlaysRef.current = updateOverlays;
     updateOverlays();
   }, [candles, analysis, autoTrace, selectedPair]);
 
@@ -1099,9 +1123,9 @@ export default function ChartVision() {
             </div>
           </div>
 
-          {/* Interactive Chart Container with Visual Shaded Bands & Long/Short Position Tool */}
+          {/* Interactive Chart Container with Visual Shaded Bands & Stretchable Canvas */}
           <div
-            className="relative flex-1 min-h-[580px] lg:min-h-[700px] w-full bg-[#090d16]"
+            className="relative flex-1 w-full bg-[#090d16] overflow-hidden"
             onContextMenu={(e) => {
               e.preventDefault();
               if (!chartContainerRef.current || !seriesRef.current) return;
@@ -1155,8 +1179,94 @@ export default function ChartVision() {
               </div>
             )}
 
+            {/* Remove TradingView attribution logo; show ONLY AISCANNER */}
+            <style>{`
+              #tv-attr-logo, a[href*="tradingview.com"], [data-tv-attr-logo] {
+                display: none !important;
+                visibility: hidden !important;
+                opacity: 0 !important;
+                pointer-events: none !important;
+              }
+            `}</style>
+            <div className="pointer-events-none absolute bottom-8 left-3 z-20 flex items-center gap-1.5 select-none opacity-85">
+              <span className="text-sm font-black tracking-tight">
+                <span className="text-white">AI</span>
+                <span className="text-emerald-400">Scanner</span>
+              </span>
+            </div>
+
             {/* The Lightweight Charts DOM element */}
-            <div ref={chartContainerRef} className="h-full min-h-[420px] sm:min-h-[520px] lg:min-h-[680px] w-full" />
+            <div ref={chartContainerRef} style={{ height: `${chartHeight}px` }} className="w-full" />
+          </div>
+
+          {/* Interactive Stretch & Zoom Bar (identical smooth stretching UX to Backtesting) */}
+          <div className="flex items-center justify-between border-t border-gray-800 bg-[#0b1020] px-4 py-1.5 text-[11px] text-gray-400">
+            <div
+              className="flex items-center gap-1.5 cursor-ns-resize select-none hover:text-white transition touch-none"
+              title="Glisser verticalement pour étirer le graphique"
+              onPointerDown={(e) => {
+                e.preventDefault();
+                const startY = e.clientY;
+                const startH = chartHeight;
+                const onMove = (mv) => setChartHeight(Math.max(360, Math.min(960, startH + (mv.clientY - startY))));
+                const onUp = () => {
+                  window.removeEventListener('pointermove', onMove);
+                  window.removeEventListener('pointerup', onUp);
+                };
+                window.addEventListener('pointermove', onMove);
+                window.addEventListener('pointerup', onUp);
+              }}
+            >
+              <span>↕</span>
+              <span className="font-semibold">Étirer graphique ({chartHeight}px)</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    const r = chartRef.current?.timeScale().getVisibleLogicalRange();
+                    if (r) {
+                      const span = (r.to - r.from) * 0.25;
+                      chartRef.current.timeScale().setVisibleLogicalRange({ from: r.from - span, to: r.to + span * 0.2 });
+                    }
+                  } catch {}
+                }}
+                className="rounded px-2 py-0.5 bg-gray-800 hover:bg-gray-700 text-gray-200 font-bold"
+                title="Dézoomer"
+              >
+                −
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    const r = chartRef.current?.timeScale().getVisibleLogicalRange();
+                    if (r) {
+                      const span = (r.to - r.from) * 0.2;
+                      chartRef.current.timeScale().setVisibleLogicalRange({ from: r.from + span, to: r.to - span * 0.2 });
+                    }
+                  } catch {}
+                }}
+                className="rounded px-2 py-0.5 bg-gray-800 hover:bg-gray-700 text-gray-200 font-bold"
+                title="Zoomer / Étirer les bougies"
+              >
+                +
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    chartRef.current?.priceScale('right').applyOptions({ autoScale: true });
+                    chartRef.current?.timeScale().fitContent();
+                  } catch {}
+                }}
+                className="rounded px-2 py-0.5 bg-gray-800 hover:bg-gray-700 text-brand-400 font-semibold"
+                title="Réinitialiser l'échelle"
+              >
+                Auto
+              </button>
+            </div>
           </div>
 
           {/* Bottom Chart Footer with Price Stats */}

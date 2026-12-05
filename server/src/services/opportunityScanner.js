@@ -187,13 +187,18 @@ const generateSetupFromSnapshot = ({ entryDef, snapshot, user = null, customPara
     direction = Math.random() > 0.5 ? 'BUY' : 'SELL';
   }
 
-  // Factor in user strategy & trading plan with 100% strict adherence
-  const strategyName =
+  const strategyMatchedName =
     customParams?.strategyName ||
     user?.preferences?.customStrategyName ||
-    (user?.preferences?.favoriteStrategy === 'custom'
+    (user?.preferences?.favoriteStrategy === 'price-action'
+      ? 'Price Action Institutionnel & S/R'
+      : user?.preferences?.favoriteStrategy === 'ict'
+      ? 'Inner Circle Trader (ICT Precision)'
+      : user?.preferences?.favoriteStrategy === 'custom'
       ? 'Stratégie Personnalisée Utilisateur'
       : user?.preferences?.favoriteStrategy || 'Smart Money Concepts (SMC)');
+
+  const strategyName = strategyMatchedName;
 
   const strategyRulesText =
     customParams?.strategyRules ||
@@ -236,6 +241,7 @@ const generateSetupFromSnapshot = ({ entryDef, snapshot, user = null, customPara
   }
 
   direction = evalRes.direction;
+  setupType = evalRes.setupTypeDetected || setupType;
   const confidenceScore = evalRes.confidenceScore;
   const riskLevel = confidenceScore >= 85 ? 'low' : 'medium';
 
@@ -392,11 +398,11 @@ export const runScan = async ({ market, user = null, customParams = null } = {})
 
   for (const entryDef of universe) {
     try {
-      // Fetch live price / candles
+      // Fetch deep live price / candles (120 bars for EMA50, MACD, Bollinger, Price Action Swings & FVG)
       let snapshot = null;
       try {
         const tf = customParams?.timeframe || user?.preferences?.favoriteTimeframes?.[0] || 'H1';
-        snapshot = await getMarketSnapshot(entryDef.symbol, tf, 40);
+        snapshot = await getMarketSnapshot(entryDef.symbol, tf, 120);
       } catch (err) {
         // Fallback to base price
       }

@@ -106,13 +106,20 @@ export const getPreferences = asyncHandler(async (req, res) => {
 // Whitelist of updatable preference keys, with light coercion/validation.
 const PREFERENCE_FIELDS = {
   level: (v) => (['beginner', 'intermediate', 'expert'].includes(v) ? v : undefined),
-  favoriteStrategy: (v) => (['smc', 'ict', 'price-action', 'custom'].includes(v) ? v : undefined),
+  favoriteStrategy: (v) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 80) : undefined),
+  customStrategyName: (v) => (typeof v === 'string' ? v.trim().slice(0, 120) : undefined),
   customStrategy: (v) => (typeof v === 'string' ? v.slice(0, 3000) : undefined),
   customTradingPlan: (v) => (typeof v === 'string' ? v.slice(0, 4000) : undefined),
+  favoriteSession: (v) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 40) : undefined),
   opportunityEmailAlerts: (v) => (typeof v === 'boolean' ? v : Boolean(v)),
   minOpportunityConfidence: (v) => (Number.isFinite(+v) ? Math.min(100, Math.max(70, +v)) : undefined),
   riskPercent: (v) => (Number.isFinite(+v) ? Math.min(100, Math.max(0.1, +v)) : undefined),
-  minRiskReward: (v) => (Number.isFinite(+v) ? Math.min(20, Math.max(0.5, +v)) : undefined),
+  minRiskReward: (v) => {
+    if (v == null || v === '') return undefined;
+    const raw = String(v).trim().replace(/^1\s*:\s*/i, '').replace(',', '.');
+    const num = parseFloat(raw);
+    return Number.isFinite(num) ? Math.min(20, Math.max(0.5, num)) : undefined;
+  },
   favoriteMarkets: (v) => (Array.isArray(v) ? v.map(String).slice(0, 20) : undefined),
   favoriteTimeframes: (v) => (Array.isArray(v) ? v.map(String).slice(0, 20) : undefined),
   language: (v) => (['fr', 'en'].includes(v) ? v : undefined),

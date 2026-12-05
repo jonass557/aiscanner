@@ -191,7 +191,8 @@ export default function Opportunities() {
       setCustomStrategyText('Prise de liquidité BSL/SSL en Killzone\nChangement de structure de marché (MSS/CHoCH)\nCréation d\'un Fair Value Gap (FVG) évident\nEntrée OTE (Optimal Trade Entry 62%-79%)');
     } else if (val === 'price-action') {
       setCustomStrategyName('Price Action Institutionnel');
-      setCustomStrategyText('Rejet net sur niveau Support/Résistance majeur\nBougie de signal (Pinbar ou Engulfing)\nRatio Risque/Rendement minimum 1:2.5');
+      setCustomStrategyText('Rejet net sur niveau Support/Résistance majeur\nBougie de signal (Pinbar ou Engulfing)\nRatio Risque/Rendement minimum 1:3.0');
+      setMinRiskReward('1:3.0');
     } else if (val === 'custom') {
       if (!customStrategyName) setCustomStrategyName('Ma Stratégie Personnalisée');
     }
@@ -892,6 +893,9 @@ export default function Opportunities() {
                   {t('strategy')} : {selected.strategyMatched}
                 </Badge>
               )}
+              <Badge tone="green">
+                R:R {selected.riskRewardRatio || minRiskReward || '1:3'}
+              </Badge>
               {selected.outcome && selected.outcome !== 'pending' && (
                 <Badge tone={selected.outcome.includes('tp') ? 'green' : 'red'}>
                   {selected.outcome === 'hit_tp2'
@@ -903,18 +907,44 @@ export default function Opportunities() {
               )}
             </div>
 
-            {/* Real-time Candlestick Chart */}
+            {/* Real-time Candlestick Chart (stretchable + 1:3 Entry/SL/TP + real user strategy) */}
             <div className="rounded-2xl border border-gray-200 dark:border-gray-800 overflow-hidden">
               <LiveChart
                 symbol={selected.symbol}
                 timeframe={selected.timeframe}
                 decision={selected.direction}
-                singleSignalMode={true}
-                tradePlan={{
-                  entry: selected.entry,
-                  stopLoss: selected.stopLoss,
-                  takeProfit1: selected.takeProfit1,
+                strategy={{
+                  name: selected.strategyMatched || customStrategyName || 'Smart Money Concepts (SMC)',
+                  rules: selected.confluences || [],
+                  targetRiskReward: (() => {
+                    const rrSrc = selected.riskRewardRatio || minRiskReward || '1:3';
+                    const m = String(rrSrc).match(/1\s*:\s*(\d+(?:\.\d+)?)/);
+                    return m ? parseFloat(m[1]) : 3.0;
+                  })(),
                 }}
+                singleSignalMode={true}
+                tradePlan={(() => {
+                  const e = Number(selected.entry);
+                  const s = Number(selected.stopLoss);
+                  const rrStr = selected.riskRewardRatio || minRiskReward || '1:3';
+                  const m = String(rrStr).match(/1\s*:\s*(\d+(?:\.\d+)?)/);
+                  const mult = m && parseFloat(m[1]) >= 1.5 ? parseFloat(m[1]) : 3.0;
+                  let tp = Number(selected.takeProfit2 || selected.takeProfit1);
+                  const riskDist = Math.abs(e - s);
+                  if (Number.isFinite(e) && Number.isFinite(s) && riskDist > 0) {
+                    const currentMult = Number.isFinite(tp) ? Math.abs(tp - e) / riskDist : 0;
+                    if (currentMult < 1.2) {
+                      tp = Number((selected.direction === 'BUY' ? e + riskDist * mult : e - riskDist * mult).toFixed(e < 10 ? 5 : e < 1000 ? 2 : 1));
+                    }
+                  }
+                  return {
+                    entry: e,
+                    stopLoss: s,
+                    takeProfit1: tp,
+                    takeProfit2: tp,
+                    riskReward: `1:${mult.toFixed(1).replace(/\.0$/, '')}`,
+                  };
+                })()}
               />
             </div>
 
