@@ -41,6 +41,8 @@ import TradingViewStatusOverlay from '../chart/TradingViewStatusOverlay.jsx';
 import TradingViewBottomBar from '../chart/TradingViewBottomBar.jsx';
 import TradingViewRightSidebar from '../chart/TradingViewRightSidebar.jsx';
 import ChartDrawingOverlay from '../chart/ChartDrawingOverlay.jsx';
+import TradingViewContextMenu, { ChartTableViewModal, ChartObjectTreeModal } from '../chart/TradingViewContextMenu.jsx';
+import TradingViewSettingsModal from '../chart/TradingViewSettingsModal.jsx';
 import { DEFAULT_TV_SETTINGS } from '../chart/tradingViewConstants.js';
 
 const POPULAR_SYMBOLS = [
@@ -145,6 +147,13 @@ export default function LiveChart({
   const [alwaysRemoveDrawings, setAlwaysRemoveDrawings] = useState(false);
   const [activeRange, setActiveRange] = useState('1Y');
   const [rightPanel, setRightPanel] = useState(null);
+  const [copiedDrawing, setCopiedDrawing] = useState(null);
+  const [selectedDrawingId, setSelectedDrawingId] = useState(null);
+  const [contextMenu, setContextMenu] = useState({ open: false, x: 0, y: 0, price: 0, time: null });
+  const [lockVerticalCursor, setLockVerticalCursor] = useState(false);
+  const [tableViewOpen, setTableViewOpen] = useState(false);
+  const [objectTreeOpen, setObjectTreeOpen] = useState(false);
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [tvSettings, setTvSettings] = useState(() => {
     try {
       const saved = localStorage.getItem('tv_chart_settings_live_v3');
@@ -847,7 +856,30 @@ export default function LiveChart({
         />
         {/* Central Chart + Bottom Bar */}
         <div className="flex-1 flex flex-col min-w-0 bg-[#090d16]">
-          <div className="relative flex-1 min-h-[480px] w-full bg-[#090d16]">
+          <div
+            className="relative flex-1 min-h-[480px] w-full bg-[#090d16]"
+            onContextMenu={(e) => {
+              e.preventDefault();
+              if (!chartContainerRef.current || !seriesRef.current) return;
+              const rect = chartContainerRef.current.getBoundingClientRect();
+              const px = e.clientX - rect.left;
+              const py = e.clientY - rect.top;
+              let clickedP = seriesRef.current.coordinateToPrice(py);
+              if (clickedP == null || !Number.isFinite(clickedP)) clickedP = lastBar?.close || 1;
+              let clickedT = null;
+              try {
+                clickedT = chartRef.current?.timeScale().coordinateToTime(px) ?? lastBar?.time ?? null;
+              } catch {}
+              const dp = getDecimals(clickedP || 1);
+              setContextMenu({
+                open: true,
+                x: e.clientX,
+                y: e.clientY,
+                price: Number(Number(clickedP).toFixed(dp)),
+                time: typeof clickedT === 'number' ? clickedT : lastBar?.time ?? null,
+              });
+            }}
+          >
             <TradingViewStatusOverlay
               symbol={activeSymbol}
               timeframe={activeTf}
@@ -864,20 +896,24 @@ export default function LiveChart({
               candles={candles}
               symbol={activeSymbol}
               timeframe={activeTf}
-            activeTool={activeDrawingTool}
-            cursorMode={cursorMode}
-            pendingSticker={pendingSticker}
-            drawings={drawings}
-            setDrawings={setDrawings}
-            hidden={hideState.drawings}
-            locked={lockState.drawings}
-            keepDrawing={keepDrawing}
-            magnetMode={magnetMode}
-            onToolFinished={() => {
-              setActiveDrawingTool('none');
-              setPendingSticker(null);
-            }}
-          />
+              activeTool={activeDrawingTool}
+              cursorMode={cursorMode}
+              pendingSticker={pendingSticker}
+              drawings={drawings}
+              setDrawings={setDrawings}
+              hidden={hideState.drawings}
+              locked={lockState.drawings}
+              keepDrawing={keepDrawing}
+              magnetMode={magnetMode}
+              lockVerticalCursor={lockVerticalCursor}
+              onCopyDrawing={(d) => setCopiedDrawing(JSON.parse(JSON.stringify(d)))}
+              externalSelectedId={selectedDrawingId}
+              onExternalSelectId={setSelectedDrawingId}
+              onToolFinished={() => {
+                setActiveDrawingTool('none');
+                setPendingSticker(null);
+              }}
+            />
         {loading && (
           <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/60 backdrop-blur-sm">
             <Spinner />
@@ -983,6 +1019,148 @@ export default function LiveChart({
           </div>
         </div>
       )}
+
+      <TradingViewContextMenu
+        open={contextMenu.open}
+        position={{ x: contextMenu.x, y: contextMenu.y }}
+        symbol={activeSymbol}
+        clickedPrice={contextMenu.price}
+        currentPrice={lastBar?.close || 0}
+        decimals={getDecimals(lastBar?.close || 1)}
+        drawingsCount={drawings.length}
+        canPaste={Boolean(copiedDrawing)}
+        lockVerticalCursor={lockVerticalCursor}
+        onClose={() => setContextMenu((prev) => ({ ...prev, open: false }))}
+        onResetChartView={() => {
+          try {
+            chartRef.current?.timeScale().fitContent();
+            chartRef.current?.priceScale('right').applyOptions({ autoScale: true });
+            toast.success('Vue du graphique réinitialisée');
+          } catch {}
+        }}
+        onCopyPrice={(priceStr) => {
+          try { navigator.clipboard?.writeText(String(priceStr)); } catch {}
+          toast.success(`Prix ${priceStr} copié`);
+        }}
+        onPasteDrawing={(priceNum) => {
+          if (!copiedDrawing) {
+            toast('Aucun tracé copié');
+            return;
+          }
+          const cloned = {
+            ...JSON.parse(JSON.stringify(copiedDrawing)),
+            id: Date.now().toString(36),
+            price: priceNum || copiedDrawing.price,
+            p1: copiedDrawing.p1 ? { ...copiedDrawing.p1, price: priceNum || copiedDrawing.p1.price } : undefined,
+          };
+          setDrawings((prev) => [...prev, cloned]);
+          setSelectedDrawingId(cloned.id);
+          toast.success('Tracé collé');
+        }}
+        onAddAlert={(priceNum, priceStr) => {
+          setTvAlerts((prev) => [
+            { id: Date.now().toString(36), symbol: activeSymbol, timeframe: activeTf, price: priceNum, message: `${activeSymbol} @ ${priceStr}`, active: true },
+            ...prev,
+          ]);
+          toast.success(`Alerte ajoutée sur ${activeSymbol} à ${priceStr}`);
+        }}
+        onQuickLimitOrder={(priceNum, priceStr, oType) => {
+          if (seriesRef.current) {
+            const line = seriesRef.current.createPriceLine({
+              price: priceNum,
+              color: oType.startsWith('BUY') ? '#10b981' : '#ef4444',
+              lineWidth: 1.5,
+              lineStyle: LineStyle.Dashed,
+              axisLabelVisible: true,
+              title: `${oType.replace('_', ' ')} @ ${priceStr}`,
+            });
+            linesRef.current.push(line);
+          }
+          toast.success(`Ordre ${oType.replace('_', ' ')} (1 lot) ${activeSymbol} @ ${priceStr}`);
+        }}
+        onQuickStopOrder={(priceNum, priceStr, oType) => {
+          if (seriesRef.current) {
+            const line = seriesRef.current.createPriceLine({
+              price: priceNum,
+              color: oType.startsWith('BUY') ? '#10b981' : '#ef4444',
+              lineWidth: 1.5,
+              lineStyle: LineStyle.Dashed,
+              axisLabelVisible: true,
+              title: `${oType.replace('_', ' ')} @ ${priceStr}`,
+            });
+            linesRef.current.push(line);
+          }
+          toast.success(`Ordre ${oType.replace('_', ' ')} (1 lot) ${activeSymbol} @ ${priceStr}`);
+        }}
+        onOpenAddOrder={(_, priceStr) => toast(`Ordre prêt pour ${activeSymbol} @ ${priceStr}`, { icon: '📊' })}
+        onToggleLockVerticalCursor={() => {
+          setLockVerticalCursor((v) => {
+            const next = !v;
+            if (chartRef.current) {
+              try {
+                chartRef.current.applyOptions({
+                  crosshair: { mode: next ? CrosshairMode.Magnet : CrosshairMode.Normal },
+                });
+              } catch {}
+            }
+            toast.success(next ? 'Ligne verticale verrouillée par heure' : 'Ligne verticale déverrouillée');
+            return next;
+          });
+        }}
+        onOpenTableView={() => setTableViewOpen(true)}
+        onOpenObjectTree={() => setObjectTreeOpen(true)}
+        onSaveChartTemplate={() => ({ chartType, tvSettings })}
+        onApplyDefaultTemplate={() => {
+          handleApplyTvSettings(DEFAULT_TV_SETTINGS);
+          toast.success('Template par défaut appliqué');
+        }}
+        onApplyChartTemplate={(tpl) => {
+          if (tpl.tvSettings) handleApplyTvSettings(tpl.tvSettings);
+          else if (tpl.chartBg) {
+            handleApplyTvSettings({
+              ...tvSettings,
+              symbol: { ...tvSettings.symbol, bodyUpColor: tpl.upColor || '#089981', bodyDownColor: tpl.downColor || '#f23645' },
+              canvas: { ...tvSettings.canvas, backgroundColor: tpl.chartBg, verticalGridColor: tpl.gridColor || '#1e293b', horizontalGridColor: tpl.gridColor || '#1e293b' },
+            });
+          }
+        }}
+        onRemoveAllDrawings={() => {
+          setDrawings([]);
+          toast.success('Tous les tracés supprimés');
+        }}
+        onOpenSettings={() => setSettingsModalOpen(true)}
+      />
+
+      <ChartTableViewModal
+        open={tableViewOpen}
+        onClose={() => setTableViewOpen(false)}
+        candles={candles}
+        symbol={activeSymbol}
+        timeframe={activeTf}
+        decimals={getDecimals(lastBar?.close || 1)}
+      />
+
+      <ChartObjectTreeModal
+        open={objectTreeOpen}
+        onClose={() => setObjectTreeOpen(false)}
+        drawings={drawings}
+        selectedDrawingId={selectedDrawingId}
+        onSelectDrawing={(id) => {
+          setSelectedDrawingId(id);
+          setObjectTreeOpen(false);
+        }}
+        onToggleHide={(id) => setDrawings((prev) => prev.map((d) => (d.id === id ? { ...d, hidden: !d.hidden } : d)))}
+        onToggleLock={(id) => setDrawings((prev) => prev.map((d) => (d.id === id ? { ...d, locked: !d.locked } : d)))}
+        onDeleteDrawing={(id) => setDrawings((prev) => prev.filter((d) => d.id !== id))}
+        onClearAll={() => setDrawings([])}
+      />
+
+      <TradingViewSettingsModal
+        open={settingsModalOpen}
+        onClose={() => setSettingsModalOpen(false)}
+        settings={tvSettings}
+        onSave={handleApplyTvSettings}
+      />
     </div>
   );
 }

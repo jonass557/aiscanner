@@ -72,6 +72,8 @@ import TradingViewStatusOverlay from '../../components/chart/TradingViewStatusOv
 import TradingViewBottomBar from '../../components/chart/TradingViewBottomBar.jsx';
 import TradingViewRightSidebar from '../../components/chart/TradingViewRightSidebar.jsx';
 import TradingViewDrawingToolbar, { isDrawingVisibleOnTimeframe } from '../../components/chart/TradingViewDrawingToolbar.jsx';
+import TradingViewContextMenu, { ChartTableViewModal, ChartObjectTreeModal } from '../../components/chart/TradingViewContextMenu.jsx';
+import TradingViewSettingsModal from '../../components/chart/TradingViewSettingsModal.jsx';
 import { DEFAULT_TV_SETTINGS } from '../../components/chart/tradingViewConstants.js';
 import { renderAdvancedDrawing, ADVANCED_1PT_TOOLS, ADVANCED_LINE_TYPES } from '../../components/chart/SharedAdvancedDrawings.jsx';
 
@@ -477,6 +479,15 @@ export default function Backtesting() {
   const [activeRange, setActiveRange] = useState('1Y');
   const [rightPanel, setRightPanel] = useState(null);
   const [copiedDrawing, setCopiedDrawing] = useState(null);
+  const [contextMenu, setContextMenu] = useState({ open: false, x: 0, y: 0, price: 0, time: null });
+  const [lockVerticalCursor, setLockVerticalCursor] = useState(false);
+  const lockVerticalCursorRef = useRef(false);
+  useEffect(() => { lockVerticalCursorRef.current = lockVerticalCursor; }, [lockVerticalCursor]);
+  const [lockedCursorTime, setLockedCursorTime] = useState(null);
+  const [tableViewOpen, setTableViewOpen] = useState(false);
+  const [objectTreeOpen, setObjectTreeOpen] = useState(false);
+  const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const lastHoverPriceRef = useRef(null);
   const [draftToolConfig, setDraftToolConfig] = useState({
     id: '__draft__',
     type: 'fibonacci',
@@ -602,14 +613,15 @@ export default function Backtesting() {
     dragStateRef.current = dragState;
   }, [dragState]);
 
-  // Automatically save drawings so graphical analysis remains intact after disconnect/reconnect
+  // Persist drawings (skip synchronous JSON serialization mid-drag to guarantee 60fps smooth stretching)
   useEffect(() => {
+    if (dragState) return;
     try {
       localStorage.setItem('backtest_drawings', JSON.stringify(drawings));
     } catch (e) {
       console.warn('Failed to save backtest drawings:', e);
     }
-  }, [drawings]);
+  }, [drawings, dragState]);
 
   // Account Capital & Realistic Trade Simulation ($10,000 initial balance)
   const [balance, setBalance] = useState(() => {
@@ -992,8 +1004,25 @@ export default function Backtesting() {
       });
       mainSeriesRef.current = series;
 
-      // Replay Bar-Cut mode & Interactive Tool placement click handler
+      // Replay Bar-Cut mode, vertical cursor lock, & click empty chart deselection
       chart.subscribeClick((param) => {
+        setContextMenu((cm) => (cm.open ? { ...cm, open: false } : cm));
+
+        if (!cutModeRef.current && activeDrawingToolRef.current === 'none') {
+          setSelectedDrawingId(null);
+          setEditingTextId(null);
+        }
+
+        if (lockVerticalCursorRef.current && param?.time) {
+          const sec =
+            typeof param.time === 'number'
+              ? param.time
+              : param.time?.year
+              ? Math.floor(Date.UTC(param.time.year, (param.time.month || 1) - 1, param.time.day || 1) / 1000)
+              : null;
+          if (sec) setLockedCursorTime(sec);
+        }
+
         if (!param || !param.time) return;
 
         // 1. Cut Mode: set replay cut point (hides future bars, keeps history)
@@ -1059,6 +1088,7 @@ export default function Backtesting() {
         }
 
         if (bar && timeSec) {
+          if (bar.close != null) lastHoverPriceRef.current = bar.close;
           const d = new Date(timeSec * 1000);
           const dateFormatted = d.toLocaleDateString('fr-FR', {
             weekday: 'long',
@@ -1570,7 +1600,7 @@ export default function Backtesting() {
     [pendingOrders]
   );
 
-  // Advance replay by one candle
+  // Advance replay by one candle & check price alerts
   const stepForward = useCallback(() => {
     setReplayIndex((prev) => {
       if (prev >= allCandles.length) {
@@ -1583,6 +1613,19 @@ export default function Backtesting() {
       const nextIndex = prev + 1;
       const nextBar = allCandles[nextIndex - 1];
       evaluateOrdersAtBar(nextBar);
+      if (nextBar) {
+        setTvAlerts((prevAlerts) =>
+          prevAlerts.map((al) => {
+            if (al.active === false || !Number.isFinite(Number(al.price))) return al;
+            const target = Number(al.price);
+            if (nextBar.low <= target && nextBar.high >= target) {
+              toast.success(`🔔 Alerte déclenchée (${al.symbol}) @ ${target}`, { duration: 4000 });
+              return { ...al, active: false, triggeredAt: nextBar.time };
+            }
+            return al;
+          })
+        );
+      }
       return nextIndex;
     });
   }, [allCandles, evaluateOrdersAtBar, isEn]);
@@ -1876,18 +1919,88 @@ export default function Backtesting() {
     toast.success('Outil copié (Ctrl+V pour coller)');
   };
 
+  const handleResetChartView = useCallback(() => {
+    if (!chartInstanceRef.current) return;
+    try {
+      chartInstanceRef.current.timeScale().fitContent();
+      chartInstanceRef.current.priceScale('right').applyOptions({ autoScale: true });
+      toast.success(isEn ? 'Chart view reset' : 'Vue du graphique réinitialisée');
+    } catch {}
+  }, [isEn]);
+
+  const handleCopyPrice = useCallback((priceStr) => {
+    try {
+      navigator.clipboard?.writeText(String(priceStr));
+    } catch {}
+    toast.success(`Prix ${priceStr} copié`);
+  }, []);
+
+  const handleQuickContextAlert = useCallback((priceNum, priceStr) => {
+    const newAl = {
+      id: Date.now().toString(36),
+      symbol: selectedPair.symbol,
+      timeframe,
+      price: Number(priceNum),
+      condition: 'Crossing',
+      message: `${selectedPair.symbol} @ ${priceStr}`,
+      active: true,
+    };
+    setTvAlerts((prev) => [newAl, ...prev]);
+    toast.success(`Alerte ajoutée sur ${selectedPair.symbol} à ${priceStr}`);
+  }, [selectedPair.symbol, timeframe]);
+
+  const handleQuickContextOrder = useCallback((priceNum, priceStr, pendingType) => {
+    if (!Number.isFinite(Number(priceNum))) return;
+    const dp = getDecimals(Number(priceNum));
+    const rounded = Number(Number(priceNum).toFixed(dp));
+    const orderData = {
+      id: Date.now().toString(36),
+      symbol: selectedPair.symbol,
+      category: selectedPair.category,
+      type: pendingType,
+      entry: rounded,
+      lots: 1,
+      sl: null,
+      tp: null,
+    };
+    setPendingOrders((prev) => [...prev, orderData]);
+    toast.success(`Ordre ${pendingType.replace('_', ' ')} (1 lot) placé sur ${selectedPair.symbol} @ ${rounded.toFixed(dp)}`);
+  }, [selectedPair.symbol, selectedPair.category]);
+
   useEffect(() => {
     const onKey = (e) => {
+      const tag = e.target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && selectedDrawingId) {
         const found = drawings.find((x) => x.id === selectedDrawingId);
         if (found) handleCopyDrawing(found);
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v' && copiedDrawing) {
         handleCloneDrawing(copiedDrawing);
+      } else if (e.altKey && !e.shiftKey && e.key.toLowerCase() === 'r') {
+        e.preventDefault();
+        handleResetChartView();
+      } else if (e.altKey && !e.shiftKey && e.key.toLowerCase() === 'a') {
+        e.preventDefault();
+        const p = lastHoverPriceRef.current ?? currentPrice;
+        const dp = getDecimals(p);
+        handleQuickContextAlert(p, Number(p).toFixed(dp));
+      } else if (e.altKey && e.shiftKey && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        const p = lastHoverPriceRef.current ?? currentPrice;
+        const dp = getDecimals(p);
+        handleQuickContextOrder(p, Number(p).toFixed(dp), p <= currentPrice ? 'BUY_LIMIT' : 'BUY_STOP');
+      } else if (!e.altKey && e.shiftKey && e.key.toLowerCase() === 't') {
+        e.preventDefault();
+        const p = lastHoverPriceRef.current ?? currentPrice;
+        const dp = getDecimals(p);
+        setCustomEntry(Number(p).toFixed(dp));
+        setOrderType(p <= currentPrice ? 'BUY_LIMIT' : 'SELL_LIMIT');
+        setActiveDrawer('order');
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [selectedDrawingId, drawings, copiedDrawing]);
+  }, [selectedDrawingId, drawings, copiedDrawing, currentPrice, handleResetChartView, handleQuickContextAlert, handleQuickContextOrder]);
 
   const handleClearDrawings = () => {
     setDrawings([]);
@@ -1911,75 +2024,124 @@ export default function Backtesting() {
     return DRAWING_TOOLS_CATEGORIES.flatMap((c) => c.tools).find((t) => t.id === activeDrawingTool);
   }, [activeDrawingTool]);
 
-  // Safe timestamp parser to numeric Unix-seconds
+  // Safe timestamp parser to numeric Unix-seconds (preserves fractional sub-bar precision for 0px drag alignment)
   const toUnixSec = useCallback((t) => {
     if (t == null) return null;
-    if (typeof t === 'number') return t > 1e11 ? Math.floor(t / 1000) : Math.floor(t);
+    if (typeof t === 'number') return t > 1e11 ? t / 1000 : t;
     if (typeof t === 'object' && t.year) {
       return Math.floor(Date.UTC(t.year, (t.month || 1) - 1, t.day || 1) / 1000);
     }
     const ms = new Date(t).getTime();
-    return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+    return Number.isFinite(ms) ? ms / 1000 : null;
   }, []);
 
-  // Helper: estimate bar duration in seconds from loaded candles (for infinite future/past logical coordinates)
+  // Exact timeframe bar spacing in seconds (prevents 48h weekend gaps from distorting extrapolation)
   const getBarIntervalSec = useCallback(() => {
+    const TF_MAP = {
+      M1: 60, '1m': 60,
+      M5: 300, '5m': 300,
+      M15: 900, '15m': 900,
+      M30: 1800, '30m': 1800,
+      H1: 3600, '1h': 3600,
+      H4: 14400, '4h': 14400,
+      D1: 86400, '1d': 86400,
+      W1: 604800, '1w': 604800,
+    };
+    if (TF_MAP[timeframe]) return TF_MAP[timeframe];
     const bars = allCandlesRef.current;
-    if (bars && bars.length >= 2) {
-      const idx = Math.min(bars.length - 1, Math.max(1, replayIndex || bars.length - 1));
-      const diff = Number(bars[idx]?.time) - Number(bars[idx - 1]?.time);
-      if (diff > 0 && Number.isFinite(diff)) return diff;
+    if (bars && bars.length >= 3) {
+      let minDiff = Infinity;
+      const limit = Math.min(bars.length - 1, 25);
+      for (let i = 1; i <= limit; i++) {
+        const d = Number(bars[i].time) - Number(bars[i - 1].time);
+        if (d > 0 && d < minDiff) minDiff = d;
+      }
+      if (Number.isFinite(minDiff) && minDiff > 0) return minDiff;
     }
     return 3600;
-  }, [replayIndex]);
+  }, [timeframe]);
 
-  // Coordinate mapper for drawings overlay (supports infinite future/past whitespace via logical indices)
+  // Coordinate mapper for drawings overlay (exact binary search inside bars + smooth extrapolation outside)
   const getCoords = useCallback((time, price) => {
     if (!chartInstanceRef.current || !mainSeriesRef.current || time == null || price == null) return null;
     try {
       const ts = chartInstanceRef.current.timeScale();
-      const sec = toUnixSec(time) || Number(time);
-      let x = ts.timeToCoordinate(sec);
+      const sec = toUnixSec(time) ?? Number(time);
+      const y = mainSeriesRef.current.priceToCoordinate(price);
+      if (y == null || isNaN(y)) return null;
+
+      let x = Number.isInteger(sec) ? ts.timeToCoordinate(sec) : null;
       if (x == null && allCandlesRef.current.length > 0 && Number.isFinite(sec)) {
         const bars = allCandlesRef.current;
-        const maxVisIdx = Math.max(0, Math.min(bars.length - 1, (replayIndex || bars.length) - 1));
-        const refBar = bars[maxVisIdx];
+        const maxVisIdx = Math.max(0, Math.min(bars.length - 1, (replayIndexRef.current || bars.length) - 1));
+        const firstT = Number(bars[0].time);
+        const lastT = Number(bars[maxVisIdx].time);
         const barSec = getBarIntervalSec();
-        if (refBar && barSec > 0) {
-          const logical = maxVisIdx + (sec - Number(refBar.time)) / barSec;
-          x = ts.logicalToCoordinate(logical);
+
+        if (sec >= lastT) {
+          x = ts.logicalToCoordinate(maxVisIdx + (sec - lastT) / barSec);
+        } else if (sec <= firstT) {
+          x = ts.logicalToCoordinate((sec - firstT) / barSec);
+        } else {
+          // Binary search bracketing bars [lo, lo+1] so weekend gaps never throw off horizontal alignment
+          let lo = 0;
+          let hi = maxVisIdx;
+          while (lo + 1 < hi) {
+            const mid = (lo + hi) >> 1;
+            if (Number(bars[mid].time) <= sec) lo = mid;
+            else hi = mid;
+          }
+          const tLo = Number(bars[lo].time);
+          const tHi = Number(bars[hi].time);
+          const frac = tHi > tLo ? (sec - tLo) / (tHi - tLo) : 0;
+          x = ts.logicalToCoordinate(lo + frac);
         }
       }
-      const y = mainSeriesRef.current.priceToCoordinate(price);
-      if (x == null || y == null || isNaN(x) || isNaN(y)) return null;
+      if (x == null || isNaN(x)) return null;
       return { x, y };
     } catch {
       return null;
     }
-  }, [toUnixSec, replayIndex, getBarIntervalSec]);
+  }, [toUnixSec, getBarIntervalSec]);
 
-  // Inverse mapper: converts (pixelX, pixelY) back to { time, price } — works even in empty future space!
+  // Inverse mapper: exact 0px-offset continuous inverse of getCoords (supports whitespace & weekend gaps)
   const getPointFromCoords = useCallback((pixelX, pixelY) => {
     if (!chartInstanceRef.current || !mainSeriesRef.current) return null;
     try {
       const ts = chartInstanceRef.current.timeScale();
       const price = mainSeriesRef.current.coordinateToPrice(pixelY);
-      let time = ts.coordinateToTime(pixelX);
-      if (time == null && allCandlesRef.current.length > 0) {
-        const logical = ts.coordinateToLogical(pixelX);
-        const bars = allCandlesRef.current;
-        const maxVisIdx = Math.max(0, Math.min(bars.length - 1, (replayIndex || bars.length) - 1));
-        const refBar = bars[maxVisIdx];
-        const barSec = getBarIntervalSec();
-        if (logical != null && refBar && barSec > 0) {
-          time = Math.round(Number(refBar.time) + (logical - maxVisIdx) * barSec);
+      const bars = allCandlesRef.current;
+      let logical = ts.coordinateToLogical(pixelX);
+
+      if (logical != null && bars.length > 0) {
+        if (magnetModeRef.current !== 'off') {
+          logical = Math.round(logical);
         }
+        const maxVisIdx = Math.max(0, Math.min(bars.length - 1, (replayIndexRef.current || bars.length) - 1));
+        const firstT = Number(bars[0].time);
+        const lastT = Number(bars[maxVisIdx].time);
+        const barSec = getBarIntervalSec();
+        let time;
+        if (logical >= maxVisIdx) {
+          time = lastT + (logical - maxVisIdx) * barSec;
+        } else if (logical <= 0) {
+          time = firstT + logical * barSec;
+        } else {
+          const lo = Math.floor(logical);
+          const hi = Math.min(maxVisIdx, lo + 1);
+          const frac = logical - lo;
+          const tLo = Number(bars[lo].time);
+          const tHi = Number(bars[hi]?.time ?? tLo);
+          time = tLo + frac * (tHi > tLo ? tHi - tLo : barSec);
+        }
+        return { time, price };
       }
+      const time = ts.coordinateToTime(pixelX);
       return { time, price };
     } catch {
       return null;
     }
-  }, [replayIndex, getBarIntervalSec]);
+  }, [getBarIntervalSec]);
 
   // Snap price to nearest OHLC candle level when magnet mode is enabled
   const snapBacktestPrice = useCallback((rawPrice, timeSec) => {
@@ -2000,16 +2162,25 @@ export default function Backtesting() {
     return best;
   }, [toUnixSec]);
 
+  const lastFinishPlacementTimeRef = useRef(0);
+
   // Direct interactive SVG placement: supports BOTH click-drag-release AND click-move-click without panning chart
   const handleOverlayPointerDown = useCallback((e) => {
+    if (e.button === 2) return; // Right-click is strictly for TradingViewContextMenu
     const activeTool = activeDrawingToolRef.current;
     if (!activeTool || activeTool === 'none') return;
     if (dragStateRef.current?.fromPlacement) {
-      // Second click finishes 2-click placement
+      // Second click finishes 2-click placement cleanly without spawning any duplicate
+      dragStateRef.current = null;
       setDragState(null);
-      if (!keepDrawingRef.current) setActiveDrawingTool('none');
+      lastFinishPlacementTimeRef.current = performance.now();
+      if (!keepDrawingRef.current) {
+        activeDrawingToolRef.current = 'none';
+        setActiveDrawingTool('none');
+      }
       return;
     }
+    if (performance.now() - lastFinishPlacementTimeRef.current < 80) return;
     e.stopPropagation();
     if (e.cancelable) e.preventDefault();
     if (lockStateRef.current.drawings) {
@@ -2063,7 +2234,10 @@ export default function Backtesting() {
       setSelectedDrawingId(id);
       setEditingTextId(id);
       setEditingTextDraft(initialText);
-      if (!keepDrawingRef.current) setActiveDrawingTool('none');
+      if (!keepDrawingRef.current) {
+        activeDrawingToolRef.current = 'none';
+        setActiveDrawingTool('none');
+      }
       return;
     }
 
@@ -2088,7 +2262,10 @@ export default function Backtesting() {
       };
       setDrawings((prev) => [...prev, newDrawing]);
       setSelectedDrawingId(id);
-      if (!keepDrawingRef.current) setActiveDrawingTool('none');
+      if (!keepDrawingRef.current) {
+        activeDrawingToolRef.current = 'none';
+        setActiveDrawingTool('none');
+      }
       toast.success(isLong ? 'Position Longue configurée (R:R 1:3)' : 'Position Courte configurée (R:R 1:3)');
       return;
     }
@@ -2108,7 +2285,10 @@ export default function Backtesting() {
       };
       setDrawings((prev) => [...prev, newDrawing]);
       setSelectedDrawingId(id);
-      if (!keepDrawingRef.current) setActiveDrawingTool('none');
+      if (!keepDrawingRef.current) {
+        activeDrawingToolRef.current = 'none';
+        setActiveDrawingTool('none');
+      }
       return;
     }
 
@@ -2132,7 +2312,7 @@ export default function Backtesting() {
     setDrawings((prev) => [...prev, newDrawing]);
     setSelectedDrawingId(id);
     setPendingPoints([]);
-    setDragState({
+    const nextDrag = {
       drawingId: id,
       handle: 'p2',
       startX: e.clientX,
@@ -2140,7 +2320,9 @@ export default function Backtesting() {
       initialDrawing: newDrawing,
       fromPlacement: true,
       moved: false,
-    });
+    };
+    dragStateRef.current = nextDrag;
+    setDragState(nextDrag);
   }, [getPointFromCoords, snapBacktestPrice, selectedPair.symbol, selectedPair.base, currentCandle]);
 
   const handleOverlayPointerMove = useCallback((e) => {
@@ -2176,13 +2358,30 @@ export default function Backtesting() {
       setSelectedDrawingId(id);
     }
     setBrushPoints([]);
-    if (!keepDrawingRef.current) setActiveDrawingTool('none');
+    if (!keepDrawingRef.current) {
+      activeDrawingToolRef.current = 'none';
+      setActiveDrawingTool('none');
+    }
   }, [isBrushing, brushPoints, selectedPair.symbol]);
 
-  // Initiate dragging handle or entire body of a drawing (Mouse + Touch + Pointer)
+  // Initiate dragging handle or entire body of a drawing (unified Pointer Events, 0 duplicate triggers)
   const handleStartDrag = useCallback((e, drawing, handle) => {
+    if (e.button === 2) return; // Allow right-click context menu on chart
     e.stopPropagation();
     if (e.cancelable) e.preventDefault();
+
+    // If a 2-click placement is still active, this click on the shape/handle finishes placement cleanly!
+    if (dragStateRef.current?.fromPlacement) {
+      dragStateRef.current = null;
+      setDragState(null);
+      lastFinishPlacementTimeRef.current = performance.now();
+      if (!keepDrawingRef.current) {
+        activeDrawingToolRef.current = 'none';
+        setActiveDrawingTool('none');
+      }
+      return;
+    }
+
     if (cursorMode === 'eraser' && !lockStateRef.current.drawings && !drawing.locked) {
       setDrawings((prev) => prev.filter((x) => x.id !== drawing.id));
       if (selectedDrawingId === drawing.id) setSelectedDrawingId(null);
@@ -2193,150 +2392,143 @@ export default function Backtesting() {
     if (drawing.locked || lockState.drawings) {
       return;
     }
-    const clientX = e.touches ? e.touches[0].clientX : (e.clientX ?? 0);
-    const clientY = e.touches ? e.touches[0].clientY : (e.clientY ?? 0);
-    setDragState({
+    const clientX = e.clientX ?? 0;
+    const clientY = e.clientY ?? 0;
+    const nextDrag = {
       drawingId: drawing.id,
       handle,
       startX: clientX,
       startY: clientY,
       initialDrawing: { ...drawing },
-    });
-  }, [lockState.drawings]);
+      fromPlacement: false,
+      moved: false,
+    };
+    dragStateRef.current = nextDrag;
+    setDragState(nextDrag);
+  }, [lockState.drawings, cursorMode, selectedDrawingId]);
 
-  // Drag props generator for SVG elements (Mouse, Touch, Pointer unified)
+  // Unified Pointer-Event drag props (avoids duplicate pointerdown+mousedown+touchstart overhead)
   const makeDragProps = useCallback((drawing, handle) => ({
     onPointerDown: (e) => handleStartDrag(e, drawing, handle),
-    onTouchStart: (e) => handleStartDrag(e, drawing, handle),
-    onMouseDown: (e) => handleStartDrag(e, drawing, handle),
   }), [handleStartDrag]);
 
-  // Dragging event listener on window for smooth movement & stretching across the entire chart (PC & Mobile)
-  useEffect(() => {
-    if (!dragState) return;
+  const isDragging = Boolean(dragState);
 
-    const handlePointerMove = (e) => {
-      if (!chartContainerRef.current || !mainSeriesRef.current || !chartInstanceRef.current) return;
+  // 60fps requestAnimationFrame-coalesced dragging/stretching across the entire chart (PC & Mobile)
+  useEffect(() => {
+    if (!isDragging) return;
+
+    let rafId = null;
+    let latestClientX = null;
+    let latestClientY = null;
+
+    const flushDragFrame = () => {
+      rafId = null;
+      const ds = dragStateRef.current;
+      if (!ds || latestClientX == null || !chartContainerRef.current || !mainSeriesRef.current || !chartInstanceRef.current) {
+        return;
+      }
       const rect = chartContainerRef.current.getBoundingClientRect();
-      const clientX = e.touches ? e.touches[0].clientX : (e.clientX ?? 0);
-      const clientY = e.touches ? e.touches[0].clientY : (e.clientY ?? 0);
+      const clientX = latestClientX;
+      const clientY = latestClientY;
       const pixelX = clientX - rect.left;
-      const pixelY = clientY - rect.top;
+      const pixelY = Math.max(0, Math.min(rect.height, clientY - rect.top));
 
       const pt = getPointFromCoords(pixelX, pixelY);
       if (!pt || pt.price == null || !Number.isFinite(pt.price)) return;
       const dp = typeof getDecimals === 'function' ? getDecimals(pt.price) : 4;
-      const currPrice = Number(pt.price.toFixed(dp));
-      const currTime = pt.time;
-      const curT = toUnixSec(currTime);
-      if (
-        dragState.fromPlacement &&
-        !dragState.moved &&
-        (Math.abs(clientX - dragState.startX) >= 6 || Math.abs(clientY - dragState.startY) >= 6)
-      ) {
-        dragState.moved = true;
+      const rawPrice = Number(pt.price);
+      const currPrice = magnetModeRef.current !== 'off'
+        ? Number(Number(snapBacktestPrice(rawPrice, pt.time)).toFixed(dp))
+        : Number(rawPrice.toFixed(dp + 1));
+      const curT = toUnixSec(pt.time);
+
+      if (!ds.moved && (Math.abs(clientX - ds.startX) >= 5 || Math.abs(clientY - ds.startY) >= 5)) {
+        ds.moved = true;
       }
 
       setDrawings((prev) =>
         prev.map((d) => {
-          if (d.id !== dragState.drawingId) return d;
-          const init = dragState.initialDrawing;
+          if (d.id !== ds.drawingId) return d;
+          const init = ds.initialDrawing;
 
-          // Positions: long_position & short_position
           if (d.type === 'long_position' || d.type === 'short_position') {
-            if (dragState.handle === 'tp') {
-              return { ...d, tp: currPrice };
-            }
-            if (dragState.handle === 'sl') {
-              return { ...d, sl: currPrice };
-            }
-            if (dragState.handle === 'entry') {
+            if (ds.handle === 'tp') return { ...d, tp: Number(currPrice.toFixed(dp)) };
+            if (ds.handle === 'sl') return { ...d, sl: Number(currPrice.toFixed(dp)) };
+            if (ds.handle === 'entry') {
               const delta = currPrice - init.entry;
               return {
                 ...d,
-                entry: currPrice,
+                entry: Number(currPrice.toFixed(dp)),
                 tp: Number((init.tp + delta).toFixed(dp)),
                 sl: Number((init.sl + delta).toFixed(dp)),
               };
             }
-            if (dragState.handle === 'width') {
+            if (ds.handle === 'width') {
               const startX = getCoords(d.time, d.entry)?.x;
               if (startX != null) {
-                const newW = Math.max(60, pixelX - startX);
-                return { ...d, boxW: Math.round(newW) };
+                return { ...d, boxW: Math.round(Math.max(60, pixelX - startX)) };
               }
             }
-            if (dragState.handle === 'body') {
-              const startPrice = mainSeriesRef.current.coordinateToPrice(dragState.startY - rect.top);
+            if (ds.handle === 'body') {
+              const startPrice = mainSeriesRef.current.coordinateToPrice(ds.startY - rect.top);
               const deltaP = currPrice - (startPrice || init.entry);
+              const startT = toUnixSec(getPointFromCoords(ds.startX - rect.left, ds.startY - rect.top)?.time);
+              const deltaT = curT != null && startT != null ? curT - startT : 0;
               return {
                 ...d,
                 entry: Number((init.entry + deltaP).toFixed(dp)),
                 tp: Number((init.tp + deltaP).toFixed(dp)),
                 sl: Number((init.sl + deltaP).toFixed(dp)),
-                time: curT || init.time,
+                time: init.time != null ? (toUnixSec(init.time) || init.time) + deltaT : init.time,
               };
             }
           }
 
-          // Horizontal Line
           if (d.type === 'horizontal') {
-            return { ...d, price: currPrice, label: d.text || `Ligne @ ${formatPrice(currPrice)}` };
+            return { ...d, price: Number(currPrice.toFixed(dp)), label: d.text || `Ligne @ ${formatPrice(currPrice)}` };
           }
-
-          // Vertical Line
           if (d.type === 'vertical') {
-            if (curT) return { ...d, time: curT };
-            return d;
+            return curT != null ? { ...d, time: curT } : d;
           }
-
-          // Text Annotation (all Text & Annotation types)
           if (TEXT_TOOL_TYPES.includes(d.type)) {
-            if (Math.abs(clientX - dragState.startX) > 4 || Math.abs(clientY - dragState.startY) > 4) {
+            if (Math.abs(clientX - ds.startX) > 4 || Math.abs(clientY - ds.startY) > 4) {
               didDragTextRef.current = true;
             }
             return {
               ...d,
-              price: currPrice,
-              time: curT || init.time,
-              screenX: Math.round(clientX - rect.left),
-              screenY: Math.round(clientY - rect.top),
+              price: Number(currPrice.toFixed(dp)),
+              time: curT ?? init.time,
+              screenX: Math.round(pixelX),
+              screenY: Math.round(pixelY),
             };
           }
 
-          // 2-point tools (trendline, ray, rectangle, fibonacci, gann_box, fib_channel)
-          if (dragState.handle === 'p1') {
-            return { ...d, price: currPrice, time: curT || init.time };
+          if (ds.handle === 'p1') {
+            return { ...d, price: currPrice, time: curT ?? init.time };
           }
-          if (dragState.handle === 'p2') {
-            return { ...d, price2: currPrice, time2: curT || init.time2 };
+          if (ds.handle === 'p2') {
+            return { ...d, price2: currPrice, time2: curT ?? init.time2 };
           }
-          if (dragState.handle === 'tr') {
-            return { ...d, price: currPrice, time2: curT || init.time2 };
+          if (ds.handle === 'tr') {
+            return { ...d, price: currPrice, time2: curT ?? init.time2 };
           }
-          if (dragState.handle === 'bl') {
-            return { ...d, price2: currPrice, time: curT || init.time };
+          if (ds.handle === 'bl') {
+            return { ...d, price2: currPrice, time: curT ?? init.time };
           }
-          if (dragState.handle === 'body') {
-            const startPrice = mainSeriesRef.current.coordinateToPrice(dragState.startY - rect.top);
+          if (ds.handle === 'body') {
+            const startPrice = mainSeriesRef.current.coordinateToPrice(ds.startY - rect.top);
             const deltaP = currPrice - (startPrice || init.price);
+            const startT = toUnixSec(getPointFromCoords(ds.startX - rect.left, ds.startY - rect.top)?.time);
             const t1 = toUnixSec(init.time);
             const t2 = toUnixSec(init.time2);
-            let newTime1 = init.time;
-            let newTime2 = init.time2;
-            if (curT != null && t1 != null) {
-              const deltaT = curT - t1;
-              newTime1 = curT;
-              if (t2 != null && Number.isFinite(t2)) {
-                newTime2 = t2 + deltaT;
-              }
-            }
+            const deltaT = curT != null && startT != null ? curT - startT : 0;
             return {
               ...d,
               price: Number((init.price + deltaP).toFixed(dp)),
               price2: init.price2 != null ? Number((init.price2 + deltaP).toFixed(dp)) : init.price2,
-              time: newTime1,
-              time2: newTime2,
+              time: t1 != null ? t1 + deltaT : init.time,
+              time2: t2 != null && Number.isFinite(t2) ? t2 + deltaT : init.time2,
             };
           }
 
@@ -2345,32 +2537,46 @@ export default function Backtesting() {
       );
     };
 
-    const handlePointerUp = () => {
-      if (dragState?.fromPlacement && !dragState?.moved) {
-        // User clicked once (< 6px drag) -> keep stretching p2 until next click
-        return;
+    const handlePointerMove = (e) => {
+      latestClientX = e.clientX;
+      latestClientY = e.clientY;
+      if (rafId == null) {
+        rafId = window.requestAnimationFrame(flushDragFrame);
       }
-      if (dragState?.fromPlacement && dragState?.moved && !keepDrawingRef.current) {
-        setActiveDrawingTool('none');
-      }
-      setDragState(null);
     };
 
-    window.addEventListener('pointermove', handlePointerMove, { passive: false });
+    const handlePointerUp = () => {
+      if (rafId != null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+        flushDragFrame();
+      }
+      const ds = dragStateRef.current;
+      if (ds?.fromPlacement && !ds?.moved) {
+        // User clicked once (< 5px drag) -> keep stretching p2 cleanly until next click
+        return;
+      }
+      dragStateRef.current = null;
+      setDragState(null);
+      if (ds?.fromPlacement) {
+        lastFinishPlacementTimeRef.current = performance.now();
+        if (!keepDrawingRef.current) {
+          activeDrawingToolRef.current = 'none';
+          setActiveDrawingTool('none');
+        }
+      }
+    };
+
+    window.addEventListener('pointermove', handlePointerMove, { passive: true });
     window.addEventListener('pointerup', handlePointerUp);
-    window.addEventListener('touchmove', handlePointerMove, { passive: false });
-    window.addEventListener('touchend', handlePointerUp);
-    window.addEventListener('mousemove', handlePointerMove);
-    window.addEventListener('mouseup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
     return () => {
+      if (rafId != null) window.cancelAnimationFrame(rafId);
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
-      window.removeEventListener('touchmove', handlePointerMove);
-      window.removeEventListener('touchend', handlePointerUp);
-      window.removeEventListener('mousemove', handlePointerMove);
-      window.removeEventListener('mouseup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
     };
-  }, [dragState, getPointFromCoords, toUnixSec]);
+  }, [isDragging, getPointFromCoords, toUnixSec, snapBacktestPrice, getCoords]);
 
   // Draggable floating tool toolbar (Mouse + Touch)
   useEffect(() => {
@@ -2666,7 +2872,26 @@ export default function Backtesting() {
 
         {/* CENTRAL CHART CANVAS + BOTTOM BAR */}
         <div className="flex-1 flex flex-col min-w-0 h-full bg-[#090d16] overflow-hidden">
-          <div className="flex-1 relative h-full w-full bg-[#090d16] overflow-hidden">
+          <div
+            className="flex-1 relative h-full w-full bg-[#090d16] overflow-hidden"
+            onContextMenu={(e) => {
+              e.preventDefault();
+              if (!chartContainerRef.current) return;
+              const rect = chartContainerRef.current.getBoundingClientRect();
+              const px = e.clientX - rect.left;
+              const py = e.clientY - rect.top;
+              const pt = getPointFromCoords(px, py);
+              const rawP = pt?.price != null && Number.isFinite(pt.price) ? pt.price : currentPrice;
+              const dp = getDecimals(rawP || selectedPair.base);
+              setContextMenu({
+                open: true,
+                x: e.clientX,
+                y: e.clientY,
+                price: Number(Number(rawP).toFixed(dp)),
+                time: toUnixSec(pt?.time) ?? currentCandle?.time ?? null,
+              });
+            }}
+          >
             <TradingViewStatusOverlay
               symbol={selectedPair.symbol}
               timeframe={timeframe}
@@ -2955,13 +3180,9 @@ export default function Backtesting() {
                   <g
                     key={d.id}
                     className="pointer-events-auto cursor-pointer"
-                    onMouseDown={(e) => {
+                    onPointerDown={(e) => {
                       didDragTextRef.current = false;
-                      dragHandlers.onMouseDown?.(e);
-                    }}
-                    onTouchStart={(e) => {
-                      didDragTextRef.current = false;
-                      dragHandlers.onTouchStart?.(e);
+                      dragHandlers.onPointerDown?.(e);
                     }}
                     onClick={(e) => {
                       e.stopPropagation();
@@ -4117,21 +4338,35 @@ export default function Backtesting() {
                 );
               }
 
+              const p1Adv = getCoords(d.time, d.price);
+              const p2Adv = d.time2 != null && d.price2 != null ? getCoords(d.time2, d.price2) : null;
               const advNode = renderAdvancedDrawing({
                 d: d.type === 'anchored_vwap'
                   ? { ...d, _coordFn: (t, pr) => getCoords(t, pr) }
                   : d,
-                p1: getCoords(d.time, d.price),
-                p2: d.time2 != null && d.price2 != null ? getCoords(d.time2, d.price2) : null,
+                p1: p1Adv,
+                p2: p2Adv,
                 candles: visibleCandles,
                 isSelected,
                 onClick: (e) => { e.stopPropagation(); setSelectedDrawingId(d.id); },
                 dragHandlers: makeDragProps(d, 'body'),
               });
-              if (advNode) return advNode;
+              if (advNode) {
+                return (
+                  <g key={d.id}>
+                    {advNode}
+                    {isSelected && p1Adv && (
+                      <circle cx={p1Adv.x} cy={p1Adv.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} cursor="crosshair" {...makeDragProps(d, 'p1')} />
+                    )}
+                    {isSelected && p2Adv && (
+                      <circle cx={p2Adv.x} cy={p2Adv.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} cursor="crosshair" {...makeDragProps(d, 'p2')} />
+                    )}
+                  </g>
+                );
+              }
 
-              const p1Gen = getCoords(d.time, d.price);
-              const p2Gen = d.time2 != null && d.price2 != null ? getCoords(d.time2, d.price2) : null;
+              const p1Gen = p1Adv;
+              const p2Gen = p2Adv;
               if (p1Gen && p2Gen) {
                 const lCol = d.color || '#3b82f6';
                 const lDash = d.lineStyle === 'dashed' ? '6,6' : d.lineStyle === 'dotted' ? '2,4' : 'none';
@@ -4156,12 +4391,35 @@ export default function Backtesting() {
                       strokeDasharray={lDash}
                       markerEnd={hasArr ? `url(#${markerId})` : undefined}
                     />
+                    {isSelected && (
+                      <>
+                        <circle cx={p1Gen.x} cy={p1Gen.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} cursor="crosshair" {...makeDragProps(d, 'p1')} />
+                        <circle cx={p2Gen.x} cy={p2Gen.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} cursor="crosshair" {...makeDragProps(d, 'p2')} />
+                      </>
+                    )}
                   </g>
                 );
               }
 
               return null;
             })}
+
+            {lockVerticalCursor && lockedCursorTime != null && (() => {
+              const vc = getCoords(lockedCursorTime, currentPrice || selectedPair.base);
+              if (!vc) return null;
+              return (
+                <line
+                  x1={vc.x}
+                  y1={0}
+                  x2={vc.x}
+                  y2="100%"
+                  stroke="#3b82f6"
+                  strokeWidth={1.25}
+                  strokeDasharray="4,4"
+                  className="pointer-events-none"
+                />
+              );
+            })()}
 
             {cursorMode === 'demonstration' && laserPos && (
               <g className="pointer-events-none">
@@ -5325,6 +5583,120 @@ export default function Backtesting() {
           </div>
         </div>
       )}
+
+      {/* TradingView Right-Click Context Menu */}
+      <TradingViewContextMenu
+        open={contextMenu.open}
+        position={{ x: contextMenu.x, y: contextMenu.y }}
+        symbol={selectedPair.symbol}
+        clickedPrice={contextMenu.price}
+        currentPrice={currentPrice}
+        decimals={getDecimals(selectedPair.base)}
+        drawingsCount={drawings.filter((d) => !d.symbol || d.symbol === selectedPair.symbol).length}
+        canPaste={Boolean(copiedDrawing)}
+        lockVerticalCursor={lockVerticalCursor}
+        onClose={() => setContextMenu((prev) => ({ ...prev, open: false }))}
+        onResetChartView={handleResetChartView}
+        onCopyPrice={handleCopyPrice}
+        onPasteDrawing={(priceNum) => {
+          if (!copiedDrawing) {
+            toast('Aucun tracé copié (utilisez Ctrl+C ou Copy sur un tracé)');
+            return;
+          }
+          const dp = getDecimals(priceNum || currentPrice);
+          const cloned = {
+            ...JSON.parse(JSON.stringify(copiedDrawing)),
+            id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+            price: Number((priceNum || currentPrice).toFixed(dp)),
+            time: contextMenu.time ?? currentCandle?.time ?? copiedDrawing.time,
+          };
+          setDrawings((prev) => [...prev, cloned]);
+          setSelectedDrawingId(cloned.id);
+          toast.success('Tracé collé sur le graphique');
+        }}
+        onAddAlert={handleQuickContextAlert}
+        onQuickLimitOrder={handleQuickContextOrder}
+        onQuickStopOrder={handleQuickContextOrder}
+        onOpenAddOrder={(priceNum, priceStr) => {
+          setCustomEntry(priceStr);
+          setOrderType(priceNum <= currentPrice ? 'BUY_LIMIT' : 'SELL_LIMIT');
+          setActiveDrawer('order');
+        }}
+        onToggleLockVerticalCursor={() => {
+          setLockVerticalCursor((v) => {
+            const next = !v;
+            if (next) setLockedCursorTime(contextMenu.time ?? currentCandle?.time ?? null);
+            else setLockedCursorTime(null);
+            if (chartInstanceRef.current) {
+              try {
+                chartInstanceRef.current.applyOptions({
+                  crosshair: { mode: next ? CrosshairMode.Magnet : CrosshairMode.Normal },
+                });
+              } catch {}
+            }
+            toast.success(next ? 'Ligne verticale verrouillée par heure' : 'Ligne verticale déverrouillée');
+            return next;
+          });
+        }}
+        onOpenTableView={() => setTableViewOpen(true)}
+        onOpenObjectTree={() => setObjectTreeOpen(true)}
+        onSaveChartTemplate={() => ({ chartBg, upColor, downColor, gridColor, chartType })}
+        onApplyDefaultTemplate={() => {
+          setChartBg('#090d16');
+          setUpColor('#10b981');
+          setDownColor('#ef4444');
+          setWickUpColor('#10b981');
+          setWickDownColor('#ef4444');
+          setGridColor('rgba(30, 41, 59, 0.4)');
+          setShowGrid(true);
+          toast.success('Template par défaut appliqué');
+        }}
+        onApplyChartTemplate={(tpl) => {
+          if (tpl.chartBg) setChartBg(tpl.chartBg);
+          if (tpl.upColor) { setUpColor(tpl.upColor); setWickUpColor(tpl.upColor); }
+          if (tpl.downColor) { setDownColor(tpl.downColor); setWickDownColor(tpl.downColor); }
+          if (tpl.gridColor) setGridColor(tpl.gridColor);
+          if (tpl.chartType) setChartType(tpl.chartType);
+          toast.success(`Template "${tpl.name}" appliqué`);
+        }}
+        onRemoveAllDrawings={handleClearDrawings}
+        onOpenSettings={() => setSettingsModalOpen(true)}
+      />
+
+      <ChartTableViewModal
+        open={tableViewOpen}
+        onClose={() => setTableViewOpen(false)}
+        candles={visibleCandles}
+        symbol={selectedPair.symbol}
+        timeframe={timeframe}
+        decimals={getDecimals(selectedPair.base)}
+      />
+
+      <ChartObjectTreeModal
+        open={objectTreeOpen}
+        onClose={() => setObjectTreeOpen(false)}
+        drawings={drawings.filter((d) => !d.symbol || d.symbol === selectedPair.symbol)}
+        selectedDrawingId={selectedDrawingId}
+        onSelectDrawing={(id) => {
+          setSelectedDrawingId(id);
+          setObjectTreeOpen(false);
+        }}
+        onToggleHide={(id) =>
+          setDrawings((prev) => prev.map((d) => (d.id === id ? { ...d, hidden: !d.hidden } : d)))
+        }
+        onToggleLock={(id) =>
+          setDrawings((prev) => prev.map((d) => (d.id === id ? { ...d, locked: !d.locked } : d)))
+        }
+        onDeleteDrawing={handleDeleteDrawing}
+        onClearAll={handleClearDrawings}
+      />
+
+      <TradingViewSettingsModal
+        open={settingsModalOpen}
+        onClose={() => setSettingsModalOpen(false)}
+        settings={tvSettings}
+        onSave={handleApplyTvSettings}
+      />
     </div>
   );
 }
