@@ -614,6 +614,7 @@ export default function Backtesting() {
   const [dragState, setDragState] = useState(null); // { drawingId, handle: 'p1'|'p2'|'tp'|'sl'|'entry'|'width'|'body'|'text', startX, startY, initialDrawing }
   const dragStateRef = useRef(null);
   const commitDragRef = useRef(null);
+  const beginDragRef = useRef(null);
   useEffect(() => {
     dragStateRef.current = dragState;
   }, [dragState]);
@@ -2258,7 +2259,19 @@ export default function Backtesting() {
     if (activeTool === 'long_position' || activeTool === 'short_position' || activeTool === 'long' || activeTool === 'short') {
       const isLong = activeTool === 'long_position' || activeTool === 'long';
       const normalizedPosType = isLong ? 'long_position' : 'short_position';
-      const slDelta = roundedPrice * 0.005;
+      const barSec = getBarIntervalSec();
+      // Compute SL/TP from visible chart price span so BOTH top & bottom stretch handles stay inside the viewport
+      let slDelta = roundedPrice * 0.002;
+      if (mainSeriesRef.current && rect.height > 40) {
+        const topVisP = mainSeriesRef.current.coordinateToPrice(0);
+        const botVisP = mainSeriesRef.current.coordinateToPrice(rect.height);
+        if (topVisP != null && botVisP != null && Math.abs(topVisP - botVisP) > 0) {
+          const visSpan = Math.abs(topVisP - botVisP);
+          const roomDir = isLong ? Math.abs(topVisP - roundedPrice) : Math.abs(roundedPrice - botVisP);
+          const targetTpDist = Math.min(visSpan * 0.3, Math.max(visSpan * 0.12, roomDir * 0.72));
+          slDelta = targetTpDist / 3;
+        }
+      }
       const tp = Number((roundedPrice + (isLong ? 1 : -1) * slDelta * 3).toFixed(dp));
       const sl = Number((roundedPrice + (isLong ? -1 : 1) * slDelta).toFixed(dp));
       const newDrawing = {
@@ -2269,7 +2282,8 @@ export default function Backtesting() {
         tp,
         sl,
         time: clickedTime,
-        boxW: 240,
+        time2: clickedTime + barSec * 18,
+        boxW: 220,
         color: isLong ? '#10b981' : '#ef4444',
         lineWidth: 1,
         lineStyle: 'solid',
@@ -2337,7 +2351,8 @@ export default function Backtesting() {
     };
     dragStateRef.current = nextDrag;
     setDragState(nextDrag);
-  }, [getPointFromCoords, snapBacktestPrice, selectedPair.symbol, selectedPair.base, currentCandle]);
+    beginDragRef.current?.(nextDrag);
+  }, [getPointFromCoords, snapBacktestPrice, selectedPair.symbol, selectedPair.base, currentCandle, getBarIntervalSec]);
 
   const handleOverlayPointerMove = useCallback((e) => {
     if (!chartContainerRef.current) return;
@@ -2420,6 +2435,7 @@ export default function Backtesting() {
     };
     dragStateRef.current = nextDrag;
     setDragState(nextDrag);
+    beginDragRef.current?.(nextDrag);
   }, [lockState.drawings, cursorMode, selectedDrawingId]);
 
   // Unified Pointer-Event drag props (avoids duplicate pointerdown+mousedown+touchstart overhead)
@@ -3031,6 +3047,8 @@ export default function Backtesting() {
             setDragState={setDragState}
             dragStateRef={dragStateRef}
             commitDragRef={commitDragRef}
+            beginDragRef={beginDragRef}
+            chartType={chartType}
             lastFinishPlacementTimeRef={lastFinishPlacementTimeRef}
             didDragTextRef={didDragTextRef}
             magnetModeRef={magnetModeRef}

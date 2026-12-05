@@ -7,13 +7,15 @@ import {
   LineTextOverlay,
   computeRectTextPos,
   getStretchCursor,
+  attachChartSyncPrimitive,
+  simulatePositionExecution,
 } from '../../utils/drawingTextLayout.jsx';
 
 /**
  * Isolated memoized SVG overlay for Backtesting drawings:
- * - Viewport pan/zoom/Y-axis sync lives strictly inside this component (zero parent re-render).
- * - Stretching/dragging mutates an imperative <g ref={dragProxyRef}> synchronously on
- *   pointermove (<0.01ms per move, zero React state lag) so handles stay glued 1:1 to cursor.
+ * - Zero-frame pan/zoom/Y-axis sync via Lightweight Charts ISeriesPrimitive + flushSync.
+ * - Instant t=0.00ms imperative drag activation via `beginDragRef` (0.01ms DOM updates,
+ *   large r=16 touch/mouse hit halos, 8-way handles on Long/Short/Rectangle).
  */
 const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
   drawings,
@@ -43,10 +45,11 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
   chartContainerRef,
   chartInstanceRef,
   mainSeriesRef,
-  dragState,
-  setDragState,
+  chartType,
   dragStateRef,
+  setDragState,
   commitDragRef,
+  beginDragRef,
   lastFinishPlacementTimeRef,
   didDragTextRef,
   magnetModeRef,
@@ -70,72 +73,43 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
   const proxyPosTpRef = useRef(null);
   const proxyPosSlRef = useRef(null);
   const proxyPosEntryRef = useRef(null);
-  const proxyH1Ref = useRef(null);
-  const proxyH2Ref = useRef(null);
-  const proxyH3Ref = useRef(null);
-  const proxyH4Ref = useRef(null);
+  const proxyHandlesRef = useRef([]);
+  const proxyFibRefs = useRef([]);
   const lastDragClientRef = useRef(null);
-  const prevViewportSigRef = useRef('');
+  const activeCleanupDragRef = useRef(null);
 
-  // Keep SVG strictly welded to Lightweight Charts canvas across horizontal pan,
-  // vertical scroll/axis scaling, pinch-zoom, resize, replay ticks, and timeframe changes.
+  // Zero-frame-lag sync welded to Lightweight Charts' internal paint pass
   useEffect(() => {
     const chart = chartInstanceRef.current;
+    const series = mainSeriesRef.current;
     const container = chartContainerRef.current;
-    if (!chart || !container) return;
+    if (!chart || !container) return undefined;
 
-    let rafId = null;
-    const checkAndSync = () => {
-      rafId = null;
-      const ts = chart.timeScale();
-      const series = mainSeriesRef.current;
-      const lr = ts.getVisibleLogicalRange?.();
-      const p1Y = series ? series.priceToCoordinate(selectedPair?.base || currentPrice || 1) : 0;
-      const p2Y = series ? series.priceToCoordinate((selectedPair?.base || currentPrice || 1) * 1.05) : 0;
-      const sig = `${lr?.from?.toFixed(3) ?? ''}|${lr?.to?.toFixed(3) ?? ''}|${p1Y?.toFixed(2) ?? ''}|${p2Y?.toFixed(2) ?? ''}|${container.clientWidth}x${container.clientHeight}`;
-      if (sig !== prevViewportSigRef.current) {
-        prevViewportSigRef.current = sig;
-        setViewportTick((t) => (t + 1) % 1000000);
-      }
-    };
+    return attachChartSyncPrimitive({
+      chart,
+      series,
+      container,
+      getSignature: () => {
+        const ts = chart.timeScale();
+        const lr = ts.getVisibleLogicalRange?.();
+        const refP = selectedPair?.base || currentPrice || 1;
+        const p1Y = series ? series.priceToCoordinate(refP) : 0;
+        const p2Y = series ? series.priceToCoordinate(refP * 1.05) : 0;
+        return `${lr?.from?.toFixed(4) ?? ''}|${lr?.to?.toFixed(4) ?? ''}|${p1Y?.toFixed(2) ?? ''}|${p2Y?.toFixed(2) ?? ''}|${container.clientWidth}x${container.clientHeight}|${visibleCandles.length}`;
+      },
+      onSync: () => setViewportTick((t) => (t + 1) % 1000000),
+    });
+  }, [chartInstanceRef, mainSeriesRef, chartContainerRef, visibleCandles, timeframe, selectedPair?.symbol, currentPrice, chartType]);
 
-    const schedulePostPaintSync = () => {
-      if (rafId == null) rafId = window.requestAnimationFrame(checkAndSync);
-    };
-
-    const ts = chart.timeScale();
-    ts.subscribeVisibleTimeRangeChange(schedulePostPaintSync);
-    ts.subscribeVisibleLogicalRangeChange(schedulePostPaintSync);
-
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(schedulePostPaintSync) : null;
-    ro?.observe(container);
-
-    const onInteractMove = (e) => {
-      if (e.buttons || e.touches) schedulePostPaintSync();
-    };
-    container.addEventListener('wheel', schedulePostPaintSync, { passive: true });
-    container.addEventListener('pointermove', onInteractMove, { passive: true });
-    container.addEventListener('touchmove', schedulePostPaintSync, { passive: true });
-    container.addEventListener('pointerup', schedulePostPaintSync, { passive: true });
-
-    // Double-RAF immediately after mount / candle data / timeframe swap
-    schedulePostPaintSync();
-    const timer = window.setTimeout(schedulePostPaintSync, 40);
-
-    return () => {
-      if (rafId != null) window.cancelAnimationFrame(rafId);
-      window.clearTimeout(timer);
-      try {
-        ts.unsubscribeVisibleTimeRangeChange(schedulePostPaintSync);
-        ts.unsubscribeVisibleLogicalRangeChange(schedulePostPaintSync);
-      } catch {}
-      ro?.disconnect();
-      container.removeEventListener('wheel', schedulePostPaintSync);
-      container.removeEventListener('pointermove', onInteractMove);
-      container.removeEventListener('touchmove', schedulePostPaintSync);
-      container.removeEventListener('pointerup', schedulePostPaintSync);
-    };
-  }, [chartInstanceRef, chartContainerRef, mainSeriesRef, visibleCandles, timeframe, selectedPair?.symbol, currentPrice]);
+  const hideProxy = useCallback(() => {
+    if (dragProxyRef.current) dragProxyRef.current.style.display = 'none';
+    if (svgRef.current) {
+      svgRef.current.querySelectorAll('[data-hidden-by-drag="true"]').forEach((el) => {
+        el.style.visibility = '';
+        el.removeAttribute('data-hidden-by-drag');
+      });
+    }
+  }, []);
 
   const commitDragCoords = useCallback(
     (clientX, clientY) => {
@@ -162,27 +136,51 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
       setDrawings((prev) =>
         prev.map((d) => {
           if (d.id !== ds.drawingId) return d;
-          const init = ds.initialDrawing;
+          const init = ds.initialDrawing || d;
 
           if (d.type === 'long_position' || d.type === 'short_position') {
-            if (ds.handle === 'tp') return { ...d, tp: Number(currPrice.toFixed(dp)) };
-            if (ds.handle === 'sl') return { ...d, sl: Number(currPrice.toFixed(dp)) };
-            if (ds.handle === 'entry') {
-              const delta = currPrice - init.entry;
-              return {
-                ...d,
-                entry: Number(currPrice.toFixed(dp)),
-                tp: Number((init.tp + delta).toFixed(dp)),
-                sl: Number((init.sl + delta).toFixed(dp)),
-              };
+            const isLong = d.type === 'long_position';
+            const rPrice = Number(currPrice.toFixed(dp));
+            const h = ds.handle;
+            const startSec = toUnixSec(init.time);
+            const fallbackEndSec = (() => {
+              if (init.time2 != null) return toUnixSec(init.time2);
+              const sCoord = getCoords(init.time, init.entry);
+              if (!sCoord) return startSec;
+              return toUnixSec(getPointFromCoords(sCoord.x + (init.boxW || 220), sCoord.y)?.time) ?? startSec;
+            })();
+
+            const setTopPrice = (pVal) => (isLong ? { tp: pVal } : { sl: pVal });
+            const setBotPrice = (pVal) => (isLong ? { sl: pVal } : { tp: pVal });
+
+            if (h === 'tp') return { ...d, tp: rPrice };
+            if (h === 'sl') return { ...d, sl: rPrice };
+            if (h === 'top') return { ...d, ...setTopPrice(rPrice) };
+            if (h === 'bottom') return { ...d, ...setBotPrice(rPrice) };
+            if (h === 'left') {
+              return { ...d, time: curT ?? init.time, time2: fallbackEndSec ?? init.time2 };
             }
-            if (ds.handle === 'width') {
-              const startX = getCoords(d.time, d.entry)?.x;
-              if (startX != null) {
-                return { ...d, boxW: Math.round(Math.max(60, pixelX - startX)) };
-              }
+            if (h === 'right' || h === 'width') {
+              const sCoord = getCoords(d.time, d.entry);
+              const nextW = sCoord ? Math.round(Math.max(40, pixelX - sCoord.x)) : d.boxW;
+              return { ...d, time2: curT ?? fallbackEndSec, boxW: nextW };
             }
-            if (ds.handle === 'body') {
+            if (h === 'tl') {
+              return { ...d, time: curT ?? init.time, time2: fallbackEndSec ?? init.time2, ...setTopPrice(rPrice) };
+            }
+            if (h === 'tr') {
+              return { ...d, time2: curT ?? fallbackEndSec, ...setTopPrice(rPrice) };
+            }
+            if (h === 'bl') {
+              return { ...d, time: curT ?? init.time, time2: fallbackEndSec ?? init.time2, ...setBotPrice(rPrice) };
+            }
+            if (h === 'br') {
+              return { ...d, time2: curT ?? fallbackEndSec, ...setBotPrice(rPrice) };
+            }
+            if (h === 'entry') {
+              return { ...d, entry: rPrice };
+            }
+            if (h === 'body') {
               const startPrice = mainSeriesRef.current.coordinateToPrice(ds.startY - rect.top);
               const deltaP = currPrice - (startPrice || init.entry);
               const startT = toUnixSec(getPointFromCoords(ds.startX - rect.left, ds.startY - rect.top)?.time);
@@ -192,7 +190,8 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
                 entry: Number((init.entry + deltaP).toFixed(dp)),
                 tp: Number((init.tp + deltaP).toFixed(dp)),
                 sl: Number((init.sl + deltaP).toFixed(dp)),
-                time: init.time != null ? (toUnixSec(init.time) || init.time) + deltaT : init.time,
+                time: startSec != null ? startSec + deltaT : init.time,
+                time2: fallbackEndSec != null ? fallbackEndSec + deltaT : init.time2,
               };
             }
           }
@@ -216,11 +215,24 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
             };
           }
 
-          if (ds.handle === 'p1') return { ...d, price: currPrice, time: curT ?? init.time };
-          if (ds.handle === 'p2') return { ...d, price2: currPrice, time2: curT ?? init.time2 };
-          if (ds.handle === 'tr') return { ...d, price: currPrice, time2: curT ?? init.time2 };
-          if (ds.handle === 'bl') return { ...d, price2: currPrice, time: curT ?? init.time };
-          if (ds.handle === 'body') {
+          const h = ds.handle;
+          if (h === 'p1') return { ...d, price: currPrice, time: curT ?? init.time };
+          if (h === 'p2') return { ...d, price2: currPrice, time2: curT ?? init.time2 };
+          if (h === 'tr') return { ...d, price: currPrice, time2: curT ?? init.time2 };
+          if (h === 'bl') return { ...d, price2: currPrice, time: curT ?? init.time };
+          if (h === 'left') return { ...d, time: curT ?? init.time };
+          if (h === 'right') return { ...d, time2: curT ?? init.time2 };
+          if (h === 'top') {
+            return Number(init.price) >= Number(init.price2)
+              ? { ...d, price: currPrice }
+              : { ...d, price2: currPrice };
+          }
+          if (h === 'bottom') {
+            return Number(init.price) <= Number(init.price2)
+              ? { ...d, price: currPrice }
+              : { ...d, price2: currPrice };
+          }
+          if (h === 'body') {
             const startPrice = mainSeriesRef.current.coordinateToPrice(ds.startY - rect.top);
             const deltaP = currPrice - (startPrice || init.price);
             const startT = toUnixSec(getPointFromCoords(ds.startX - rect.left, ds.startY - rect.top)?.time);
@@ -265,347 +277,369 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
     };
   }, [commitDragRef, commitDragCoords]);
 
-  const hideProxy = useCallback(() => {
-    if (dragProxyRef.current) dragProxyRef.current.style.display = 'none';
-    if (svgRef.current) {
-      svgRef.current.querySelectorAll('[data-hidden-by-drag="true"]').forEach((el) => {
-        el.style.visibility = '';
-        el.removeAttribute('data-hidden-by-drag');
-      });
-    }
-  }, []);
-
-  const isDragging = Boolean(dragState);
-
-  // Imperative 0.01ms synchronous SVG DOM update during stretch/drag (ZERO React re-render per pixel)
-  useEffect(() => {
-    if (!isDragging) {
-      hideProxy();
+  // Attach synchronous native pointer listeners IMMEDIATELY at pointerdown (t=0.00ms)
+  const beginDragSession = useCallback(
+    (ds) => {
+      activeCleanupDragRef.current?.();
+      activeCleanupDragRef.current = null;
       lastDragClientRef.current = null;
-      return;
-    }
 
-    const ds = dragStateRef.current;
-    const container = chartContainerRef.current;
-    if (!ds || !container || !dragProxyRef.current) return;
+      const container = chartContainerRef.current;
+      if (!ds || !container || !dragProxyRef.current) return;
 
-    const init = ds.initialDrawing || {};
-    const rect = container.getBoundingClientRect();
-    const startPx = ds.startX - rect.left;
-    const startPy = ds.startY - rect.top;
+      const init = ds.initialDrawing || {};
+      const rect0 = container.getBoundingClientRect();
+      const startPx = ds.startX - rect0.left;
+      const startPy = ds.startY - rect0.top;
 
-    // Resolve initial pixel anchors ONCE at drag start
-    let base1 = null;
-    let base2 = null;
-    if (init.type === 'horizontal') {
-      const y0 = mainSeriesRef.current?.priceToCoordinate(init.price);
-      if (y0 != null) {
-        base1 = { x: 0, y: y0 };
-        base2 = { x: rect.width, y: y0 };
+      let base1 = null;
+      let base2 = null;
+      if (init.type === 'horizontal') {
+        const y0 = mainSeriesRef.current?.priceToCoordinate(init.price);
+        if (y0 != null) {
+          base1 = { x: 0, y: y0 };
+          base2 = { x: rect0.width, y: y0 };
+        }
+      } else if (init.type === 'vertical') {
+        const x0 = chartInstanceRef.current?.timeScale().timeToCoordinate(toUnixSec(init.time) || init.time);
+        if (x0 != null) {
+          base1 = { x: x0, y: 0 };
+          base2 = { x: x0, y: rect0.height };
+        }
+      } else if (init.type === 'long_position' || init.type === 'short_position') {
+        const eCoord = getCoords(init.time, init.entry);
+        const tpY0 = mainSeriesRef.current?.priceToCoordinate(init.tp);
+        const slY0 = mainSeriesRef.current?.priceToCoordinate(init.sl);
+        const endCoord = init.time2 != null ? getCoords(init.time2, init.entry) : null;
+        const bw = endCoord && eCoord ? Math.max(40, endCoord.x - eCoord.x) : init.boxW || 220;
+        if (eCoord && tpY0 != null && slY0 != null) {
+          base1 = { x: eCoord.x, y: eCoord.y, tpY: tpY0, slY: slY0, boxW: bw };
+        }
+      } else if (TEXT_TOOL_TYPES.includes(init.type)) {
+        base1 =
+          init.anchored && init.screenX != null && init.screenY != null
+            ? { x: init.screenX, y: init.screenY }
+            : getCoords(init.time, init.price);
+      } else {
+        base1 = getCoords(init.time, init.price);
+        base2 = init.time2 != null && init.price2 != null ? getCoords(init.time2, init.price2) : base1;
       }
-    } else if (init.type === 'vertical') {
-      const x0 = chartInstanceRef.current?.timeScale().timeToCoordinate(toUnixSec(init.time) || init.time);
-      if (x0 != null) {
-        base1 = { x: x0, y: 0 };
-        base2 = { x: x0, y: rect.height };
-      }
-    } else if (init.type === 'long_position' || init.type === 'short_position') {
-      const eCoord = getCoords(init.time, init.entry);
-      const tpY0 = mainSeriesRef.current?.priceToCoordinate(init.tp);
-      const slY0 = mainSeriesRef.current?.priceToCoordinate(init.sl);
-      if (eCoord && tpY0 != null && slY0 != null) {
-        base1 = { x: eCoord.x, y: eCoord.y, tpY: tpY0, slY: slY0, boxW: init.boxW || 240 };
-      }
-    } else if (TEXT_TOOL_TYPES.includes(init.type)) {
-      base1 =
-        init.anchored && init.screenX != null && init.screenY != null
-          ? { x: init.screenX, y: init.screenY }
-          : getCoords(init.time, init.price);
-    } else {
-      base1 = getCoords(init.time, init.price);
-      base2 = init.time2 != null && init.price2 != null ? getCoords(init.time2, init.price2) : base1;
-    }
 
-    const hideEl = (el) => { if (el) el.style.display = 'none'; };
-    const showEl = (el) => { if (el) el.style.display = ''; };
+      const hideEl = (el) => { if (el) el.style.display = 'none'; };
+      const showEl = (el) => { if (el) el.style.display = ''; };
 
-    // Hide static drawing only after first move (or immediately during placement)
-    let staticHidden = false;
-    const ensureStaticHidden = () => {
-      if (staticHidden || !svgRef.current) return;
-      const target = svgRef.current.querySelector(`[data-drawing-id="${ds.drawingId}"]`);
-      if (target) {
-        target.style.visibility = 'hidden';
-        target.setAttribute('data-hidden-by-drag', 'true');
-      }
-      staticHidden = true;
-    };
+      let staticHidden = false;
+      const ensureStaticHidden = () => {
+        if (staticHidden || !svgRef.current) return;
+        const target = svgRef.current.querySelector(`[data-drawing-id="${ds.drawingId}"]`);
+        if (target) {
+          target.style.visibility = 'hidden';
+          target.setAttribute('data-hidden-by-drag', 'true');
+        }
+        staticHidden = true;
+      };
+      if (ds.fromPlacement) ensureStaticHidden();
 
-    if (ds.fromPlacement) ensureStaticHidden();
+      const setHandle = (idx, x, y) => {
+        const el = proxyHandlesRef.current[idx];
+        if (!el) return;
+        el.style.display = '';
+        el.setAttribute('cx', String(x));
+        el.setAttribute('cy', String(y));
+      };
 
-    const drawImperativeFrame = (clientX, clientY) => {
-      const curRect = container.getBoundingClientRect();
-      let px = clientX - curRect.left;
-      let py = Math.max(0, Math.min(curRect.height, clientY - curRect.top));
+      const drawImperativeFrame = (clientX, clientY) => {
+        const curRect = container.getBoundingClientRect();
+        let px = clientX - curRect.left;
+        let py = Math.max(0, Math.min(curRect.height, clientY - curRect.top));
 
-      if (magnetModeRef.current !== 'off') {
-        const snapped = getPointFromCoords(px, py);
-        if (snapped && snapped.price != null) {
-          const dp = typeof getDecimals === 'function' ? getDecimals(snapped.price) : 4;
-          const sPrice = Number(Number(snapBacktestPrice(Number(snapped.price), snapped.time)).toFixed(dp));
-          const sCoord = getCoords(toUnixSec(snapped.time) ?? snapped.time, sPrice);
-          if (sCoord) {
-            px = sCoord.x;
-            py = sCoord.y;
+        if (magnetModeRef.current !== 'off') {
+          const snapped = getPointFromCoords(px, py);
+          if (snapped && snapped.price != null) {
+            const dp = typeof getDecimals === 'function' ? getDecimals(snapped.price) : 4;
+            const sPrice = Number(Number(snapBacktestPrice(Number(snapped.price), snapped.time)).toFixed(dp));
+            const sCoord = getCoords(toUnixSec(snapped.time) ?? snapped.time, sPrice);
+            if (sCoord) {
+              px = sCoord.x;
+              py = sCoord.y;
+            }
           }
         }
-      }
 
-      dragProxyRef.current.style.display = '';
-      hideEl(proxyLineRef.current);
-      hideEl(proxyRectRef.current);
-      hideEl(proxyPosTpRef.current);
-      hideEl(proxyPosSlRef.current);
-      hideEl(proxyPosEntryRef.current);
-      hideEl(proxyH1Ref.current);
-      hideEl(proxyH2Ref.current);
-      hideEl(proxyH3Ref.current);
-      hideEl(proxyH4Ref.current);
+        dragProxyRef.current.style.display = '';
+        hideEl(proxyLineRef.current);
+        hideEl(proxyRectRef.current);
+        hideEl(proxyPosTpRef.current);
+        hideEl(proxyPosSlRef.current);
+        hideEl(proxyPosEntryRef.current);
+        proxyHandlesRef.current.forEach(hideEl);
+        proxyFibRefs.current.forEach(hideEl);
 
-      const col = init.color || '#3b82f6';
-      const lw = String(init.lineWidth || 2);
+        const col = init.color || '#3b82f6';
+        const lw = String(init.lineWidth || 2);
 
-      if (init.type === 'horizontal') {
-        showEl(proxyLineRef.current);
-        proxyLineRef.current.setAttribute('x1', '0');
-        proxyLineRef.current.setAttribute('y1', String(py));
-        proxyLineRef.current.setAttribute('x2', String(curRect.width));
-        proxyLineRef.current.setAttribute('y2', String(py));
-        proxyLineRef.current.setAttribute('stroke', col);
-        proxyLineRef.current.setAttribute('stroke-width', lw);
-        showEl(proxyH1Ref.current);
-        proxyH1Ref.current.setAttribute('cx', '60');
-        proxyH1Ref.current.setAttribute('cy', String(py));
-        return;
-      }
+        if (init.type === 'horizontal') {
+          showEl(proxyLineRef.current);
+          proxyLineRef.current.setAttribute('x1', '0');
+          proxyLineRef.current.setAttribute('y1', String(py));
+          proxyLineRef.current.setAttribute('x2', String(curRect.width));
+          proxyLineRef.current.setAttribute('y2', String(py));
+          proxyLineRef.current.setAttribute('stroke', col);
+          proxyLineRef.current.setAttribute('stroke-width', lw);
+          setHandle(0, 60, py);
+          return;
+        }
 
-      if (init.type === 'vertical') {
-        showEl(proxyLineRef.current);
-        proxyLineRef.current.setAttribute('x1', String(px));
-        proxyLineRef.current.setAttribute('y1', '0');
-        proxyLineRef.current.setAttribute('x2', String(px));
-        proxyLineRef.current.setAttribute('y2', String(curRect.height));
-        proxyLineRef.current.setAttribute('stroke', col);
-        proxyLineRef.current.setAttribute('stroke-width', lw);
-        showEl(proxyH1Ref.current);
-        proxyH1Ref.current.setAttribute('cx', String(px));
-        proxyH1Ref.current.setAttribute('cy', '60');
-        return;
-      }
+        if (init.type === 'vertical') {
+          showEl(proxyLineRef.current);
+          proxyLineRef.current.setAttribute('x1', String(px));
+          proxyLineRef.current.setAttribute('y1', '0');
+          proxyLineRef.current.setAttribute('x2', String(px));
+          proxyLineRef.current.setAttribute('y2', String(curRect.height));
+          proxyLineRef.current.setAttribute('stroke', col);
+          proxyLineRef.current.setAttribute('stroke-width', lw);
+          setHandle(0, px, 60);
+          return;
+        }
 
-      if ((init.type === 'long_position' || init.type === 'short_position') && base1) {
-        const isLong = init.type === 'long_position';
-        let sx = base1.x;
-        let ey = base1.y;
-        let tpY = base1.tpY;
-        let slY = base1.slY;
-        let bw = base1.boxW;
-        if (ds.handle === 'tp') tpY = py;
-        else if (ds.handle === 'sl') slY = py;
-        else if (ds.handle === 'entry') {
-          const dy = py - ey;
-          ey = py;
-          tpY += dy;
-          slY += dy;
-        } else if (ds.handle === 'width') {
-          bw = Math.max(60, px - sx);
-        } else if (ds.handle === 'body') {
+        if ((init.type === 'long_position' || init.type === 'short_position') && base1) {
+          const isLong = init.type === 'long_position';
+          let sx = base1.x;
+          let ex = base1.x + base1.boxW;
+          let ey = base1.y;
+          let topY = isLong ? base1.tpY : base1.slY;
+          let botY = isLong ? base1.slY : base1.tpY;
+          const h = ds.handle;
+
+          if (h === 'top' || (h === 'tp' && isLong) || (h === 'sl' && !isLong)) topY = py;
+          else if (h === 'bottom' || (h === 'sl' && isLong) || (h === 'tp' && !isLong)) botY = py;
+          else if (h === 'left') sx = Math.min(ex - 30, px);
+          else if (h === 'right' || h === 'width') ex = Math.max(sx + 30, px);
+          else if (h === 'tl') { sx = Math.min(ex - 30, px); topY = py; }
+          else if (h === 'tr') { ex = Math.max(sx + 30, px); topY = py; }
+          else if (h === 'bl') { sx = Math.min(ex - 30, px); botY = py; }
+          else if (h === 'br') { ex = Math.max(sx + 30, px); botY = py; }
+          else if (h === 'entry') ey = py;
+          else if (h === 'body') {
+            const dx = px - startPx;
+            const dy = py - startPy;
+            sx += dx;
+            ex += dx;
+            ey += dy;
+            topY += dy;
+            botY += dy;
+          }
+
+          const bw = Math.max(30, ex - sx);
+          const midX = sx + bw / 2;
+          const tpRect = isLong
+            ? { y: Math.min(topY, ey), h: Math.max(1, ey - topY) }
+            : { y: Math.min(ey, botY), h: Math.max(1, botY - ey) };
+          const slRect = isLong
+            ? { y: Math.min(ey, botY), h: Math.max(1, botY - ey) }
+            : { y: Math.min(topY, ey), h: Math.max(1, ey - topY) };
+
+          showEl(proxyPosTpRef.current);
+          proxyPosTpRef.current.setAttribute('x', String(sx));
+          proxyPosTpRef.current.setAttribute('y', String(tpRect.y));
+          proxyPosTpRef.current.setAttribute('width', String(bw));
+          proxyPosTpRef.current.setAttribute('height', String(tpRect.h));
+
+          showEl(proxyPosSlRef.current);
+          proxyPosSlRef.current.setAttribute('x', String(sx));
+          proxyPosSlRef.current.setAttribute('y', String(slRect.y));
+          proxyPosSlRef.current.setAttribute('width', String(bw));
+          proxyPosSlRef.current.setAttribute('height', String(slRect.h));
+
+          showEl(proxyPosEntryRef.current);
+          proxyPosEntryRef.current.setAttribute('x1', String(sx));
+          proxyPosEntryRef.current.setAttribute('y1', String(ey));
+          proxyPosEntryRef.current.setAttribute('x2', String(ex));
+          proxyPosEntryRef.current.setAttribute('y2', String(ey));
+
+          setHandle(0, sx, topY);
+          setHandle(1, midX, topY);
+          setHandle(2, ex, topY);
+          setHandle(3, sx, ey);
+          setHandle(4, ex, ey);
+          setHandle(5, sx, botY);
+          setHandle(6, midX, botY);
+          setHandle(7, ex, botY);
+          return;
+        }
+
+        if (TEXT_TOOL_TYPES.includes(init.type)) {
+          setHandle(0, px, py);
+          return;
+        }
+
+        if (!base1 || !base2) return;
+        let p1 = { ...base1 };
+        let p2 = { ...base2 };
+        const h = ds.handle;
+        if (h === 'p1') p1 = { x: px, y: py };
+        else if (h === 'p2') p2 = { x: px, y: py };
+        else if (h === 'tr') {
+          p1 = { x: base1.x, y: py };
+          p2 = { x: px, y: base2.y };
+        } else if (h === 'bl') {
+          p1 = { x: px, y: base1.y };
+          p2 = { x: base2.x, y: py };
+        } else if (h === 'left') p1 = { x: px, y: base1.y };
+        else if (h === 'right') p2 = { x: px, y: base2.y };
+        else if (h === 'top') {
+          if (base1.y <= base2.y) p1 = { x: base1.x, y: py };
+          else p2 = { x: base2.x, y: py };
+        } else if (h === 'bottom') {
+          if (base1.y >= base2.y) p1 = { x: base1.x, y: py };
+          else p2 = { x: base2.x, y: py };
+        } else if (h === 'body') {
           const dx = px - startPx;
           const dy = py - startPy;
-          sx += dx;
-          ey += dy;
-          tpY += dy;
-          slY += dy;
+          p1 = { x: base1.x + dx, y: base1.y + dy };
+          p2 = { x: base2.x + dx, y: base2.y + dy };
         }
-        const tTop = isLong ? tpY : ey;
-        const sTop = isLong ? ey : slY;
-        showEl(proxyPosTpRef.current);
-        proxyPosTpRef.current.setAttribute('x', String(sx));
-        proxyPosTpRef.current.setAttribute('y', String(tTop));
-        proxyPosTpRef.current.setAttribute('width', String(bw));
-        proxyPosTpRef.current.setAttribute('height', String(Math.max(1, isLong ? ey - tpY : tpY - ey)));
 
-        showEl(proxyPosSlRef.current);
-        proxyPosSlRef.current.setAttribute('x', String(sx));
-        proxyPosSlRef.current.setAttribute('y', String(sTop));
-        proxyPosSlRef.current.setAttribute('width', String(bw));
-        proxyPosSlRef.current.setAttribute('height', String(Math.max(1, isLong ? slY - ey : ey - slY)));
+        const isBoxLike = ['rectangle', 'rotated_rectangle', 'fibonacci', 'gann_box'].includes(init.type);
+        if (isBoxLike) {
+          const rx = Math.min(p1.x, p2.x);
+          const ry = Math.min(p1.y, p2.y);
+          const rw = Math.max(2, Math.abs(p2.x - p1.x));
+          const rh = Math.max(2, Math.abs(p2.y - p1.y));
+          showEl(proxyRectRef.current);
+          proxyRectRef.current.setAttribute('x', String(rx));
+          proxyRectRef.current.setAttribute('y', String(ry));
+          proxyRectRef.current.setAttribute('width', String(rw));
+          proxyRectRef.current.setAttribute('height', String(rh));
+          proxyRectRef.current.setAttribute('stroke', col);
+          proxyRectRef.current.setAttribute('fill', init.fillColor || col);
 
-        showEl(proxyPosEntryRef.current);
-        proxyPosEntryRef.current.setAttribute('x1', String(sx));
-        proxyPosEntryRef.current.setAttribute('y1', String(ey));
-        proxyPosEntryRef.current.setAttribute('x2', String(sx + bw));
-        proxyPosEntryRef.current.setAttribute('y2', String(ey));
-
-        showEl(proxyH1Ref.current);
-        proxyH1Ref.current.setAttribute('cx', String(sx));
-        proxyH1Ref.current.setAttribute('cy', String(ey));
-        showEl(proxyH2Ref.current);
-        proxyH2Ref.current.setAttribute('cx', String(sx + bw / 2));
-        proxyH2Ref.current.setAttribute('cy', String(tpY));
-        showEl(proxyH3Ref.current);
-        proxyH3Ref.current.setAttribute('cx', String(sx + bw / 2));
-        proxyH3Ref.current.setAttribute('cy', String(slY));
-        showEl(proxyH4Ref.current);
-        proxyH4Ref.current.setAttribute('cx', String(sx + bw));
-        proxyH4Ref.current.setAttribute('cy', String(ey));
-        return;
-      }
-
-      if (TEXT_TOOL_TYPES.includes(init.type)) {
-        showEl(proxyH1Ref.current);
-        proxyH1Ref.current.setAttribute('cx', String(px));
-        proxyH1Ref.current.setAttribute('cy', String(py));
-        return;
-      }
-
-      if (!base1 || !base2) return;
-      let p1 = { ...base1 };
-      let p2 = { ...base2 };
-      if (ds.handle === 'p1') p1 = { x: px, y: py };
-      else if (ds.handle === 'p2') p2 = { x: px, y: py };
-      else if (ds.handle === 'tr') {
-        p1 = { x: base1.x, y: py };
-        p2 = { x: px, y: base2.y };
-      } else if (ds.handle === 'bl') {
-        p1 = { x: px, y: base1.y };
-        p2 = { x: base2.x, y: py };
-      } else if (ds.handle === 'body') {
-        const dx = px - startPx;
-        const dy = py - startPy;
-        p1 = { x: base1.x + dx, y: base1.y + dy };
-        p2 = { x: base2.x + dx, y: base2.y + dy };
-      }
-
-      const isBoxLike = ['rectangle', 'rotated_rectangle', 'fibonacci', 'gann_box'].includes(init.type);
-      if (isBoxLike) {
-        const rx = Math.min(p1.x, p2.x);
-        const ry = Math.min(p1.y, p2.y);
-        const rw = Math.max(2, Math.abs(p2.x - p1.x));
-        const rh = Math.max(2, Math.abs(p2.y - p1.y));
-        showEl(proxyRectRef.current);
-        proxyRectRef.current.setAttribute('x', String(rx));
-        proxyRectRef.current.setAttribute('y', String(ry));
-        proxyRectRef.current.setAttribute('width', String(rw));
-        proxyRectRef.current.setAttribute('height', String(rh));
-        proxyRectRef.current.setAttribute('stroke', col);
-        proxyRectRef.current.setAttribute('fill', init.fillColor || col);
-      }
-
-      if (!isBoxLike || init.type === 'fibonacci') {
-        showEl(proxyLineRef.current);
-        let x1 = p1.x;
-        let y1 = p1.y;
-        let x2 = p2.x;
-        let y2 = p2.y;
-        if (init.type === 'ray') {
-          const dx = p2.x - p1.x;
-          const dy = p2.y - p1.y;
-          x2 = dx >= 0 ? 3000 : -1000;
-          y2 = dx !== 0 ? p1.y + (dy / dx) * (x2 - p1.x) : p2.y;
+          if (init.type === 'fibonacci') {
+            const lvls = init.fibLevels || [0, 0.5, 0.618, 0.786, 1];
+            lvls.slice(0, 7).forEach((lvl, idx) => {
+              const lineEl = proxyFibRefs.current[idx];
+              if (!lineEl) return;
+              const yLvl = init.reverse ? p1.y + (p2.y - p1.y) * lvl : p2.y + (p1.y - p2.y) * lvl;
+              showEl(lineEl);
+              lineEl.setAttribute('x1', String(rx));
+              lineEl.setAttribute('y1', String(yLvl));
+              lineEl.setAttribute('x2', String(rx + rw));
+              lineEl.setAttribute('y2', String(yLvl));
+            });
+          }
         }
-        proxyLineRef.current.setAttribute('x1', String(x1));
-        proxyLineRef.current.setAttribute('y1', String(y1));
-        proxyLineRef.current.setAttribute('x2', String(x2));
-        proxyLineRef.current.setAttribute('y2', String(y2));
-        proxyLineRef.current.setAttribute('stroke', init.type === 'fibonacci' ? (init.trendLineColor || '#787b86') : col);
-        proxyLineRef.current.setAttribute('stroke-width', lw);
-      }
 
-      showEl(proxyH1Ref.current);
-      proxyH1Ref.current.setAttribute('cx', String(p1.x));
-      proxyH1Ref.current.setAttribute('cy', String(p1.y));
-      showEl(proxyH2Ref.current);
-      proxyH2Ref.current.setAttribute('cx', String(p2.x));
-      proxyH2Ref.current.setAttribute('cy', String(p2.y));
-
-      if (init.type === 'rectangle') {
-        showEl(proxyH3Ref.current);
-        proxyH3Ref.current.setAttribute('cx', String(p2.x));
-        proxyH3Ref.current.setAttribute('cy', String(p1.y));
-        showEl(proxyH4Ref.current);
-        proxyH4Ref.current.setAttribute('cx', String(p1.x));
-        proxyH4Ref.current.setAttribute('cy', String(p2.y));
-      }
-    };
-
-    const handlePointerMove = (e) => {
-      const curDs = dragStateRef.current;
-      if (!curDs) return;
-      if (!curDs.moved && (Math.abs(e.clientX - curDs.startX) >= 5 || Math.abs(e.clientY - curDs.startY) >= 5)) {
-        curDs.moved = true;
-      }
-      if (TEXT_TOOL_TYPES.includes(curDs.initialDrawing?.type) && curDs.moved) {
-        didDragTextRef.current = true;
-      }
-      lastDragClientRef.current = { clientX: e.clientX, clientY: e.clientY };
-      ensureStaticHidden();
-      drawImperativeFrame(e.clientX, e.clientY);
-    };
-
-    const handlePointerUp = (e) => {
-      const curDs = dragStateRef.current;
-      if (curDs?.moved || lastDragClientRef.current) {
-        commitDragCoords(e?.clientX, e?.clientY);
-      }
-      if (curDs?.fromPlacement && !curDs?.moved) {
-        // 1st click placed p1 -> keep stretching p2 synchronously until 2nd click
-        return;
-      }
-      hideProxy();
-      lastDragClientRef.current = null;
-      dragStateRef.current = null;
-      setDragState(null);
-      if (curDs?.fromPlacement) {
-        lastFinishPlacementTimeRef.current = performance.now();
-        if (!keepDrawingRef.current) {
-          activeDrawingToolRef.current = 'none';
-          setActiveDrawingTool('none');
+        if (!isBoxLike || init.type === 'fibonacci') {
+          showEl(proxyLineRef.current);
+          const x1 = p1.x;
+          const y1 = p1.y;
+          let x2 = p2.x;
+          let y2 = p2.y;
+          if (init.type === 'ray') {
+            const dx = p2.x - p1.x;
+            const dy = p2.y - p1.y;
+            x2 = dx >= 0 ? 3000 : -1000;
+            y2 = dx !== 0 ? p1.y + (dy / dx) * (x2 - p1.x) : p2.y;
+          }
+          proxyLineRef.current.setAttribute('x1', String(x1));
+          proxyLineRef.current.setAttribute('y1', String(y1));
+          proxyLineRef.current.setAttribute('x2', String(x2));
+          proxyLineRef.current.setAttribute('y2', String(y2));
+          proxyLineRef.current.setAttribute('stroke', init.type === 'fibonacci' ? (init.trendLineColor || '#787b86') : col);
+          proxyLineRef.current.setAttribute('stroke-width', lw);
         }
-      }
-    };
 
-    window.addEventListener('pointermove', handlePointerMove, { passive: true });
-    window.addEventListener('pointerup', handlePointerUp);
-    window.addEventListener('pointercancel', handlePointerUp);
+        setHandle(0, p1.x, p1.y);
+        setHandle(1, p2.x, p2.y);
+
+        if (init.type === 'rectangle') {
+          setHandle(2, p2.x, p1.y);
+          setHandle(3, p1.x, p2.y);
+          setHandle(4, (p1.x + p2.x) / 2, Math.min(p1.y, p2.y));
+          setHandle(5, (p1.x + p2.x) / 2, Math.max(p1.y, p2.y));
+        }
+      };
+
+      const handlePointerMove = (e) => {
+        const curDs = dragStateRef.current;
+        if (!curDs) return;
+        if (!curDs.moved && (Math.abs(e.clientX - curDs.startX) >= 4 || Math.abs(e.clientY - curDs.startY) >= 4)) {
+          curDs.moved = true;
+        }
+        if (TEXT_TOOL_TYPES.includes(curDs.initialDrawing?.type) && curDs.moved) {
+          didDragTextRef.current = true;
+        }
+        lastDragClientRef.current = { clientX: e.clientX, clientY: e.clientY };
+        ensureStaticHidden();
+        drawImperativeFrame(e.clientX, e.clientY);
+      };
+
+      const cleanup = () => {
+        hideProxy();
+        window.removeEventListener('pointermove', handlePointerMove);
+        window.removeEventListener('pointerup', handlePointerUp);
+        window.removeEventListener('pointercancel', handlePointerUp);
+      };
+
+      const handlePointerUp = (e) => {
+        const curDs = dragStateRef.current;
+        if (curDs?.moved || lastDragClientRef.current) {
+          commitDragCoords(e?.clientX, e?.clientY);
+        }
+        if (curDs?.fromPlacement && !curDs?.moved) {
+          // 1st click placed p1 -> stay attached until 2nd click completes stretch
+          return;
+        }
+        cleanup();
+        activeCleanupDragRef.current = null;
+        lastDragClientRef.current = null;
+        dragStateRef.current = null;
+        setDragState(null);
+        if (curDs?.fromPlacement) {
+          lastFinishPlacementTimeRef.current = performance.now();
+          if (!keepDrawingRef.current) {
+            activeDrawingToolRef.current = 'none';
+            setActiveDrawingTool('none');
+          }
+        }
+      };
+
+      window.addEventListener('pointermove', handlePointerMove, { passive: true });
+      window.addEventListener('pointerup', handlePointerUp);
+      window.addEventListener('pointercancel', handlePointerUp);
+      activeCleanupDragRef.current = cleanup;
+    },
+    [
+      chartContainerRef,
+      chartInstanceRef,
+      mainSeriesRef,
+      getCoords,
+      getPointFromCoords,
+      getDecimals,
+      magnetModeRef,
+      snapBacktestPrice,
+      toUnixSec,
+      TEXT_TOOL_TYPES,
+      didDragTextRef,
+      dragStateRef,
+      commitDragCoords,
+      hideProxy,
+      setDragState,
+      lastFinishPlacementTimeRef,
+      keepDrawingRef,
+      activeDrawingToolRef,
+      setActiveDrawingTool,
+    ]
+  );
+
+  useEffect(() => {
+    if (beginDragRef) beginDragRef.current = beginDragSession;
     return () => {
-      hideProxy();
-      window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener('pointerup', handlePointerUp);
-      window.removeEventListener('pointercancel', handlePointerUp);
+      if (beginDragRef) beginDragRef.current = null;
+      activeCleanupDragRef.current?.();
+      activeCleanupDragRef.current = null;
     };
-  }, [
-    isDragging,
-    hideProxy,
-    dragStateRef,
-    chartContainerRef,
-    chartInstanceRef,
-    mainSeriesRef,
-    getCoords,
-    getPointFromCoords,
-    getDecimals,
-    magnetModeRef,
-    snapBacktestPrice,
-    toUnixSec,
-    TEXT_TOOL_TYPES,
-    didDragTextRef,
-    commitDragCoords,
-    setDragState,
-    lastFinishPlacementTimeRef,
-    keepDrawingRef,
-    activeDrawingToolRef,
-    setActiveDrawingTool,
-  ]);
+  }, [beginDragRef, beginDragSession]);
 
   return (
     <svg
@@ -703,7 +737,7 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
                     <circle
                       cx={p.x - 8}
                       cy={p.y - fontSize / 2}
-                      r={4}
+                      r={5}
                       fill="#60a5fa"
                       stroke="#fff"
                       strokeWidth={1.5}
@@ -747,63 +781,22 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
                     strokeDasharray={d.lineStyle === 'dashed' ? '6,6' : d.lineStyle === 'dotted' ? '2,4' : 'none'}
                     mask={hTextLayout?.hasCutout ? `url(#${hTextLayout.maskId})` : undefined}
                   />
-                  <line
-                    x1={0}
-                    y1={y}
-                    x2="100%"
-                    y2={y}
-                    stroke="transparent"
-                    strokeWidth={18}
-                    cursor="ns-resize"
-                    {...makeDragProps(d, 'horizontal')}
-                  />
+                  <line x1={0} y1={y} x2="100%" y2={y} stroke="transparent" strokeWidth={20} cursor="ns-resize" {...makeDragProps(d, 'horizontal')} />
                   {d.text ? (
-                    <LineTextOverlay
-                      layout={hTextLayout}
-                      color={d.textColor || d.color || '#f1f5f9'}
-                      opacity={d.textOpacity ?? 1}
-                      bold={d.textBold}
-                      italic={d.textItalic}
-                    />
+                    <LineTextOverlay layout={hTextLayout} color={d.textColor || d.color || '#f1f5f9'} opacity={d.textOpacity ?? 1} bold={d.textBold} italic={d.textItalic} />
                   ) : (
                     <>
-                      <rect
-                        x={12}
-                        y={y - 10}
-                        width={badgeW}
-                        height={20}
-                        rx={4}
-                        fill="#0d1322"
-                        stroke={d.color || '#3b82f6'}
-                        strokeWidth={1}
-                        cursor="ns-resize"
-                        {...makeDragProps(d, 'horizontal')}
-                      />
-                      <text
-                        x={18}
-                        y={y + 4}
-                        fill="#f1f5f9"
-                        fontSize={10}
-                        fontFamily="monospace"
-                        fontWeight="bold"
-                        cursor="ns-resize"
-                        {...makeDragProps(d, 'horizontal')}
-                      >
+                      <rect x={12} y={y - 10} width={badgeW} height={20} rx={4} fill="#0d1322" stroke={d.color || '#3b82f6'} strokeWidth={1} cursor="ns-resize" {...makeDragProps(d, 'horizontal')} />
+                      <text x={18} y={y + 4} fill="#f1f5f9" fontSize={10} fontFamily="monospace" fontWeight="bold" cursor="ns-resize" {...makeDragProps(d, 'horizontal')}>
                         {labelText}
                       </text>
                     </>
                   )}
                   {isSelected && (
-                    <circle
-                      cx={60}
-                      cy={y}
-                      r={5.5}
-                      fill="#60a5fa"
-                      stroke="#fff"
-                      strokeWidth={1.5}
-                      cursor="ns-resize"
-                      {...makeDragProps(d, 'horizontal')}
-                    />
+                    <g>
+                      <circle cx={60} cy={y} r={16} fill="transparent" cursor="ns-resize" {...makeDragProps(d, 'horizontal')} />
+                      <circle cx={60} cy={y} r={5.5} fill="#60a5fa" stroke="#fff" strokeWidth={1.5} pointerEvents="none" />
+                    </g>
                   )}
                 </g>
               );
@@ -814,52 +807,21 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
               if (x == null) return null;
               return (
                 <g key={d.id} data-drawing-id={d.id} className="pointer-events-auto cursor-pointer" onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}>
-                  <line
-                    x1={x}
-                    y1={0}
-                    x2={x}
-                    y2="100%"
-                    stroke={d.color || '#3b82f6'}
-                    strokeWidth={d.lineWidth || 2}
-                    strokeDasharray={d.lineStyle === 'dashed' ? '6,6' : d.lineStyle === 'dotted' ? '2,4' : 'none'}
-                  />
-                  <line
-                    x1={x}
-                    y1={0}
-                    x2={x}
-                    y2="100%"
-                    stroke="transparent"
-                    strokeWidth={18}
-                    cursor="ew-resize"
-                    {...makeDragProps(d, 'vertical')}
-                  />
+                  <line x1={x} y1={0} x2={x} y2="100%" stroke={d.color || '#3b82f6'} strokeWidth={d.lineWidth || 2} strokeDasharray={d.lineStyle === 'dashed' ? '6,6' : d.lineStyle === 'dotted' ? '2,4' : 'none'} />
+                  <line x1={x} y1={0} x2={x} y2="100%" stroke="transparent" strokeWidth={20} cursor="ew-resize" {...makeDragProps(d, 'vertical')} />
                   {d.text && (
                     <g>
                       <rect x={x + 4} y={30} width={Math.max(60, d.text.length * 7 + 10)} height={18} rx={3} fill="#0d1322" stroke={d.color || '#3b82f6'} strokeWidth={1} />
-                      <text
-                        x={x + 8}
-                        y={42}
-                        fill={d.textColor || '#e2e8f0'}
-                        opacity={d.textOpacity ?? 1}
-                        fontSize={d.fontSize || 11}
-                        fontWeight={d.textBold ? 'bold' : 'normal'}
-                        fontStyle={d.textItalic ? 'italic' : 'normal'}
-                      >
+                      <text x={x + 8} y={42} fill={d.textColor || '#e2e8f0'} opacity={d.textOpacity ?? 1} fontSize={d.fontSize || 11} fontWeight={d.textBold ? 'bold' : 'normal'} fontStyle={d.textItalic ? 'italic' : 'normal'}>
                         {d.text}
                       </text>
                     </g>
                   )}
                   {isSelected && (
-                    <circle
-                      cx={x}
-                      cy={60}
-                      r={5.5}
-                      fill="#60a5fa"
-                      stroke="#fff"
-                      strokeWidth={1.5}
-                      cursor="ew-resize"
-                      {...makeDragProps(d, 'vertical')}
-                    />
+                    <g>
+                      <circle cx={x} cy={60} r={16} fill="transparent" cursor="ew-resize" {...makeDragProps(d, 'vertical')} />
+                      <circle cx={x} cy={60} r={5.5} fill="#60a5fa" stroke="#fff" strokeWidth={1.5} pointerEvents="none" />
+                    </g>
                   )}
                 </g>
               );
@@ -900,13 +862,7 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
               });
               const resizeCursor = getStretchCursor(p1, p2);
               return (
-                <g
-                  key={d.id}
-                  data-drawing-id={d.id}
-                  opacity={d.lineOpacity ?? 1}
-                  className="pointer-events-auto cursor-pointer"
-                  onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}
-                >
+                <g key={d.id} data-drawing-id={d.id} opacity={d.lineOpacity ?? 1} className="pointer-events-auto cursor-pointer" onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}>
                   <LineCutoutMask layout={textLayout} />
                   {(d.lineEndRight === 'arrow' || d.lineEndLeft === 'arrow') && (
                     <defs>
@@ -927,27 +883,12 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
                     markerEnd={d.lineEndRight === 'arrow' ? `url(#${markerId})` : undefined}
                     mask={textLayout?.hasCutout ? `url(#${textLayout.maskId})` : undefined}
                   />
-                  <line
-                    x1={x1Eff}
-                    y1={y1Eff}
-                    x2={x2Eff}
-                    y2={y2Eff}
-                    stroke="transparent"
-                    strokeWidth={20}
-                    cursor="move"
-                    {...makeDragProps(d, 'body')}
-                  />
-                  {d.showMiddlePoint && (
-                    <circle cx={midX} cy={midY} r={3.5} fill={lCol} stroke="#ffffff" strokeWidth={1} />
-                  )}
+                  <line x1={x1Eff} y1={y1Eff} x2={x2Eff} y2={y2Eff} stroke="transparent" strokeWidth={22} cursor="move" {...makeDragProps(d, 'body')} />
+                  {d.showMiddlePoint && <circle cx={midX} cy={midY} r={3.5} fill={lCol} stroke="#ffffff" strokeWidth={1} />}
                   {d.showPriceLabels && (
                     <>
-                      <text x={p1.x + 6} y={p1.y - 6} fill={lCol} fontSize={10} fontFamily="monospace" fontWeight="bold">
-                        {formatPrice(d.price)}
-                      </text>
-                      <text x={p2.x + 6} y={p2.y - 6} fill={lCol} fontSize={10} fontFamily="monospace" fontWeight="bold">
-                        {formatPrice(d.price2)}
-                      </text>
+                      <text x={p1.x + 6} y={p1.y - 6} fill={lCol} fontSize={10} fontFamily="monospace" fontWeight="bold">{formatPrice(d.price)}</text>
+                      <text x={p2.x + 6} y={p2.y - 6} fill={lCol} fontSize={10} fontFamily="monospace" fontWeight="bold">{formatPrice(d.price2)}</text>
                     </>
                   )}
                   {showStats && (
@@ -955,19 +896,13 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
                       {diffP >= 0 ? '+' : ''}{formatPrice(diffP)} ({pctP}%)
                     </text>
                   )}
-                  {d.text && (
-                    <LineTextOverlay
-                      layout={textLayout}
-                      color={d.textColor || '#f1f5f9'}
-                      opacity={d.textOpacity ?? 1}
-                      bold={d.textBold}
-                      italic={d.textItalic}
-                    />
-                  )}
+                  {d.text && <LineTextOverlay layout={textLayout} color={d.textColor || '#f1f5f9'} opacity={d.textOpacity ?? 1} bold={d.textBold} italic={d.textItalic} />}
                   {isSelected && (
                     <>
-                      <circle cx={p1.x} cy={p1.y} r={6} fill="#60a5fa" stroke="#fff" strokeWidth={2} cursor={resizeCursor} {...makeDragProps(d, 'p1')} />
-                      <circle cx={p2.x} cy={p2.y} r={6} fill="#60a5fa" stroke="#fff" strokeWidth={2} cursor={resizeCursor} {...makeDragProps(d, 'p2')} />
+                      <circle cx={p1.x} cy={p1.y} r={16} fill="transparent" cursor={resizeCursor} {...makeDragProps(d, 'p1')} />
+                      <circle cx={p1.x} cy={p1.y} r={6} fill="#60a5fa" stroke="#fff" strokeWidth={2} pointerEvents="none" />
+                      <circle cx={p2.x} cy={p2.y} r={16} fill="transparent" cursor={resizeCursor} {...makeDragProps(d, 'p2')} />
+                      <circle cx={p2.x} cy={p2.y} r={6} fill="#60a5fa" stroke="#fff" strokeWidth={2} pointerEvents="none" />
                     </>
                   )}
                 </g>
@@ -997,39 +932,15 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
               return (
                 <g key={d.id} data-drawing-id={d.id} className="pointer-events-auto cursor-pointer" onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}>
                   <LineCutoutMask layout={rayLayout} />
-                  <line
-                    x1={p1.x}
-                    y1={p1.y}
-                    x2={extX}
-                    y2={extY}
-                    stroke={d.color || '#3b82f6'}
-                    strokeWidth={d.lineWidth || 2}
-                    strokeDasharray={d.lineStyle === 'dashed' ? '6,6' : d.lineStyle === 'dotted' ? '2,4' : 'none'}
-                    mask={rayLayout?.hasCutout ? `url(#${rayLayout.maskId})` : undefined}
-                  />
-                  <line
-                    x1={p1.x}
-                    y1={p1.y}
-                    x2={extX}
-                    y2={extY}
-                    stroke="transparent"
-                    strokeWidth={20}
-                    cursor="move"
-                    {...makeDragProps(d, 'body')}
-                  />
-                  {d.text && (
-                    <LineTextOverlay
-                      layout={rayLayout}
-                      color={d.textColor || '#f1f5f9'}
-                      opacity={d.textOpacity ?? 1}
-                      bold={d.textBold}
-                      italic={d.textItalic}
-                    />
-                  )}
+                  <line x1={p1.x} y1={p1.y} x2={extX} y2={extY} stroke={d.color || '#3b82f6'} strokeWidth={d.lineWidth || 2} strokeDasharray={d.lineStyle === 'dashed' ? '6,6' : d.lineStyle === 'dotted' ? '2,4' : 'none'} mask={rayLayout?.hasCutout ? `url(#${rayLayout.maskId})` : undefined} />
+                  <line x1={p1.x} y1={p1.y} x2={extX} y2={extY} stroke="transparent" strokeWidth={22} cursor="move" {...makeDragProps(d, 'body')} />
+                  {d.text && <LineTextOverlay layout={rayLayout} color={d.textColor || '#f1f5f9'} opacity={d.textOpacity ?? 1} bold={d.textBold} italic={d.textItalic} />}
                   {isSelected && (
                     <>
-                      <circle cx={p1.x} cy={p1.y} r={6} fill="#60a5fa" stroke="#fff" strokeWidth={2} cursor={resizeCursor} {...makeDragProps(d, 'p1')} />
-                      <circle cx={p2.x} cy={p2.y} r={6} fill="#60a5fa" stroke="#fff" strokeWidth={2} cursor={resizeCursor} {...makeDragProps(d, 'p2')} />
+                      <circle cx={p1.x} cy={p1.y} r={16} fill="transparent" cursor={resizeCursor} {...makeDragProps(d, 'p1')} />
+                      <circle cx={p1.x} cy={p1.y} r={6} fill="#60a5fa" stroke="#fff" strokeWidth={2} pointerEvents="none" />
+                      <circle cx={p2.x} cy={p2.y} r={16} fill="transparent" cursor={resizeCursor} {...makeDragProps(d, 'p2')} />
+                      <circle cx={p2.x} cy={p2.y} r={6} fill="#60a5fa" stroke="#fff" strokeWidth={2} pointerEvents="none" />
                     </>
                   )}
                 </g>
@@ -1060,64 +971,36 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
                 textHAlign: d.textHAlign || 'Left',
                 fontSize: d.fontSize || 14,
               });
+              const corners = [
+                { cx: p1.x, cy: p1.y, handle: 'p1', cursor: 'nwse-resize' },
+                { cx: p2.x, cy: p2.y, handle: 'p2', cursor: 'nwse-resize' },
+                { cx: p2.x, cy: p1.y, handle: 'tr', cursor: 'nesw-resize' },
+                { cx: p1.x, cy: p2.y, handle: 'bl', cursor: 'nesw-resize' },
+                { cx: (p1.x + p2.x) / 2, cy: ry, handle: 'top', cursor: 'ns-resize' },
+                { cx: (p1.x + p2.x) / 2, cy: ry + rh, handle: 'bottom', cursor: 'ns-resize' },
+              ];
               return (
-                <g
-                  key={d.id}
-                  data-drawing-id={d.id}
-                  opacity={d.lineOpacity ?? 1}
-                  className="pointer-events-auto cursor-pointer"
-                  onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}
-                >
-                  <rect
-                    x={rx}
-                    y={ry}
-                    width={rw}
-                    height={rh}
-                    fill={showBg ? bgCol : 'transparent'}
-                    fillOpacity={showBg ? (d.fillOpacity ?? 0.2) : 0}
-                    stroke={strokeCol}
-                    strokeWidth={d.lineWidth ?? 1}
-                    strokeDasharray={dash}
-                    cursor="move"
-                    {...makeDragProps(d, 'body')}
-                  />
+                <g key={d.id} data-drawing-id={d.id} opacity={d.lineOpacity ?? 1} className="pointer-events-auto cursor-pointer" onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}>
+                  <rect x={rx} y={ry} width={rw} height={rh} fill={showBg ? bgCol : 'transparent'} fillOpacity={showBg ? (d.fillOpacity ?? 0.2) : 0} stroke={strokeCol} strokeWidth={d.lineWidth ?? 1} strokeDasharray={dash} cursor="move" {...makeDragProps(d, 'body')} />
+                  {/* Wide 14px invisible border hit strips for effortless edge grabbing */}
+                  <line x1={rx} y1={ry} x2={rx + rw} y2={ry} stroke="transparent" strokeWidth={14} cursor="ns-resize" {...makeDragProps(d, 'top')} />
+                  <line x1={rx} y1={ry + rh} x2={rx + rw} y2={ry + rh} stroke="transparent" strokeWidth={14} cursor="ns-resize" {...makeDragProps(d, 'bottom')} />
+                  <line x1={p1.x} y1={ry} x2={p1.x} y2={ry + rh} stroke="transparent" strokeWidth={14} cursor="ew-resize" {...makeDragProps(d, 'left')} />
+                  <line x1={p2.x} y1={ry} x2={p2.x} y2={ry + rh} stroke="transparent" strokeWidth={14} cursor="ew-resize" {...makeDragProps(d, 'right')} />
                   {d.showMiddleLine && (
-                    <line
-                      x1={rx}
-                      y1={ry + rh / 2}
-                      x2={rx + rw}
-                      y2={ry + rh / 2}
-                      stroke={d.middleLineColor || '#ce93d8'}
-                      strokeWidth={1.2}
-                      strokeDasharray={midDash}
-                      cursor="move"
-                      {...makeDragProps(d, 'body')}
-                    />
+                    <line x1={rx} y1={ry + rh / 2} x2={rx + rw} y2={ry + rh / 2} stroke={d.middleLineColor || '#ce93d8'} strokeWidth={1.2} strokeDasharray={midDash} cursor="move" {...makeDragProps(d, 'body')} />
                   )}
                   {d.text && (
-                    <text
-                      x={rectTxt.txtX}
-                      y={rectTxt.txtY}
-                      textAnchor={rectTxt.txtAnchor}
-                      dominantBaseline={rectTxt.dominantBaseline}
-                      fill={d.textColor || '#9c27b0'}
-                      opacity={d.textOpacity ?? 1}
-                      fontSize={d.fontSize || 14}
-                      fontWeight={d.textBold ? 'bold' : 'normal'}
-                      fontStyle={d.textItalic ? 'italic' : 'normal'}
-                      style={{ pointerEvents: 'none' }}
-                    >
+                    <text x={rectTxt.txtX} y={rectTxt.txtY} textAnchor={rectTxt.txtAnchor} dominantBaseline={rectTxt.dominantBaseline} fill={d.textColor || '#9c27b0'} opacity={d.textOpacity ?? 1} fontSize={d.fontSize || 14} fontWeight={d.textBold ? 'bold' : 'normal'} fontStyle={d.textItalic ? 'italic' : 'normal'} style={{ pointerEvents: 'none' }}>
                       {d.text}
                     </text>
                   )}
-                  {isSelected && (
-                    <>
-                      <circle cx={p1.x} cy={p1.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} cursor="nwse-resize" {...makeDragProps(d, 'p1')} />
-                      <circle cx={p2.x} cy={p2.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} cursor="nwse-resize" {...makeDragProps(d, 'p2')} />
-                      <circle cx={p2.x} cy={p1.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} cursor="nesw-resize" {...makeDragProps(d, 'tr')} />
-                      <circle cx={p1.x} cy={p2.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} cursor="nesw-resize" {...makeDragProps(d, 'bl')} />
-                    </>
-                  )}
+                  {isSelected && corners.map((c) => (
+                    <g key={c.handle}>
+                      <circle cx={c.cx} cy={c.cy} r={16} fill="transparent" cursor={c.cursor} {...makeDragProps(d, c.handle)} />
+                      <circle cx={c.cx} cy={c.cy} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} pointerEvents="none" />
+                    </g>
+                  ))}
                 </g>
               );
             }
@@ -1152,40 +1035,15 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
               const fibOpacity = d.lineOpacity ?? 1;
               const showBg = d.showBackground ?? ((d.fillOpacity ?? 0.2) > 0);
               const fSize = d.fontSize || 11;
-              const labelAnchor =
-                d.labelsHAlign === 'Center' ? 'middle' : d.labelsHAlign === 'Left' ? 'end' : 'start';
-              const labelX =
-                d.labelsHAlign === 'Center'
-                  ? (minX + maxX) / 2
-                  : d.labelsHAlign === 'Left'
-                  ? minX - 8
-                  : maxX + 8;
+              const labelAnchor = d.labelsHAlign === 'Center' ? 'middle' : d.labelsHAlign === 'Left' ? 'end' : 'start';
+              const labelX = d.labelsHAlign === 'Center' ? (minX + maxX) / 2 : d.labelsHAlign === 'Left' ? minX - 8 : maxX + 8;
               const resizeCursor = getStretchCursor(p1, p2);
 
               return (
                 <g key={d.id} data-drawing-id={d.id} opacity={fibOpacity} className="pointer-events-auto cursor-pointer" onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}>
-                  <rect
-                    x={minX}
-                    y={topY}
-                    width={Math.max(20, maxX - minX)}
-                    height={Math.max(20, botY - topY)}
-                    fill={showBg ? (d.fillColor || d.color || '#2962ff') : 'transparent'}
-                    fillOpacity={showBg ? (d.fillOpacity ?? 0.12) : 0}
-                    cursor="move"
-                    {...makeDragProps(d, 'body')}
-                  />
+                  <rect x={minX} y={topY} width={Math.max(20, maxX - minX)} height={Math.max(20, botY - topY)} fill={showBg ? (d.fillColor || d.color || '#2962ff') : 'transparent'} fillOpacity={showBg ? (d.fillOpacity ?? 0.12) : 0} cursor="move" {...makeDragProps(d, 'body')} />
                   {(d.showTrendLine ?? true) && (
-                    <line
-                      x1={p1.x}
-                      y1={p1.y}
-                      x2={p2.x}
-                      y2={p2.y}
-                      stroke={d.useCustomColor && d.color ? d.color : (d.trendLineColor || '#787b86')}
-                      strokeWidth={1.5}
-                      strokeDasharray={trendDash}
-                      cursor="move"
-                      {...makeDragProps(d, 'body')}
-                    />
+                    <line x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} stroke={d.useCustomColor && d.color ? d.color : (d.trendLineColor || '#787b86')} strokeWidth={1.5} strokeDasharray={trendDash} cursor="move" {...makeDragProps(d, 'body')} />
                   )}
                   {lvls.map((lvl) => {
                     const lvlPrice = d.reverse ? d.price + diff * lvl : d.price2 - diff * lvl;
@@ -1193,27 +1051,10 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
                     if (lvlY == null) return null;
                     const col = getFibColor(lvl);
                     const lvlText = d.levelsMode === 'Percent' ? `${(lvl * 100).toFixed(1)}%` : `${lvl}`;
-                    const labelStr =
-                      (d.showLevels ?? true) && (d.showPrices ?? true)
-                        ? `${lvlText} (${formatPrice(lvlPrice)})`
-                        : (d.showLevels ?? true)
-                        ? lvlText
-                        : (d.showPrices ?? true)
-                        ? `${formatPrice(lvlPrice)}`
-                        : '';
+                    const labelStr = (d.showLevels ?? true) && (d.showPrices ?? true) ? `${lvlText} (${formatPrice(lvlPrice)})` : (d.showLevels ?? true) ? lvlText : (d.showPrices ?? true) ? `${formatPrice(lvlPrice)}` : '';
                     return (
                       <g key={lvl}>
-                        <line
-                          x1={minX}
-                          y1={lvlY}
-                          x2={maxX}
-                          y2={lvlY}
-                          stroke={col}
-                          strokeWidth={d.lineWidth || 1.75}
-                          strokeDasharray={fibDash}
-                          cursor="move"
-                          {...makeDragProps(d, 'body')}
-                        />
+                        <line x1={minX} y1={lvlY} x2={maxX} y2={lvlY} stroke={col} strokeWidth={d.lineWidth || 1.75} strokeDasharray={fibDash} cursor="move" {...makeDragProps(d, 'body')} />
                         {labelStr && (
                           <text x={labelX} y={lvlY + 4} textAnchor={labelAnchor} fill={col} fontSize={fSize} fontFamily="monospace" fontWeight="bold">
                             {labelStr}
@@ -1230,8 +1071,10 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
                   )}
                   {isSelected && (
                     <>
-                      <circle cx={p1.x} cy={p1.y} r={7} fill="#ffffff" stroke="#2962ff" strokeWidth={2.5} cursor={resizeCursor} {...makeDragProps(d, 'p1')} />
-                      <circle cx={p2.x} cy={p2.y} r={7} fill="#ffffff" stroke="#2962ff" strokeWidth={2.5} cursor={resizeCursor} {...makeDragProps(d, 'p2')} />
+                      <circle cx={p1.x} cy={p1.y} r={16} fill="transparent" cursor={resizeCursor} {...makeDragProps(d, 'p1')} />
+                      <circle cx={p1.x} cy={p1.y} r={7} fill="#ffffff" stroke="#2962ff" strokeWidth={2.5} pointerEvents="none" />
+                      <circle cx={p2.x} cy={p2.y} r={16} fill="transparent" cursor={resizeCursor} {...makeDragProps(d, 'p2')} />
+                      <circle cx={p2.x} cy={p2.y} r={7} fill="#ffffff" stroke="#2962ff" strokeWidth={2.5} pointerEvents="none" />
                     </>
                   )}
                 </g>
@@ -1259,8 +1102,10 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
                   <line x1={x} y1={y + h} x2={x + w} y2={y} stroke={d.color || '#3b82f6'} strokeWidth={1} opacity={0.5} />
                   {isSelected && (
                     <>
-                      <circle cx={p1.x} cy={p1.y} r={6} fill="#60a5fa" stroke="#fff" strokeWidth={2} cursor="nwse-resize" {...makeDragProps(d, 'p1')} />
-                      <circle cx={p2.x} cy={p2.y} r={6} fill="#60a5fa" stroke="#fff" strokeWidth={2} cursor="nwse-resize" {...makeDragProps(d, 'p2')} />
+                      <circle cx={p1.x} cy={p1.y} r={16} fill="transparent" cursor="nwse-resize" {...makeDragProps(d, 'p1')} />
+                      <circle cx={p1.x} cy={p1.y} r={6} fill="#60a5fa" stroke="#fff" strokeWidth={2} pointerEvents="none" />
+                      <circle cx={p2.x} cy={p2.y} r={16} fill="transparent" cursor="nwse-resize" {...makeDragProps(d, 'p2')} />
+                      <circle cx={p2.x} cy={p2.y} r={6} fill="#60a5fa" stroke="#fff" strokeWidth={2} pointerEvents="none" />
                     </>
                   )}
                 </g>
@@ -1278,17 +1123,13 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
                   <line x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} stroke={d.color || '#3b82f6'} strokeWidth={2} cursor="move" {...makeDragProps(d, 'body')} />
                   <line x1={p1.x} y1={p1.y - offY} x2={p2.x} y2={p2.y - offY} stroke={d.color || '#3b82f6'} strokeWidth={1.5} strokeDasharray="4,4" />
                   <line x1={p1.x} y1={p1.y - offY * 1.618} x2={p2.x} y2={p2.y - offY * 1.618} stroke={d.color || '#3b82f6'} strokeWidth={1} strokeDasharray="3,3" />
-                  <polygon
-                    points={`${p1.x},${p1.y} ${p2.x},${p2.y} ${p2.x},${p2.y - offY} ${p1.x},${p1.y - offY}`}
-                    fill="#3b82f6"
-                    fillOpacity={0.08}
-                    cursor="move"
-                    {...makeDragProps(d, 'body')}
-                  />
+                  <polygon points={`${p1.x},${p1.y} ${p2.x},${p2.y} ${p2.x},${p2.y - offY} ${p1.x},${p1.y - offY}`} fill="#3b82f6" fillOpacity={0.08} cursor="move" {...makeDragProps(d, 'body')} />
                   {isSelected && (
                     <>
-                      <circle cx={p1.x} cy={p1.y} r={6} fill="#60a5fa" stroke="#fff" strokeWidth={2} cursor={resizeCursor} {...makeDragProps(d, 'p1')} />
-                      <circle cx={p2.x} cy={p2.y} r={6} fill="#60a5fa" stroke="#fff" strokeWidth={2} cursor={resizeCursor} {...makeDragProps(d, 'p2')} />
+                      <circle cx={p1.x} cy={p1.y} r={16} fill="transparent" cursor={resizeCursor} {...makeDragProps(d, 'p1')} />
+                      <circle cx={p1.x} cy={p1.y} r={6} fill="#60a5fa" stroke="#fff" strokeWidth={2} pointerEvents="none" />
+                      <circle cx={p2.x} cy={p2.y} r={16} fill="transparent" cursor={resizeCursor} {...makeDragProps(d, 'p2')} />
+                      <circle cx={p2.x} cy={p2.y} r={6} fill="#60a5fa" stroke="#fff" strokeWidth={2} pointerEvents="none" />
                     </>
                   )}
                 </g>
@@ -1303,19 +1144,49 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
               const startX = entryCoord?.x;
               const entryY = entryCoord?.y;
               if (entryY == null || tpY == null || slY == null || startX == null) return null;
-              const boxW = d.boxW || 240;
-              const endX = startX + boxW;
-              const currentX = currentCandle ? getCoords(currentCandle.time, currentCandle.close)?.x : startX;
-              const progX = currentX != null ? Math.max(startX, Math.min(currentX, endX)) : startX;
-              const livePrice = currentCandle ? Math.max(Math.min(d.sl, d.tp), Math.min(Math.max(d.sl, d.tp), currentCandle.close)) : d.tp;
-              const liveY = currentX != null && currentX > startX ? (mainSeriesRef.current?.priceToCoordinate(livePrice) ?? tpY) : tpY;
-              const arrowEndX = currentX != null && currentX > startX ? progX : endX;
-              const traversedW = Math.max(0, progX - startX);
-              const remainingW = Math.max(0, endX - progX);
+
+              const endCoord = d.time2 != null ? getCoords(d.time2, d.entry) : null;
+              const endX = endCoord ? Math.max(startX + 30, endCoord.x) : startX + (d.boxW || 220);
+              const boxW = Math.max(30, endX - startX);
+              const midX = startX + boxW / 2;
+
+              // Determine exact endTime of box for realistic execution check
+              const startSec = toUnixSec(d.time);
+              const endSec =
+                d.time2 != null
+                  ? toUnixSec(d.time2)
+                  : toUnixSec(getPointFromCoords(endX, entryY)?.time) ?? startSec;
+
+              const sim = simulatePositionExecution({
+                isLong,
+                entry: Number(d.entry),
+                tp: Number(d.tp),
+                sl: Number(d.sl),
+                startTime: startSec,
+                endTime: endSec,
+                candles: visibleCandles,
+                currentCandleTime: currentCandle ? toUnixSec(currentCandle.time) : null,
+              });
+
+              const trackEndX =
+                sim.entered && sim.trackTime != null
+                  ? Math.max(startX, Math.min(endX, getCoords(sim.trackTime, sim.trackPrice)?.x ?? startX))
+                  : startX;
+              const trackEndY =
+                sim.entered
+                  ? (mainSeriesRef.current?.priceToCoordinate(sim.trackPrice) ?? entryY)
+                  : entryY;
+
+              const traversedW = sim.entered ? Math.max(0, trackEndX - startX) : 0;
+              const remainingW = Math.max(0, boxW - traversedW);
+              const topY = isLong ? tpY : slY;
+              const botY = isLong ? slY : tpY;
+              const targetTopY = isLong ? tpY : entryY;
+              const stopTopY = isLong ? entryY : slY;
               const targetH = Math.max(1, isLong ? entryY - tpY : tpY - entryY);
               const stopH = Math.max(1, isLong ? slY - entryY : entryY - slY);
               const rr = (Math.abs(d.tp - d.entry) / Math.max(0.000001, Math.abs(d.entry - d.sl))).toFixed(2);
-              const pctDone = Math.round((traversedW / boxW) * 100);
+              const pctDone = traversedW > 0 ? Math.round((traversedW / boxW) * 100) : 0;
               const tpCol = d.tpColor || '#089981';
               const slCol = d.slColor || '#f23645';
               const tpOp = d.tpOpacity ?? 0.2;
@@ -1327,8 +1198,18 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
               const lineW = d.lineWidth ?? 1.5;
               const qtyVal = Math.round(((d.accountSize ?? 1000) * ((d.riskValue ?? 25) / 100)) / Math.max(0.0001, Math.abs(d.entry - d.sl)));
               const showLabels = d.showPriceLabels ?? true;
-              const targetTopY = isLong ? tpY : entryY;
-              const stopTopY = isLong ? entryY : slY;
+
+              const posHandles = [
+                { cx: startX, cy: topY, handle: 'tl', cursor: 'nwse-resize', color: isLong ? '#10b981' : '#ef4444' },
+                { cx: midX, cy: topY, handle: 'top', cursor: 'ns-resize', color: isLong ? '#10b981' : '#ef4444' },
+                { cx: endX, cy: topY, handle: 'tr', cursor: 'nesw-resize', color: isLong ? '#10b981' : '#ef4444' },
+                { cx: startX, cy: entryY, handle: 'left', cursor: 'ew-resize', color: '#3b82f6' },
+                { cx: midX, cy: entryY, handle: 'entry', cursor: 'ns-resize', color: '#3b82f6' },
+                { cx: endX, cy: entryY, handle: 'right', cursor: 'ew-resize', color: '#3b82f6' },
+                { cx: startX, cy: botY, handle: 'bl', cursor: 'nesw-resize', color: isLong ? '#ef4444' : '#10b981' },
+                { cx: midX, cy: botY, handle: 'bottom', cursor: 'ns-resize', color: isLong ? '#ef4444' : '#10b981' },
+                { cx: endX, cy: botY, handle: 'br', cursor: 'nwse-resize', color: isLong ? '#ef4444' : '#10b981' },
+              ];
 
               return (
                 <g key={d.id} data-drawing-id={d.id} className="pointer-events-auto cursor-pointer" onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}>
@@ -1337,50 +1218,63 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
                     <rect x={startX} y={targetTopY} width={traversedW} height={targetH} fill={tpCol} fillOpacity={Math.min(0.85, tpOp + 0.35)} stroke={tpCol} strokeWidth={lineW} strokeDasharray="4,4" cursor="move" {...makeDragProps(d, 'body')} />
                   )}
                   {remainingW > 0 && (
-                    <rect x={progX} y={targetTopY} width={remainingW} height={targetH} fill={tpCol} fillOpacity={tpOp} stroke={tpCol} strokeWidth={Math.max(1, lineW)} cursor="move" {...makeDragProps(d, 'body')} />
+                    <rect x={startX + traversedW} y={targetTopY} width={remainingW} height={targetH} fill={tpCol} fillOpacity={tpOp} stroke={tpCol} strokeWidth={Math.max(1, lineW)} cursor="move" {...makeDragProps(d, 'body')} />
                   )}
                   {traversedW > 0 && (
                     <rect x={startX} y={stopTopY} width={traversedW} height={stopH} fill={slCol} fillOpacity={Math.min(0.85, slOp + 0.35)} stroke={slCol} strokeWidth={lineW} strokeDasharray="4,4" cursor="move" {...makeDragProps(d, 'body')} />
                   )}
                   {remainingW > 0 && (
-                    <rect x={progX} y={stopTopY} width={remainingW} height={stopH} fill={slCol} fillOpacity={slOp} stroke={slCol} strokeWidth={Math.max(1, lineW)} cursor="move" {...makeDragProps(d, 'body')} />
+                    <rect x={startX + traversedW} y={stopTopY} width={remainingW} height={stopH} fill={slCol} fillOpacity={slOp} stroke={slCol} strokeWidth={Math.max(1, lineW)} cursor="move" {...makeDragProps(d, 'body')} />
                   )}
+
+                  {/* Entry separator */}
                   <line x1={startX} y1={entryY} x2={endX} y2={entryY} stroke={lineCol} strokeWidth={lineW} />
-                  <line x1={startX} y1={entryY} x2={arrowEndX} y2={liveY} stroke="#94a3b8" strokeWidth={1.5} strokeDasharray="5,4" />
-                  <circle cx={arrowEndX} cy={liveY} r={3} fill="#94a3b8" />
-                  <line x1={startX} y1={entryY} x2={endX} y2={entryY} stroke="transparent" strokeWidth={14} cursor="ns-resize" {...makeDragProps(d, 'entry')} />
-                  <line x1={startX} y1={tpY} x2={endX} y2={tpY} stroke="transparent" strokeWidth={14} cursor="ns-resize" {...makeDragProps(d, 'tp')} />
-                  <line x1={startX} y1={slY} x2={endX} y2={slY} stroke="transparent" strokeWidth={14} cursor="ns-resize" {...makeDragProps(d, 'sl')} />
-                  <line x1={endX} y1={Math.min(tpY, slY)} x2={endX} y2={Math.max(tpY, slY)} stroke="transparent" strokeWidth={14} cursor="ew-resize" {...makeDragProps(d, 'width')} />
-                  {progX > startX && (
-                    <line x1={progX} y1={tpY} x2={progX} y2={slY} stroke="#facc15" strokeWidth={1.5} strokeDasharray="3,3" />
+
+                  {/* Realistic live price tracking line: ONLY visible after candle touches Entry */}
+                  {sim.entered && (
+                    <>
+                      <line x1={startX} y1={entryY} x2={trackEndX} y2={trackEndY} stroke="#94a3b8" strokeWidth={1.5} strokeDasharray="5,4" />
+                      <circle cx={trackEndX} cy={trackEndY} r={3.5} fill={sim.hitOutcome === 'tp' ? '#10b981' : sim.hitOutcome === 'sl' ? '#ef4444' : '#94a3b8'} />
+                      {traversedW > 2 && (
+                        <line x1={trackEndX} y1={topY} x2={trackEndX} y2={botY} stroke="#facc15" strokeWidth={1.5} strokeDasharray="3,3" />
+                      )}
+                    </>
                   )}
+
+                  {/* Wide 16px edge drag hit lines on ALL 4 sides + Entry */}
+                  <line x1={startX} y1={entryY} x2={endX} y2={entryY} stroke="transparent" strokeWidth={16} cursor="ns-resize" {...makeDragProps(d, 'entry')} />
+                  <line x1={startX} y1={topY} x2={endX} y2={topY} stroke="transparent" strokeWidth={16} cursor="ns-resize" {...makeDragProps(d, 'top')} />
+                  <line x1={startX} y1={botY} x2={endX} y2={botY} stroke="transparent" strokeWidth={16} cursor="ns-resize" {...makeDragProps(d, 'bottom')} />
+                  <line x1={startX} y1={topY} x2={startX} y2={botY} stroke="transparent" strokeWidth={16} cursor="ew-resize" {...makeDragProps(d, 'left')} />
+                  <line x1={endX} y1={topY} x2={endX} y2={botY} stroke="transparent" strokeWidth={16} cursor="ew-resize" {...makeDragProps(d, 'right')} />
+
+                  {/* Labels */}
                   {showLabels && (
                     <>
-                      <text x={startX + 6} y={isLong ? tpY + fSize + 3 : tpY - 6} fill={d.textColor || '#6ee7b7'} opacity={txtOp} fontSize={fSize} fontFamily="monospace" fontWeight="bold">
+                      <text x={startX + 8} y={isLong ? tpY + fSize + 3 : tpY - 6} fill={d.textColor || '#6ee7b7'} opacity={txtOp} fontSize={fSize} fontFamily="monospace" fontWeight="bold" style={{ pointerEvents: 'none' }}>
                         {d.compactStats ? `TP: ${formatPrice(d.tp)}` : `Target: ${formatPrice(d.tp)}`}
                       </text>
-                      <text x={startX + 6} y={entryY - 4} fill={txtCol} opacity={txtOp} fontSize={fSize} fontFamily="monospace" fontWeight="bold">
-                        {d.compactStats ? `R:R 1:${rr}` : `Entrée: ${formatPrice(d.entry)} · R:R 1:${rr} · Qty: ${qtyVal} ${pctDone > 0 ? `(${pctDone}%)` : ''}`}
+                      <text x={startX + 8} y={entryY - 5} fill={txtCol} opacity={txtOp} fontSize={fSize} fontFamily="monospace" fontWeight="bold" style={{ pointerEvents: 'none' }}>
+                        {d.compactStats ? `R:R 1:${rr}` : `Entrée: ${formatPrice(d.entry)} · R:R 1:${rr} · Qty: ${qtyVal}${sim.entered && pctDone > 0 ? ` (${pctDone}%)` : ''}`}
                       </text>
-                      <text x={startX + 6} y={isLong ? slY - 6 : slY + fSize + 3} fill={d.textColor || '#fca5a5'} opacity={txtOp} fontSize={fSize} fontFamily="monospace" fontWeight="bold">
+                      <text x={startX + 8} y={isLong ? slY - 6 : slY + fSize + 4} fill={d.textColor || '#fca5a5'} opacity={txtOp} fontSize={fSize} fontFamily="monospace" fontWeight="bold" style={{ pointerEvents: 'none' }}>
                         {d.compactStats ? `SL: ${formatPrice(d.sl)}` : `Stop: ${formatPrice(d.sl)}`}
                       </text>
                     </>
                   )}
                   {d.text && (
-                    <text x={startX + 6} y={entryY + fSize + 3} fill={txtCol} opacity={txtOp} fontSize={fSize} fontFamily="sans-serif" fontWeight="bold">
+                    <text x={startX + 8} y={entryY + fSize + 4} fill={txtCol} opacity={txtOp} fontSize={fSize} fontFamily="sans-serif" fontWeight="bold" style={{ pointerEvents: 'none' }}>
                       📝 {d.text}
                     </text>
                   )}
-                  {isSelected && (
-                    <>
-                      <circle cx={startX} cy={entryY} r={6} fill="#3b82f6" stroke="#ffffff" strokeWidth={2} cursor="ns-resize" {...makeDragProps(d, 'entry')} />
-                      <circle cx={startX + boxW / 2} cy={tpY} r={6} fill="#10b981" stroke="#ffffff" strokeWidth={2} cursor="ns-resize" {...makeDragProps(d, 'tp')} />
-                      <circle cx={startX + boxW / 2} cy={slY} r={6} fill="#ef4444" stroke="#ffffff" strokeWidth={2} cursor="ns-resize" {...makeDragProps(d, 'sl')} />
-                      <circle cx={endX} cy={entryY} r={7} fill="#ffffff" stroke="#3b82f6" strokeWidth={2.5} cursor="ew-resize" {...makeDragProps(d, 'width')} />
-                    </>
-                  )}
+
+                  {/* 8 Perimeter + Entry handles (visible dot + r=16 hit halo) */}
+                  {isSelected && posHandles.map((hd) => (
+                    <g key={hd.handle}>
+                      <circle cx={hd.cx} cy={hd.cy} r={16} fill="transparent" cursor={hd.cursor} {...makeDragProps(d, hd.handle)} />
+                      <circle cx={hd.cx} cy={hd.cy} r={6} fill={hd.color} stroke="#ffffff" strokeWidth={2} pointerEvents="none" />
+                    </g>
+                  ))}
                 </g>
               );
             }
@@ -1389,9 +1283,7 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
             const p2Adv = d.time2 != null && d.price2 != null ? getCoords(d.time2, d.price2) : null;
             const resizeCursorAdv = getStretchCursor(p1Adv, p2Adv);
             const advNode = renderAdvancedDrawing({
-              d: d.type === 'anchored_vwap'
-                ? { ...d, _coordFn: (t, pr) => getCoords(t, pr) }
-                : d,
+              d: d.type === 'anchored_vwap' ? { ...d, _coordFn: (t, pr) => getCoords(t, pr) } : d,
               p1: p1Adv,
               p2: p2Adv,
               candles: visibleCandles,
@@ -1404,10 +1296,16 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
                 <g key={d.id} data-drawing-id={d.id}>
                   {advNode}
                   {isSelected && p1Adv && (
-                    <circle cx={p1Adv.x} cy={p1Adv.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} cursor={resizeCursorAdv} {...makeDragProps(d, 'p1')} />
+                    <>
+                      <circle cx={p1Adv.x} cy={p1Adv.y} r={16} fill="transparent" cursor={resizeCursorAdv} {...makeDragProps(d, 'p1')} />
+                      <circle cx={p1Adv.x} cy={p1Adv.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} pointerEvents="none" />
+                    </>
                   )}
                   {isSelected && p2Adv && (
-                    <circle cx={p2Adv.x} cy={p2Adv.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} cursor={resizeCursorAdv} {...makeDragProps(d, 'p2')} />
+                    <>
+                      <circle cx={p2Adv.x} cy={p2Adv.y} r={16} fill="transparent" cursor={resizeCursorAdv} {...makeDragProps(d, 'p2')} />
+                      <circle cx={p2Adv.x} cy={p2Adv.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} pointerEvents="none" />
+                    </>
                   )}
                 </g>
               );
@@ -1439,30 +1337,15 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
                       </marker>
                     </defs>
                   )}
-                  <line
-                    x1={p1Adv.x}
-                    y1={p1Adv.y}
-                    x2={p2Adv.x}
-                    y2={p2Adv.y}
-                    stroke={lCol}
-                    strokeWidth={d.lineWidth ?? 1.5}
-                    strokeDasharray={lDash}
-                    markerEnd={hasArr ? `url(#${markerId})` : undefined}
-                    mask={genLayout?.hasCutout ? `url(#${genLayout.maskId})` : undefined}
-                  />
-                  {d.text && (
-                    <LineTextOverlay
-                      layout={genLayout}
-                      color={d.textColor || '#f1f5f9'}
-                      opacity={d.textOpacity ?? 1}
-                      bold={d.textBold}
-                      italic={d.textItalic}
-                    />
-                  )}
+                  <line x1={p1Adv.x} y1={p1Adv.y} x2={p2Adv.x} y2={p2Adv.y} stroke={lCol} strokeWidth={d.lineWidth ?? 1.5} strokeDasharray={lDash} markerEnd={hasArr ? `url(#${markerId})` : undefined} mask={genLayout?.hasCutout ? `url(#${genLayout.maskId})` : undefined} />
+                  <line x1={p1Adv.x} y1={p1Adv.y} x2={p2Adv.x} y2={p2Adv.y} stroke="transparent" strokeWidth={20} cursor="move" {...makeDragProps(d, 'body')} />
+                  {d.text && <LineTextOverlay layout={genLayout} color={d.textColor || '#f1f5f9'} opacity={d.textOpacity ?? 1} bold={d.textBold} italic={d.textItalic} />}
                   {isSelected && (
                     <>
-                      <circle cx={p1Adv.x} cy={p1Adv.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} cursor={resizeCursorAdv} {...makeDragProps(d, 'p1')} />
-                      <circle cx={p2Adv.x} cy={p2Adv.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} cursor={resizeCursorAdv} {...makeDragProps(d, 'p2')} />
+                      <circle cx={p1Adv.x} cy={p1Adv.y} r={16} fill="transparent" cursor={resizeCursorAdv} {...makeDragProps(d, 'p1')} />
+                      <circle cx={p1Adv.x} cy={p1Adv.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} pointerEvents="none" />
+                      <circle cx={p2Adv.x} cy={p2Adv.y} r={16} fill="transparent" cursor={resizeCursorAdv} {...makeDragProps(d, 'p2')} />
+                      <circle cx={p2Adv.x} cy={p2Adv.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} pointerEvents="none" />
                     </>
                   )}
                 </g>
@@ -1472,33 +1355,40 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
             return null;
           })}
 
-      {/* Hardware-synced imperative drag overlay (0.01ms DOM updates, zero React re-render per move) */}
+      {/* Hardware-synced imperative drag overlay (0.01ms DOM updates, zero React lag) */}
       <g ref={dragProxyRef} style={{ display: 'none', pointerEvents: 'none', transition: 'none' }}>
         <rect ref={proxyRectRef} fillOpacity="0.18" strokeWidth="1.5" style={{ display: 'none' }} />
         <rect ref={proxyPosTpRef} fill="#089981" fillOpacity="0.22" stroke="#089981" strokeWidth="1.5" style={{ display: 'none' }} />
         <rect ref={proxyPosSlRef} fill="#f23645" fillOpacity="0.22" stroke="#f23645" strokeWidth="1.5" style={{ display: 'none' }} />
         <line ref={proxyPosEntryRef} stroke="#ffffff" strokeWidth="1.5" style={{ display: 'none' }} />
+        {[0, 1, 2, 3, 4, 5, 6].map((idx) => (
+          <line
+            key={idx}
+            ref={(el) => { proxyFibRefs.current[idx] = el; }}
+            stroke="#38bdf8"
+            strokeWidth="1.5"
+            style={{ display: 'none' }}
+          />
+        ))}
         <line ref={proxyLineRef} stroke="#3b82f6" strokeWidth="2" style={{ display: 'none' }} />
-        <circle ref={proxyH1Ref} r="6" fill="#60a5fa" stroke="#ffffff" strokeWidth="2" style={{ display: 'none' }} />
-        <circle ref={proxyH2Ref} r="6" fill="#60a5fa" stroke="#ffffff" strokeWidth="2" style={{ display: 'none' }} />
-        <circle ref={proxyH3Ref} r="6" fill="#ffffff" stroke="#2962ff" strokeWidth="2" style={{ display: 'none' }} />
-        <circle ref={proxyH4Ref} r="6" fill="#ffffff" stroke="#2962ff" strokeWidth="2" style={{ display: 'none' }} />
+        {[0, 1, 2, 3, 4, 5, 6, 7].map((idx) => (
+          <circle
+            key={idx}
+            ref={(el) => { proxyHandlesRef.current[idx] = el; }}
+            r="6"
+            fill="#60a5fa"
+            stroke="#ffffff"
+            strokeWidth="2"
+            style={{ display: 'none' }}
+          />
+        ))}
       </g>
 
       {lockVerticalCursor && lockedCursorTime != null && (() => {
         const vc = getCoords(lockedCursorTime, currentPrice || selectedPair.base);
         if (!vc) return null;
         return (
-          <line
-            x1={vc.x}
-            y1={0}
-            x2={vc.x}
-            y2="100%"
-            stroke="#3b82f6"
-            strokeWidth={1.25}
-            strokeDasharray="4,4"
-            className="pointer-events-none"
-          />
+          <line x1={vc.x} y1={0} x2={vc.x} y2="100%" stroke="#3b82f6" strokeWidth={1.25} strokeDasharray="4,4" className="pointer-events-none" />
         );
       })()}
 
