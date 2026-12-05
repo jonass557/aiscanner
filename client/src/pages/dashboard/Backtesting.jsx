@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { Component, useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import toast from 'react-hot-toast';
 import {
   createChart,
@@ -186,6 +186,36 @@ const TEXT_TOOL_TYPES = [
   'idea_note',
   'post',
 ];
+
+class BacktestErrorBoundary extends Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false };
+  }
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="flex flex-col items-center justify-center h-full w-full bg-[#090d16] text-slate-200 p-6 gap-3">
+          <p className="text-sm font-bold text-rose-400">Une erreur d'affichage du tracé a été interceptée.</p>
+          <button
+            type="button"
+            onClick={() => {
+              this.props.onRecover?.();
+              this.setState({ hasError: false });
+            }}
+            className="px-4 py-2 rounded-lg bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-500"
+          >
+            Réinitialiser l'outil actif
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 export const DRAWING_TOOLS_CATEGORIES = [
   {
@@ -545,6 +575,9 @@ export default function Backtesting() {
   const didDragTextRef = useRef(false);
   const [snapToIndicators, setSnapToIndicators] = useState(false);
   const [longPressTooltip, setLongPressTooltip] = useState(true);
+  const [isBrushing, setIsBrushing] = useState(false);
+  const [brushPoints, setBrushPoints] = useState([]);
+  const [laserPos, setLaserPos] = useState(null);
   const [showToolSettings, setShowToolSettings] = useState(false);
   const [toolbarPos, setToolbarPos] = useState(null); // { x, y } when dragged by mouse or finger
   const [toolbarDrag, setToolbarDrag] = useState(null);
@@ -643,10 +676,21 @@ export default function Backtesting() {
   const sma20SeriesRef = useRef(null);
   const sma50SeriesRef = useRef(null);
   const priceLinesRef = useRef([]);
+  const drawingPriceLinesRef = useRef([]);
+  const markersPluginRef = useRef(null);
 
   // Refs for persistent event handling
   const activeDrawingToolRef = useRef(activeDrawingTool);
   useEffect(() => { activeDrawingToolRef.current = activeDrawingTool; }, [activeDrawingTool]);
+
+  const keepDrawingRef = useRef(keepDrawing);
+  useEffect(() => { keepDrawingRef.current = keepDrawing; }, [keepDrawing]);
+
+  const lockStateRef = useRef(lockState);
+  useEffect(() => { lockStateRef.current = lockState; }, [lockState]);
+
+  const magnetModeRef = useRef(magnetMode);
+  useEffect(() => { magnetModeRef.current = magnetMode; }, [magnetMode]);
 
   const pendingPointsRef = useRef(pendingPoints);
   useEffect(() => { pendingPointsRef.current = pendingPoints; }, [pendingPoints]);
@@ -980,198 +1024,6 @@ export default function Backtesting() {
           }
           return;
         }
-
-        // 2. Interactive Tool Placement
-        const activeTool = activeDrawingToolRef.current;
-        if (activeTool && activeTool !== 'none') {
-          const clickedTime = param.time;
-          const clickedPrice =
-            mainSeriesRef.current?.coordinateToPrice(param.point?.y) || currentCandle?.close || selectedPair.base;
-          const id = Date.now().toString(36);
-          const dp = getDecimals(clickedPrice);
-
-          if (TEXT_TOOL_TYPES.includes(activeTool)) {
-            const initialText = activeTool === 'price_label' ? Number(clickedPrice.toFixed(dp)).toString() : '';
-            const newDrawing = {
-              id,
-              symbol: selectedPair.symbol,
-              type: activeTool,
-              time: clickedTime,
-              price: Number(clickedPrice.toFixed(dp)),
-              screenX: param.point?.x ?? null,
-              screenY: param.point?.y ?? null,
-              anchored: activeTool === 'anchored_text',
-              text: initialText,
-              color: '#f8fafc',
-              textColor: '#f8fafc',
-              textOpacity: 1,
-              fontSize: 14,
-              textBold: false,
-              textItalic: false,
-              showBg: activeTool === 'callout' || activeTool === 'note' || activeTool === 'price_note' || activeTool === 'price_label',
-              bgColor: '#1e293b',
-              fillColor: '#1e293b',
-              showBorder: activeTool === 'callout' || activeTool === 'note',
-              borderColor: '#94a3b8',
-              textWrap: false,
-            };
-            setDrawings((prev) => [...prev, newDrawing]);
-            setSelectedDrawingId(id);
-            setEditingTextId(id);
-            setEditingTextDraft(initialText);
-            setActiveDrawingTool('none');
-            return;
-          }
-
-          if (activeTool === 'horizontal') {
-            const newDrawing = {
-              id,
-              symbol: selectedPair.symbol,
-              type: 'horizontal',
-              price: Number(clickedPrice.toFixed(dp)),
-              time: clickedTime,
-              color: '#3b82f6',
-              lineWidth: 2,
-              lineStyle: 'solid',
-              label: `Ligne @ ${formatPrice(clickedPrice)}`,
-            };
-            setDrawings((prev) => [...prev, newDrawing]);
-            setSelectedDrawingId(id);
-            setActiveDrawingTool('none');
-            toast.success('Ligne Horizontale positionnée');
-          } else if (activeTool === 'vertical') {
-            const newDrawing = {
-              id,
-              symbol: selectedPair.symbol,
-              type: 'vertical',
-              price: Number(clickedPrice.toFixed(dp)),
-              time: clickedTime,
-              color: '#3b82f6',
-              lineWidth: 2,
-              lineStyle: 'solid',
-              label: 'Ligne Verticale',
-            };
-            setDrawings((prev) => [...prev, newDrawing]);
-            setSelectedDrawingId(id);
-            setActiveDrawingTool('none');
-            toast.success('Ligne Verticale positionnée');
-          } else if (activeTool === 'long_position') {
-            const slDelta = clickedPrice * 0.005;
-            const tp = Number((clickedPrice + slDelta * 3).toFixed(dp));
-            const sl = Number((clickedPrice - slDelta).toFixed(dp));
-            const newDrawing = {
-              id,
-              symbol: selectedPair.symbol,
-              type: 'long_position',
-              entry: Number(clickedPrice.toFixed(dp)),
-              tp,
-              sl,
-              time: clickedTime,
-              boxW: 240,
-              color: '#10b981',
-              lineWidth: 1,
-              lineStyle: 'solid',
-            };
-            setDrawings((prev) => [...prev, newDrawing]);
-            setSelectedDrawingId(id);
-            setActiveDrawingTool('none');
-            toast.success('Position Longue configurée (R:R 1:3)');
-          } else if (activeTool === 'short_position') {
-            const slDelta = clickedPrice * 0.005;
-            const tp = Number((clickedPrice - slDelta * 3).toFixed(dp));
-            const sl = Number((clickedPrice + slDelta).toFixed(dp));
-            const newDrawing = {
-              id,
-              symbol: selectedPair.symbol,
-              type: 'short_position',
-              entry: Number(clickedPrice.toFixed(dp)),
-              tp,
-              sl,
-              time: clickedTime,
-              boxW: 240,
-              color: '#ef4444',
-              lineWidth: 1,
-              lineStyle: 'solid',
-            };
-            setDrawings((prev) => [...prev, newDrawing]);
-            setSelectedDrawingId(id);
-            setActiveDrawingTool('none');
-            toast.success('Position Courte configurée (R:R 1:3)');
-          } else if (ADVANCED_1PT_TOOLS.includes(activeTool) || activeTool === 'table') {
-            const newDrawing = {
-              id,
-              symbol: selectedPair.symbol,
-              type: activeTool,
-              price: Number(clickedPrice.toFixed(dp)),
-              time: clickedTime,
-              color: activeTool === 'anchored_vwap' ? '#f59e0b' : activeTool === 'arrow_up' ? '#10b981' : activeTool === 'arrow_down' ? '#ef4444' : '#3b82f6',
-              ...(activeTool === 'table' ? { text: 'Critère | Statut\nTendance | Validée\nR:R | 1:3' } : {}),
-            };
-            setDrawings((prev) => [...prev, newDrawing]);
-            setSelectedDrawingId(id);
-            setActiveDrawingTool('none');
-            toast.success(`Outil ${activeTool} positionné`);
-          } else {
-            // 2-point tools: trendline, ray, fibonacci, gann_box, fib_channel
-            // Support single click to drop point 1 and stretch immediately, or two-click placement
-            const pts = pendingPointsRef.current;
-            if (pts.length === 0) {
-              const p1 = { time: clickedTime, price: Number(clickedPrice.toFixed(dp)) };
-              const cfg = draftToolConfigRef.current || {};
-              const newDrawing = {
-                ...cfg,
-                id,
-                symbol: selectedPair.symbol,
-                type: activeTool,
-                time: p1.time,
-                price: p1.price,
-                time2: p1.time,
-                price2: p1.price,
-                color: cfg.useCustomColor ? cfg.color : (activeTool === 'fibonacci' ? '#2962ff' : activeTool === 'rectangle' ? '#6366f1' : '#3b82f6'),
-                lineWidth: cfg.lineWidth || 2,
-                lineStyle: cfg.lineStyle || 'solid',
-                fillOpacity: cfg.fillOpacity ?? 0.16,
-                fibLevels: cfg.fibLevels || [0, 0.5, 0.62, 0.705, 0.79, 1.0],
-              };
-              setDrawings((prev) => [...prev, newDrawing]);
-              setSelectedDrawingId(id);
-              setActiveDrawingTool('none');
-              setPendingPoints([]);
-              if (param.point) {
-                setDragState({
-                  drawingId: id,
-                  handle: 'p2',
-                  startX: param.point.x,
-                  startY: param.point.y,
-                  initialDrawing: newDrawing,
-                });
-              }
-              toast.success(`Outil tracé. Déplacez pour étirer, ou relâchez le clic.`);
-            } else {
-              const p1 = pts[0];
-              const p2 = { time: clickedTime, price: Number(clickedPrice.toFixed(dp)) };
-              const newDrawing = {
-                id,
-                symbol: selectedPair.symbol,
-                type: activeTool,
-                time: p1.time,
-                price: p1.price,
-                time2: p2.time,
-                price2: p2.price,
-                color: activeTool === 'fibonacci' ? '#2962ff' : activeTool === 'rectangle' ? '#6366f1' : '#3b82f6',
-                lineWidth: 2,
-                lineStyle: 'solid',
-                fillOpacity: 0.16,
-                fibLevels: [0, 0.5, 0.62, 0.705, 0.79, 1.0],
-              };
-              setDrawings((prev) => [...prev, newDrawing]);
-              setSelectedDrawingId(id);
-              setPendingPoints([]);
-              setActiveDrawingTool('none');
-              toast.success(`Outil tracé sur le graphique.`);
-            }
-          }
-        }
       });
 
       // Candle Hover Inspector: displays exact full date & creation time (e.g. Samedi 28 juin 2026 à 14:00:00)
@@ -1243,6 +1095,7 @@ export default function Backtesting() {
           chartInstanceRef.current.remove();
           chartInstanceRef.current = null;
           mainSeriesRef.current = null;
+          markersPluginRef.current = null;
         }
       };
     }
@@ -1279,6 +1132,7 @@ export default function Backtesting() {
         chart.removeSeries(mainSeriesRef.current);
       } catch {}
       mainSeriesRef.current = null;
+      markersPluginRef.current = null;
     }
 
     const baseDec = getDecimals(selectedPair.base);
@@ -1525,36 +1379,6 @@ export default function Backtesting() {
         priceLinesRef.current.push(line);
       });
 
-    // Draw interactive user drawings for current pair
-    drawings
-      .filter((d) => !d.symbol || d.symbol === selectedPair.symbol)
-      .forEach((d) => {
-        if (d.type === 'horizontal' || d.type === 'ray') {
-          const line = mainSeriesRef.current.createPriceLine({
-            price: d.price,
-            color: d.color || '#3b82f6',
-            lineWidth: 2,
-            lineStyle: LineStyle.Solid,
-            axisLabelVisible: true,
-            title: d.label || 'Ligne Horizontale',
-          });
-          priceLinesRef.current.push(line);
-        } else if (d.type === 'fibonacci') {
-          [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1].forEach((ratio) => {
-            const fibPrice = d.low + (d.high - d.low) * ratio;
-            const fibLine = mainSeriesRef.current.createPriceLine({
-              price: Number(fibPrice.toFixed(4)),
-              color: ratio === 0.618 || ratio === 0.5 ? '#eab308' : '#94a3b8',
-              lineWidth: ratio === 0.618 ? 2 : 1,
-              lineStyle: LineStyle.Dotted,
-              axisLabelVisible: true,
-              title: `Fib ${(ratio * 100).toFixed(1)}%`,
-            });
-            priceLinesRef.current.push(fibLine);
-          });
-        }
-      });
-
     // Position Markers for current pair
     const markers = [];
     activePositions
@@ -1568,7 +1392,13 @@ export default function Backtesting() {
           text: `${pos.type} ${pos.lots}L`,
         });
       });
-    createSeriesMarkers(mainSeriesRef.current, markers);
+    try {
+      if (!markersPluginRef.current) {
+        markersPluginRef.current = createSeriesMarkers(mainSeriesRef.current, markers);
+      } else {
+        markersPluginRef.current.setMarkers(markers);
+      }
+    } catch {}
   }, [
     replayIndex,
     allCandles,
@@ -1582,8 +1412,36 @@ export default function Backtesting() {
     showSMA50,
     activePositions,
     pendingOrders,
-    drawings,
   ]);
+
+  // Separate lightweight effect for horizontal drawing axis labels (never crashes on NaN & never resets candle series)
+  useEffect(() => {
+    if (!mainSeriesRef.current) return;
+    drawingPriceLinesRef.current.forEach((line) => {
+      try {
+        mainSeriesRef.current.removePriceLine(line);
+      } catch {}
+    });
+    drawingPriceLinesRef.current = [];
+
+    drawings
+      .filter((d) => (!d.symbol || d.symbol === selectedPair.symbol) && !d.hidden)
+      .forEach((d) => {
+        if (d.type === 'horizontal' && Number.isFinite(Number(d.price))) {
+          try {
+            const line = mainSeriesRef.current.createPriceLine({
+              price: Number(d.price),
+              color: d.color || '#3b82f6',
+              lineWidth: d.lineWidth || 2,
+              lineStyle: LineStyle.Solid,
+              axisLabelVisible: true,
+              title: d.text || d.label || 'Ligne Horizontale',
+            });
+            drawingPriceLinesRef.current.push(line);
+          } catch {}
+        }
+      });
+  }, [drawings, selectedPair, chartType]);
 
   // Order Matching & Realistic PnL / SL / TP Evaluation per bar
   const evaluateOrdersAtBar = useCallback(
@@ -2113,10 +1971,213 @@ export default function Backtesting() {
     }
   }, [replayIndex, getBarIntervalSec]);
 
+  // Snap price to nearest OHLC candle level when magnet mode is enabled
+  const snapBacktestPrice = useCallback((rawPrice, timeSec) => {
+    if (magnetModeRef.current === 'off' || !allCandlesRef.current.length || !Number.isFinite(rawPrice)) return rawPrice;
+    const tNum = toUnixSec(timeSec);
+    const bar = allCandlesRef.current.find((c) => c.time === tNum);
+    if (!bar) return rawPrice;
+    const cands = [bar.open, bar.high, bar.low, bar.close].filter((v) => typeof v === 'number');
+    let best = rawPrice;
+    let minDiff = Infinity;
+    for (const v of cands) {
+      const diff = Math.abs(v - rawPrice);
+      if (diff < minDiff) {
+        minDiff = diff;
+        best = v;
+      }
+    }
+    return best;
+  }, [toUnixSec]);
+
+  // Direct interactive SVG placement: supports BOTH click-drag-release AND click-move-click without panning chart
+  const handleOverlayPointerDown = useCallback((e) => {
+    const activeTool = activeDrawingToolRef.current;
+    if (!activeTool || activeTool === 'none') return;
+    if (dragStateRef.current?.fromPlacement) {
+      // Second click finishes 2-click placement
+      setDragState(null);
+      if (!keepDrawingRef.current) setActiveDrawingTool('none');
+      return;
+    }
+    e.stopPropagation();
+    if (e.cancelable) e.preventDefault();
+    if (lockStateRef.current.drawings) {
+      toast('Les dessins sont verrouillés', { icon: '🔒' });
+      return;
+    }
+    if (!chartContainerRef.current) return;
+    const rect = chartContainerRef.current.getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+    const pt = getPointFromCoords(px, py);
+    const rawPrice = pt?.price != null && Number.isFinite(pt.price) ? pt.price : currentCandle?.close || selectedPair.base;
+    const clickedTime = pt?.time ?? (currentCandle?.time || Math.floor(Date.now() / 1000));
+    const clickedPrice = snapBacktestPrice(rawPrice, clickedTime);
+    const id = Date.now().toString(36);
+    const dp = getDecimals(clickedPrice);
+    const roundedPrice = Number(Number(clickedPrice).toFixed(dp));
+
+    if (['brush', 'highlighter', 'path', 'polyline'].includes(activeTool)) {
+      setIsBrushing(true);
+      setBrushPoints([{ x: px, y: py }]);
+      return;
+    }
+
+    if (TEXT_TOOL_TYPES.includes(activeTool)) {
+      const initialText = activeTool === 'price_label' ? String(roundedPrice) : '';
+      const newDrawing = {
+        id,
+        symbol: selectedPair.symbol,
+        type: activeTool,
+        time: clickedTime,
+        price: roundedPrice,
+        screenX: px,
+        screenY: py,
+        anchored: activeTool === 'anchored_text',
+        text: initialText,
+        color: '#f8fafc',
+        textColor: '#f8fafc',
+        textOpacity: 1,
+        fontSize: 14,
+        textBold: false,
+        textItalic: false,
+        showBg: ['callout', 'note', 'price_note', 'price_label'].includes(activeTool),
+        bgColor: '#1e293b',
+        fillColor: '#1e293b',
+        showBorder: ['callout', 'note'].includes(activeTool),
+        borderColor: '#94a3b8',
+        textWrap: false,
+      };
+      setDrawings((prev) => [...prev, newDrawing]);
+      setSelectedDrawingId(id);
+      setEditingTextId(id);
+      setEditingTextDraft(initialText);
+      if (!keepDrawingRef.current) setActiveDrawingTool('none');
+      return;
+    }
+
+    if (activeTool === 'long_position' || activeTool === 'short_position') {
+      const isLong = activeTool === 'long_position';
+      const slDelta = roundedPrice * 0.005;
+      const tp = Number((roundedPrice + (isLong ? 1 : -1) * slDelta * 3).toFixed(dp));
+      const sl = Number((roundedPrice + (isLong ? -1 : 1) * slDelta).toFixed(dp));
+      const newDrawing = {
+        id,
+        symbol: selectedPair.symbol,
+        type: activeTool,
+        entry: roundedPrice,
+        tp,
+        sl,
+        time: clickedTime,
+        boxW: 240,
+        color: isLong ? '#10b981' : '#ef4444',
+        lineWidth: 1,
+        lineStyle: 'solid',
+      };
+      setDrawings((prev) => [...prev, newDrawing]);
+      setSelectedDrawingId(id);
+      if (!keepDrawingRef.current) setActiveDrawingTool('none');
+      toast.success(isLong ? 'Position Longue configurée (R:R 1:3)' : 'Position Courte configurée (R:R 1:3)');
+      return;
+    }
+
+    if (ADVANCED_1PT_TOOLS.includes(activeTool) || activeTool === 'table') {
+      const newDrawing = {
+        id,
+        symbol: selectedPair.symbol,
+        type: activeTool,
+        price: roundedPrice,
+        time: clickedTime,
+        color: activeTool === 'anchored_vwap' ? '#f59e0b' : activeTool === 'arrow_up' ? '#10b981' : activeTool === 'arrow_down' ? '#ef4444' : '#3b82f6',
+        lineWidth: 2,
+        lineStyle: 'solid',
+        ...(activeTool === 'table' ? { text: 'Critère | Statut\nTendance | Validée\nR:R | 1:3' } : {}),
+        ...(activeTool === 'horizontal' ? { label: `Ligne @ ${formatPrice(roundedPrice)}` } : {}),
+      };
+      setDrawings((prev) => [...prev, newDrawing]);
+      setSelectedDrawingId(id);
+      if (!keepDrawingRef.current) setActiveDrawingTool('none');
+      return;
+    }
+
+    // All 2-point tools (trendline, ray, fibonacci, rectangle, xabcd, measure, ai_range, channels, shapes...)
+    const cfg = draftToolConfigRef.current || {};
+    const newDrawing = {
+      ...cfg,
+      id,
+      symbol: selectedPair.symbol,
+      type: activeTool,
+      time: clickedTime,
+      price: roundedPrice,
+      time2: clickedTime,
+      price2: roundedPrice,
+      color: cfg.useCustomColor ? cfg.color : (activeTool === 'fibonacci' ? '#2962ff' : activeTool === 'rectangle' ? '#6366f1' : '#3b82f6'),
+      lineWidth: cfg.lineWidth || 2,
+      lineStyle: cfg.lineStyle || 'solid',
+      fillOpacity: cfg.fillOpacity ?? 0.16,
+      fibLevels: cfg.fibLevels || [0, 0.5, 0.62, 0.705, 0.79, 1.0],
+    };
+    setDrawings((prev) => [...prev, newDrawing]);
+    setSelectedDrawingId(id);
+    setPendingPoints([]);
+    setDragState({
+      drawingId: id,
+      handle: 'p2',
+      startX: e.clientX,
+      startY: e.clientY,
+      initialDrawing: newDrawing,
+      fromPlacement: true,
+      moved: false,
+    });
+  }, [getPointFromCoords, snapBacktestPrice, selectedPair.symbol, selectedPair.base, currentCandle]);
+
+  const handleOverlayPointerMove = useCallback((e) => {
+    if (!chartContainerRef.current) return;
+    const rect = chartContainerRef.current.getBoundingClientRect();
+    const px = e.clientX - rect.left;
+    const py = e.clientY - rect.top;
+    if (cursorMode === 'demonstration') {
+      setLaserPos({ x: px, y: py });
+    } else if (laserPos) {
+      setLaserPos(null);
+    }
+    if (isBrushing) {
+      setBrushPoints((prev) => [...prev, { x: px, y: py }]);
+    }
+  }, [cursorMode, isBrushing, laserPos]);
+
+  const handleOverlayPointerUp = useCallback(() => {
+    if (!isBrushing) return;
+    setIsBrushing(false);
+    if (brushPoints.length > 1) {
+      const id = Date.now().toString(36);
+      setDrawings((prev) => [
+        ...prev,
+        {
+          id,
+          symbol: selectedPair.symbol,
+          type: activeDrawingToolRef.current === 'highlighter' ? 'highlighter' : 'brush',
+          points: brushPoints,
+          color: activeDrawingToolRef.current === 'highlighter' ? 'rgba(250, 204, 21, 0.45)' : '#38bdf8',
+        },
+      ]);
+      setSelectedDrawingId(id);
+    }
+    setBrushPoints([]);
+    if (!keepDrawingRef.current) setActiveDrawingTool('none');
+  }, [isBrushing, brushPoints, selectedPair.symbol]);
+
   // Initiate dragging handle or entire body of a drawing (Mouse + Touch + Pointer)
   const handleStartDrag = useCallback((e, drawing, handle) => {
     e.stopPropagation();
     if (e.cancelable) e.preventDefault();
+    if (cursorMode === 'eraser' && !lockStateRef.current.drawings && !drawing.locked) {
+      setDrawings((prev) => prev.filter((x) => x.id !== drawing.id));
+      if (selectedDrawingId === drawing.id) setSelectedDrawingId(null);
+      toast.success('Outil effacé');
+      return;
+    }
     setSelectedDrawingId(drawing.id);
     if (drawing.locked || lockState.drawings) {
       return;
@@ -2152,11 +2213,18 @@ export default function Backtesting() {
       const pixelY = clientY - rect.top;
 
       const pt = getPointFromCoords(pixelX, pixelY);
-      if (!pt || pt.price == null) return;
+      if (!pt || pt.price == null || !Number.isFinite(pt.price)) return;
       const dp = typeof getDecimals === 'function' ? getDecimals(pt.price) : 4;
       const currPrice = Number(pt.price.toFixed(dp));
       const currTime = pt.time;
       const curT = toUnixSec(currTime);
+      if (
+        dragState.fromPlacement &&
+        !dragState.moved &&
+        (Math.abs(clientX - dragState.startX) >= 6 || Math.abs(clientY - dragState.startY) >= 6)
+      ) {
+        dragState.moved = true;
+      }
 
       setDrawings((prev) =>
         prev.map((d) => {
@@ -2267,6 +2335,13 @@ export default function Backtesting() {
     };
 
     const handlePointerUp = () => {
+      if (dragState?.fromPlacement && !dragState?.moved) {
+        // User clicked once (< 6px drag) -> keep stretching p2 until next click
+        return;
+      }
+      if (dragState?.fromPlacement && dragState?.moved && !keepDrawingRef.current) {
+        setActiveDrawingTool('none');
+      }
       setDragState(null);
     };
 
@@ -2824,8 +2899,27 @@ export default function Backtesting() {
           {/* Lightweight Chart Container */}
           <div ref={chartContainerRef} className="h-full w-full" />
 
+          <BacktestErrorBoundary
+            onRecover={() => {
+              setActiveDrawingTool('none');
+              setSelectedDrawingId(null);
+              setDragState(null);
+              setPendingPoints([]);
+            }}
+          >
           {/* SVG Overlay for Interactive Drawings & Live Setup Tracking (Touch & Mouse unified) */}
-          <svg className="absolute inset-0 h-full w-full pointer-events-none z-10 touch-none" style={{ overflow: 'hidden', touchAction: 'none' }}>
+          <svg
+            onPointerDown={handleOverlayPointerDown}
+            onPointerMove={handleOverlayPointerMove}
+            onPointerLeave={() => { if (laserPos) setLaserPos(null); }}
+            onPointerUp={handleOverlayPointerUp}
+            className={`absolute inset-0 h-full w-full z-10 touch-none ${
+              activeDrawingTool !== 'none' || cursorMode === 'demonstration'
+                ? `pointer-events-auto ${cursorMode === 'arrow' ? 'cursor-default' : cursorMode === 'dot' || cursorMode === 'demonstration' ? 'cursor-none' : 'cursor-crosshair'}`
+                : 'pointer-events-none'
+            }`}
+            style={{ overflow: 'hidden', touchAction: 'none' }}
+          >
             {!hideState.drawings && drawings.filter((d) => (!d.symbol || d.symbol === selectedPair.symbol) && isDrawingVisibleOnTimeframe(d, timeframe)).map((d) => {
               const isSelected = selectedDrawingId === d.id;
 
@@ -4064,6 +4158,22 @@ export default function Backtesting() {
 
               return null;
             })}
+
+            {cursorMode === 'demonstration' && laserPos && (
+              <g className="pointer-events-none">
+                <circle cx={laserPos.x} cy={laserPos.y} r={10} fill="rgba(239, 68, 68, 0.25)" />
+                <circle cx={laserPos.x} cy={laserPos.y} r={4.5} fill="#ef4444" stroke="#ffffff" strokeWidth={1.2} />
+              </g>
+            )}
+
+            {isBrushing && brushPoints.length > 1 && (
+              <path
+                d={brushPoints.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x},${p.y}`).join(' ')}
+                fill="none"
+                stroke={activeDrawingTool === 'highlighter' ? 'rgba(250, 204, 21, 0.45)' : '#38bdf8'}
+                strokeWidth={activeDrawingTool === 'highlighter' ? 14 : 2.5}
+              />
+            )}
           </svg>
 
           {/* Inline on-chart text editor at exact placement point */}
@@ -4121,6 +4231,7 @@ export default function Backtesting() {
               />
             );
           })()}
+          </BacktestErrorBoundary>
 
           </div>
 

@@ -63,7 +63,7 @@ export function renderAdvancedDrawing({
   }
 
   // Fallback poly path for 2-point path/polyline
-  if (!p1) return null;
+  if (!p1 || !Number.isFinite(p1.x) || !Number.isFinite(p1.y)) return null;
 
   // 2. Single-point Arrow Marks Up / Down
   if (d.type === 'arrow_up' || d.type === 'arrow_down') {
@@ -167,7 +167,7 @@ export function renderAdvancedDrawing({
     );
   }
 
-  if (!p2) return null;
+  if (!p2 || !Number.isFinite(p2.x) || !Number.isFinite(p2.y)) return null;
   const xMin = Math.min(p1.x, p2.x);
   const xMax = Math.max(p1.x, p2.x);
   const yMin = Math.min(p1.y, p2.y);
