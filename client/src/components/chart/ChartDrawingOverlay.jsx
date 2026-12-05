@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import toast from 'react-hot-toast';
 import TradingViewDrawingToolbar, { isDrawingVisibleOnTimeframe } from './TradingViewDrawingToolbar.jsx';
-import { renderAdvancedDrawing, ADVANCED_1PT_TOOLS } from './SharedAdvancedDrawings.jsx';
+import { renderAdvancedDrawing, ADVANCED_1PT_TOOLS, MULTI_POINT_PATTERNS } from './SharedAdvancedDrawings.jsx';
 import {
   computeLineTextCutout,
   LineCutoutMask,
@@ -62,6 +62,8 @@ export default function ChartDrawingOverlay({
   const activeCleanupDragRef = useRef(null);
   const lastDragClientRef = useRef(null);
   const lastFinishTimeRef = useRef(0);
+  const multiPointRef = useRef(null);
+  const multiPointCleanupRef = useRef(null);
   const [lockedCursorTime, setLockedCursorTime] = useState(null);
   const [, setRenderTick] = useState(0);
   const TEXT_TOOL_TYPES = [
@@ -286,6 +288,23 @@ export default function ChartDrawingOverlay({
           if (h === 'entry') return { ...d, entry: pVal, price: pVal, p1: { ...(d.p1 || coords), price: pVal } };
         }
 
+        if (h && h.startsWith('pt_') && Array.isArray(init.points)) {
+          const ptIdx = Number(h.slice(3));
+          const nextPts = init.points.map((p, idx) =>
+            idx === ptIdx ? { time: coords.time ?? p.time, price: coords.price } : p
+          );
+          const firstPt = nextPts[0];
+          const lastPt = nextPts[nextPts.length - 1];
+          return {
+            ...d,
+            points: nextPts,
+            p1: firstPt ? { ...firstPt } : d.p1,
+            p2: lastPt ? { ...lastPt } : d.p2,
+            time: firstPt?.time ?? d.time,
+            price: firstPt?.price ?? d.price,
+            price2: lastPt?.price ?? d.price2,
+          };
+        }
         if (h === 'p1') return { ...d, p1: coords, time: coords.time, price: coords.price };
         if (h === 'p2') return { ...d, p2: coords, price2: coords.price };
         if (h === 'tr' && d.p1 && d.p2) {
@@ -318,6 +337,12 @@ export default function ChartDrawingOverlay({
           const next = { ...d };
           if (init.p1) next.p1 = { ...init.p1, price: (init.p1.price ?? 0) + dP, time: (init.p1.time ?? 0) + dT };
           if (init.p2) next.p2 = { ...init.p2, price: (init.p2.price ?? 0) + dP, time: (init.p2.time ?? 0) + dT };
+          if (Array.isArray(init.points)) {
+            next.points = init.points.map((pt) => ({
+              time: (pt.time ?? 0) + dT,
+              price: (pt.price ?? 0) + dP,
+            }));
+          }
           if (init.price != null) next.price = init.price + dP;
           if (init.price2 != null) next.price2 = init.price2 + dP;
           if (init.entry != null) next.entry = init.entry + dP;
@@ -456,6 +481,35 @@ export default function ChartDrawingOverlay({
         return;
       }
 
+      if (ds.handle?.startsWith('pt_') && Array.isArray(init.points)) {
+        const ptIdx = Number(ds.handle.slice(3));
+        const col = init.color || '#3b82f6';
+        const lw = String(init.lineWidth || 2);
+        const prevSc = ptIdx > 0 ? toScreen(init.points[ptIdx - 1]) : null;
+        const nextSc = ptIdx < init.points.length - 1 ? toScreen(init.points[ptIdx + 1]) : null;
+        if (prevSc && proxyLineRef.current) {
+          showEl(proxyLineRef.current);
+          proxyLineRef.current.setAttribute('x1', String(prevSc.x));
+          proxyLineRef.current.setAttribute('y1', String(prevSc.y));
+          proxyLineRef.current.setAttribute('x2', String(px));
+          proxyLineRef.current.setAttribute('y2', String(py));
+          proxyLineRef.current.setAttribute('stroke', col);
+          proxyLineRef.current.setAttribute('stroke-width', lw);
+        }
+        if (nextSc && proxyFibRefs.current[0]) {
+          const nxtEl = proxyFibRefs.current[0];
+          showEl(nxtEl);
+          nxtEl.setAttribute('x1', String(px));
+          nxtEl.setAttribute('y1', String(py));
+          nxtEl.setAttribute('x2', String(nextSc.x));
+          nxtEl.setAttribute('y2', String(nextSc.y));
+          nxtEl.setAttribute('stroke', col);
+          nxtEl.setAttribute('stroke-width', lw);
+        }
+        setHandle(0, px, py);
+        return;
+      }
+
       if (!base1 || !base2) return;
       let p1 = { ...base1 };
       let p2 = { ...base2 };
@@ -572,15 +626,52 @@ export default function ChartDrawingOverlay({
     activeCleanupDragRef.current = cleanup;
   }, [hideProxy, magnetMode, getChartCoords, toScreen, seriesRef, commitDragCoords, keepDrawing, onToolFinished]);
 
+  const finishMultiPointPlacement = useCallback((cancelIfShort = false) => {
+    const mp = multiPointRef.current;
+    multiPointCleanupRef.current?.();
+    multiPointCleanupRef.current = null;
+    if (!mp) return;
+    multiPointRef.current = null;
+    setDrawings((prev) => {
+      if (cancelIfShort && mp.lockedCount < 2) {
+        return prev.filter((item) => item.id !== mp.drawingId);
+      }
+      return prev.map((item) => {
+        if (item.id !== mp.drawingId || !Array.isArray(item.points)) return item;
+        const trimmed = item.points.slice(0, Math.min(mp.maxPoints, mp.lockedCount));
+        const lastPt = trimmed[trimmed.length - 1] || trimmed[0];
+        return {
+          ...item,
+          points: trimmed,
+          p2: lastPt ? { ...lastPt } : item.p2,
+          price2: lastPt?.price ?? item.price2,
+        };
+      });
+    });
+    lastFinishTimeRef.current = performance.now();
+    if (!keepDrawing) onToolFinished?.();
+  }, [setDrawings, keepDrawing, onToolFinished]);
+
+  useEffect(() => {
+    if (activeTool === 'none' && multiPointRef.current) {
+      finishMultiPointPlacement(true);
+    }
+  }, [activeTool, finishMultiPointPlacement]);
+
   useEffect(() => {
     return () => {
       activeCleanupDragRef.current?.();
       activeCleanupDragRef.current = null;
+      multiPointCleanupRef.current?.();
+      multiPointCleanupRef.current = null;
     };
   }, []);
 
   const handlePointerDown = (e) => {
-    if (e.button === 2) return;
+    if (e.button === 2) {
+      if (multiPointRef.current) finishMultiPointPlacement(true);
+      return;
+    }
     if (dragStateRef.current?.fromPlacement) {
       commitDragCoords(e.clientX, e.clientY);
       hideProxy();
@@ -591,13 +682,98 @@ export default function ChartDrawingOverlay({
       if (!keepDrawing) onToolFinished?.();
       return;
     }
-    if (performance.now() - lastFinishTimeRef.current < 80) return;
+    if (!multiPointRef.current && performance.now() - lastFinishTimeRef.current < 80) return;
     if (locked) {
       toast('Les dessins sont verrouillés', { icon: '🔒' });
       return;
     }
     const coords = getChartCoords(e.clientX, e.clientY);
     if (!coords) return;
+
+    // Continue active step-by-step Elliott / Harmonic multi-point placement
+    if (multiPointRef.current) {
+      const mp = multiPointRef.current;
+      const nextPt = { time: coords.time, price: coords.price };
+      const nextLocked = mp.lockedCount + 1;
+      const reachedEnd = nextLocked >= mp.maxPoints;
+      setDrawings((prev) =>
+        prev.map((item) => {
+          if (item.id !== mp.drawingId) return item;
+          const pts = Array.isArray(item.points) ? [...item.points] : [{ time: item.time, price: item.price }];
+          pts[mp.lockedCount] = nextPt;
+          if (!reachedEnd) pts[nextLocked] = nextPt;
+          return {
+            ...item,
+            points: reachedEnd ? pts.slice(0, mp.maxPoints) : pts,
+            p2: nextPt,
+            price2: nextPt.price,
+          };
+        })
+      );
+      mp.lockedCount = nextLocked;
+      if (reachedEnd) finishMultiPointPlacement(false);
+      return;
+    }
+
+    // Start new step-by-step multi-point Elliott / Harmonic placement
+    const multiCfg = MULTI_POINT_PATTERNS[activeTool];
+    if (multiCfg) {
+      const newId = Date.now().toString(36);
+      const pt0 = { time: coords.time, price: coords.price };
+      const newDrawing = {
+        id: newId,
+        type: activeTool,
+        p1: coords,
+        p2: coords,
+        time: coords.time,
+        price: coords.price,
+        price2: coords.price,
+        points: [pt0, pt0],
+        color: draftStyle.color || (multiCfg.isElliott ? '#60a5fa' : '#3b82f6'),
+        lineWidth: draftStyle.lineWidth || 2,
+        lineStyle: draftStyle.lineStyle || 'solid',
+        fillOpacity: multiCfg.isElliott ? 0 : (draftStyle.fillOpacity ?? 0.16),
+      };
+      setDrawings((prev) => [...prev, newDrawing]);
+      setSelectedId(newId);
+      multiPointRef.current = { drawingId: newId, lockedCount: 1, maxPoints: multiCfg.maxPoints, type: activeTool };
+
+      let rafPending = null;
+      const onMove = (ev) => {
+        if (!multiPointRef.current) return;
+        const cx = ev.clientX;
+        const cy = ev.clientY;
+        if (rafPending) cancelAnimationFrame(rafPending);
+        rafPending = requestAnimationFrame(() => {
+          rafPending = null;
+          const curMp = multiPointRef.current;
+          if (!curMp) return;
+          const mCoords = getChartCoords(cx, cy);
+          if (!mCoords || mCoords.price == null || mCoords.time == null) return;
+          const previewPt = { time: mCoords.time, price: mCoords.price };
+          setDrawings((prev) =>
+            prev.map((item) => {
+              if (item.id !== curMp.drawingId) return item;
+              const pts = Array.isArray(item.points) ? [...item.points] : [pt0];
+              pts[curMp.lockedCount] = previewPt;
+              return { ...item, points: pts, p2: mCoords, price2: mCoords.price };
+            })
+          );
+        });
+      };
+      const onKey = (ev) => {
+        if (ev.key === 'Escape') finishMultiPointPlacement(true);
+        else if (ev.key === 'Enter') finishMultiPointPlacement(false);
+      };
+      window.addEventListener('pointermove', onMove, { passive: true });
+      window.addEventListener('keydown', onKey);
+      multiPointCleanupRef.current = () => {
+        if (rafPending) cancelAnimationFrame(rafPending);
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('keydown', onKey);
+      };
+      return;
+    }
 
     if (activeTool === 'brush' || activeTool === 'highlighter') {
       setIsBrushing(true);
@@ -808,6 +984,10 @@ export default function ChartDrawingOverlay({
     if (e.button === 2) return;
     e.stopPropagation();
     if (e.cancelable) e.preventDefault();
+    if (multiPointRef.current) {
+      handlePointerDown(e);
+      return;
+    }
     if (dragStateRef.current?.fromPlacement) {
       commitDragCoords(e.clientX, e.clientY);
       hideProxy();
@@ -1473,11 +1653,19 @@ export default function ChartDrawingOverlay({
               candles,
               currentCandleTime: curBarTime,
             });
-            const entryPtX = sim.entryTime && ts ? (ts.timeToCoordinate(sim.entryTime) ?? s1.x) : s1.x;
-            const trackPtX = sim.entered && sim.trackTime && ts ? (ts.timeToCoordinate(sim.trackTime) ?? endX) : null;
+            const entryPtX = sim.entryTime && ts ? Math.max(s1.x, Math.min(endX, ts.timeToCoordinate(sim.entryTime) ?? s1.x)) : s1.x;
+            const trackPtX = sim.entered && sim.trackTime && ts ? Math.max(entryPtX, Math.min(endX, ts.timeToCoordinate(sim.trackTime) ?? endX)) : null;
             const trackPtY = sim.entered && sim.trackPrice != null && sr ? sr.priceToCoordinate(sim.trackPrice) : null;
             const hitTp = sim.hitOutcome === 'tp';
             const hitSl = sim.hitOutcome === 'sl';
+            const baseTpOp = Math.max(0.10, Math.min(0.22, tpOp * 0.85));
+            const baseSlOp = Math.max(0.10, Math.min(0.22, slOp * 0.85));
+            const reachedTpOp = Math.min(0.75, Math.max(0.42, tpOp + 0.28));
+            const reachedSlOp = Math.min(0.75, Math.max(0.42, slOp + 0.28));
+            const inProfitSide = sim.entered && (isLong ? Number(sim.trackPrice) >= entryP : Number(sim.trackPrice) <= entryP);
+            const clampedTpTrackY = trackPtY != null ? (isLong ? Math.max(tpY, Math.min(s1.y, trackPtY)) : Math.min(tpY, Math.max(s1.y, trackPtY))) : s1.y;
+            const clampedSlTrackY = trackPtY != null ? (isLong ? Math.min(slY, Math.max(s1.y, trackPtY)) : Math.max(slY, Math.min(s1.y, trackPtY))) : s1.y;
+            const reachedW = sim.entered && trackPtX != null ? Math.max(2, trackPtX - entryPtX) : 0;
 
             return (
               <g
@@ -1487,43 +1675,65 @@ export default function ChartDrawingOverlay({
                 onClick={(e) => handleDrawingClick(d, e)}
                 onPointerDown={(e) => startHandleDrag(e, d, 'body')}
               >
-                {/* Profit Zone */}
+                {/* Base unreached Profit & Stop Zones (lighter opacity) */}
                 <rect
                   x={s1.x}
                   y={Math.min(s1.y, tpY)}
                   width={w}
                   height={Math.max(4, Math.abs(tpY - s1.y))}
                   fill={tpCol}
-                  fillOpacity={tpOp}
+                  fillOpacity={baseTpOp}
                   stroke={tpCol}
                   strokeWidth={d.lineWidth ?? 1}
                 />
-                {/* Stop Zone */}
                 <rect
                   x={s1.x}
                   y={Math.min(s1.y, slY)}
                   width={w}
                   height={Math.max(4, Math.abs(slY - s1.y))}
                   fill={slCol}
-                  fillOpacity={slOp}
+                  fillOpacity={baseSlOp}
                   stroke={slCol}
                   strokeWidth={d.lineWidth ?? 1}
                 />
+                {/* Richer highlight ONLY across exact price region reached by candles */}
+                {sim.entered && reachedW > 0 && inProfitSide && Math.abs(clampedTpTrackY - s1.y) >= 1 && (
+                  <rect
+                    x={entryPtX}
+                    y={Math.min(s1.y, clampedTpTrackY)}
+                    width={reachedW}
+                    height={Math.max(2, Math.abs(clampedTpTrackY - s1.y))}
+                    fill={tpCol}
+                    fillOpacity={reachedTpOp}
+                    pointerEvents="none"
+                  />
+                )}
+                {sim.entered && reachedW > 0 && !inProfitSide && Math.abs(clampedSlTrackY - s1.y) >= 1 && (
+                  <rect
+                    x={entryPtX}
+                    y={Math.min(s1.y, clampedSlTrackY)}
+                    width={reachedW}
+                    height={Math.max(2, Math.abs(clampedSlTrackY - s1.y))}
+                    fill={slCol}
+                    fillOpacity={reachedSlOp}
+                    pointerEvents="none"
+                  />
+                )}
                 {/* Entry border & realistic execution trace (only drawn AFTER price actually touches entry!) */}
                 <line x1={s1.x} y1={s1.y} x2={endX} y2={s1.y} stroke={d.color || '#787b86'} strokeWidth={d.lineWidth ?? 1.5} />
                 {sim.entered && trackPtX != null && trackPtY != null && (
                   <>
                     <line
-                      x1={Math.max(s1.x, Math.min(endX, entryPtX))}
+                      x1={entryPtX}
                       y1={s1.y}
-                      x2={Math.max(s1.x, Math.min(endX, trackPtX))}
+                      x2={trackPtX}
                       y2={trackPtY}
                       stroke={hitTp ? '#089981' : hitSl ? '#f23645' : '#94a3b8'}
                       strokeWidth={1.5}
                       strokeDasharray="4,4"
                     />
                     <circle
-                      cx={Math.max(s1.x, Math.min(endX, trackPtX))}
+                      cx={trackPtX}
                       cy={trackPtY}
                       r={3.5}
                       fill={hitTp ? '#089981' : hitSl ? '#f23645' : '#94a3b8'}
@@ -1601,8 +1811,9 @@ export default function ChartDrawingOverlay({
             );
           }
 
+          const needsCoordFn = d.type === 'anchored_vwap' || Boolean(MULTI_POINT_PATTERNS[d.type]);
           const advNode = renderAdvancedDrawing({
-            d: d.type === 'anchored_vwap'
+            d: needsCoordFn
               ? {
                   ...d,
                   _coordFn: (t, pr) => {
@@ -1621,20 +1832,36 @@ export default function ChartDrawingOverlay({
             dragHandlers: { onPointerDown: (e) => startHandleDrag(e, d, 'body') },
           });
           if (advNode) {
+            const isMultiPts = Boolean(MULTI_POINT_PATTERNS[d.type]) && Array.isArray(d.points) && d.points.length >= 2;
             return (
               <g key={d.id} data-drawing-id={d.id}>
                 {advNode}
-                {selectedId === d.id && s1 && (
-                  <g cursor={getStretchCursor(s1, s2)} onPointerDown={(e) => startHandleDrag(e, d, 'p1')}>
-                    <circle cx={s1.x} cy={s1.y} r={16} fill="transparent" />
-                    <circle cx={s1.x} cy={s1.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} style={{ pointerEvents: 'none' }} />
-                  </g>
-                )}
-                {selectedId === d.id && s2 && (
-                  <g cursor={getStretchCursor(s1, s2)} onPointerDown={(e) => startHandleDrag(e, d, 'p2')}>
-                    <circle cx={s2.x} cy={s2.y} r={16} fill="transparent" />
-                    <circle cx={s2.x} cy={s2.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} style={{ pointerEvents: 'none' }} />
-                  </g>
+                {selectedId === d.id && isMultiPts ? (
+                  d.points.map((rawPt, ptIdx) => {
+                    const sc = toScreen(rawPt);
+                    if (!sc) return null;
+                    return (
+                      <g key={ptIdx} cursor="move" onPointerDown={(e) => startHandleDrag(e, d, `pt_${ptIdx}`)}>
+                        <circle cx={sc.x} cy={sc.y} r={16} fill="transparent" />
+                        <circle cx={sc.x} cy={sc.y} r={5.5} fill="#ffffff" stroke="#2962ff" strokeWidth={2} style={{ pointerEvents: 'none' }} />
+                      </g>
+                    );
+                  })
+                ) : (
+                  <>
+                    {selectedId === d.id && s1 && (
+                      <g cursor={getStretchCursor(s1, s2)} onPointerDown={(e) => startHandleDrag(e, d, 'p1')}>
+                        <circle cx={s1.x} cy={s1.y} r={16} fill="transparent" />
+                        <circle cx={s1.x} cy={s1.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} style={{ pointerEvents: 'none' }} />
+                      </g>
+                    )}
+                    {selectedId === d.id && s2 && (
+                      <g cursor={getStretchCursor(s1, s2)} onPointerDown={(e) => startHandleDrag(e, d, 'p2')}>
+                        <circle cx={s2.x} cy={s2.y} r={16} fill="transparent" />
+                        <circle cx={s2.x} cy={s2.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} style={{ pointerEvents: 'none' }} />
+                      </g>
+                    )}
+                  </>
                 )}
               </g>
             );

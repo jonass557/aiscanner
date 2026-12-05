@@ -96,6 +96,15 @@ export default function TradingViewLeftSidebar({
   topSlot = null,
 }) {
   const [openFlyout, setOpenFlyout] = useState(null); // 'cursor'|'lines'|'fib'|'patterns'|'forecast'|'brush'|'text'|'emoji'|'magnet'|'lock'|'hide'|'remove'
+  const [groupTools, setGroupTools] = useState({
+    lines: { id: 'trendline', label: 'Trendline' },
+    fib: { id: 'fibonacci', label: 'Fib Retracement' },
+    patterns: { id: 'xabcd', label: 'XABCD Pattern' },
+    forecast: { id: 'long_position', label: 'Long Position' },
+    brush: { id: 'rectangle', label: 'Rectangle' },
+    text: { id: 'text', label: 'Text' },
+  });
+  const [lastSticker, setLastSticker] = useState(null);
   const [localLongPressTooltip, setLocalLongPressTooltip] = useState(longPressTooltip);
   const effectiveLongPressTooltip = onToggleLongPressTooltip ? longPressTooltip : localLongPressTooltip;
   const [emojiTab, setEmojiTab] = useState('emojis'); // 'emojis' | 'stickers' | 'icons'
@@ -225,7 +234,7 @@ export default function TradingViewLeftSidebar({
     return map[toolId] || PenTool;
   };
 
-  const renderGroupedMenu = (groupObj) => (
+  const renderGroupedMenu = (groupObj, groupKey) => (
     <div className="w-64 max-h-[440px] overflow-y-auto rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl text-xs">
       {Object.entries(groupObj).map(([section, items], idx) => (
         <div key={section} className={idx > 0 ? 'mt-1.5 border-t border-[#1e2b4e] pt-1.5' : ''}>
@@ -240,6 +249,12 @@ export default function TradingViewLeftSidebar({
               <div
                 key={item.id}
                 onClick={() => {
+                  if (groupKey) {
+                    setGroupTools((prev) => ({
+                      ...prev,
+                      [groupKey]: { id: item.id, label: item.label },
+                    }));
+                  }
                   onSelectTool?.(item.id, item.label);
                   setOpenFlyout(null);
                 }}
@@ -247,6 +262,12 @@ export default function TradingViewLeftSidebar({
                 tabIndex={0}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
+                    if (groupKey) {
+                      setGroupTools((prev) => ({
+                        ...prev,
+                        [groupKey]: { id: item.id, label: item.label },
+                      }));
+                    }
                     onSelectTool?.(item.id, item.label);
                     setOpenFlyout(null);
                   }
@@ -312,9 +333,17 @@ export default function TradingViewLeftSidebar({
       <div className="relative flex items-center">
         <button
           type="button"
-          onClick={() => setOpenFlyout(openFlyout === 'cursor' ? null : 'cursor')}
+          onClick={() => {
+            if (cursorMode === 'eraser') onSelectCursor?.('cross');
+            onSelectTool?.('none');
+            setOpenFlyout(null);
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setOpenFlyout(openFlyout === 'cursor' ? null : 'cursor');
+          }}
           className={railBtnClass(activeTool === 'none' || openFlyout === 'cursor')}
-          title="Cross / Cursor"
+          title="Cross / Cursor (clic droit ou flèche pour options)"
         >
           {cursorMode === 'dot' ? (
             <CircleDot className="h-4 w-4" />
@@ -325,8 +354,19 @@ export default function TradingViewLeftSidebar({
           ) : (
             <Crosshair className="h-4 w-4" />
           )}
-          <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
         </button>
+        <span
+          role="button"
+          tabIndex={0}
+          aria-label="Menu curseur"
+          onClick={(e) => {
+            e.stopPropagation();
+            setOpenFlyout(openFlyout === 'cursor' ? null : 'cursor');
+          }}
+          className="absolute right-0 bottom-0 flex h-3.5 w-3.5 items-end justify-end pr-0.5 pb-0.5 text-slate-400 hover:text-white cursor-pointer z-10"
+        >
+          <ChevronRight className="h-2.5 w-2.5" />
+        </span>
         {openFlyout === 'cursor' && (
           <div className="absolute left-full top-0 ml-1.5 w-56 rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl text-xs z-50">
             {TV_CURSOR_TOOLS.map((c) => {
@@ -381,20 +421,43 @@ export default function TradingViewLeftSidebar({
       <div className="relative flex items-center">
         <button
           type="button"
-          onClick={() => setOpenFlyout(openFlyout === 'lines' ? null : 'lines')}
+          onClick={() => {
+            const t = groupTools.lines;
+            onSelectTool?.(t.id, t.label);
+            setOpenFlyout(null);
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setOpenFlyout(openFlyout === 'lines' ? null : 'lines');
+          }}
           className={railBtnClass(isToolInGroup(TV_LINE_TOOLS) || openFlyout === 'lines')}
-          title="Trendline, Ray, Channels, Pitchfork"
+          title={`${groupTools.lines.label} (clic direct pour activer · flèche pour liste)`}
         >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-            <line x1="6.5" y1="17.5" x2="17.5" y2="6.5" />
-            <circle cx="5" cy="19" r="2" />
-            <circle cx="19" cy="5" r="2" />
-          </svg>
-          <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
+          {groupTools.lines.id === 'trendline' ? (
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <line x1="6.5" y1="17.5" x2="17.5" y2="6.5" />
+              <circle cx="5" cy="19" r="2" />
+              <circle cx="19" cy="5" r="2" />
+            </svg>
+          ) : (
+            (() => { const Ico = getToolIcon(groupTools.lines.id); return <Ico className="h-4 w-4" />; })()
+          )}
         </button>
+        <span
+          role="button"
+          tabIndex={0}
+          aria-label="Liste lignes"
+          onClick={(e) => {
+            e.stopPropagation();
+            setOpenFlyout(openFlyout === 'lines' ? null : 'lines');
+          }}
+          className="absolute right-0 bottom-0 flex h-3.5 w-3.5 items-end justify-end pr-0.5 pb-0.5 text-slate-400 hover:text-white cursor-pointer z-10"
+        >
+          <ChevronRight className="h-2.5 w-2.5" />
+        </span>
         {openFlyout === 'lines' && (
           <div className="absolute left-full top-0 ml-1.5 z-50">
-            {renderGroupedMenu(TV_LINE_TOOLS)}
+            {renderGroupedMenu(TV_LINE_TOOLS, 'lines')}
           </div>
         )}
       </div>
@@ -403,23 +466,46 @@ export default function TradingViewLeftSidebar({
       <div className="relative flex items-center">
         <button
           type="button"
-          onClick={() => setOpenFlyout(openFlyout === 'fib' ? null : 'fib')}
+          onClick={() => {
+            const t = groupTools.fib;
+            onSelectTool?.(t.id, t.label);
+            setOpenFlyout(null);
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setOpenFlyout(openFlyout === 'fib' ? null : 'fib');
+          }}
           className={railBtnClass(isToolInGroup(TV_FIB_GANN_TOOLS) || openFlyout === 'fib')}
-          title="Fibonacci & Gann Tools"
+          title={`${groupTools.fib.label} (clic direct pour activer · flèche pour liste)`}
         >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
-            <line x1="4" y1="5" x2="17" y2="5" />
-            <circle cx="19" cy="5" r="1.8" />
-            <line x1="4" y1="9.5" x2="20" y2="9.5" />
-            <line x1="4" y1="14" x2="20" y2="14" />
-            <circle cx="5" cy="18.5" r="1.8" />
-            <line x1="7" y1="18.5" x2="20" y2="18.5" />
-          </svg>
-          <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
+          {groupTools.fib.id === 'fibonacci' ? (
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
+              <line x1="4" y1="5" x2="17" y2="5" />
+              <circle cx="19" cy="5" r="1.8" />
+              <line x1="4" y1="9.5" x2="20" y2="9.5" />
+              <line x1="4" y1="14" x2="20" y2="14" />
+              <circle cx="5" cy="18.5" r="1.8" />
+              <line x1="7" y1="18.5" x2="20" y2="18.5" />
+            </svg>
+          ) : (
+            (() => { const Ico = getToolIcon(groupTools.fib.id); return <Ico className="h-4 w-4" />; })()
+          )}
         </button>
+        <span
+          role="button"
+          tabIndex={0}
+          aria-label="Liste Fibonacci"
+          onClick={(e) => {
+            e.stopPropagation();
+            setOpenFlyout(openFlyout === 'fib' ? null : 'fib');
+          }}
+          className="absolute right-0 bottom-0 flex h-3.5 w-3.5 items-end justify-end pr-0.5 pb-0.5 text-slate-400 hover:text-white cursor-pointer z-10"
+        >
+          <ChevronRight className="h-2.5 w-2.5" />
+        </span>
         {openFlyout === 'fib' && (
           <div className="absolute left-full top-0 ml-1.5 z-50">
-            {renderGroupedMenu(TV_FIB_GANN_TOOLS)}
+            {renderGroupedMenu(TV_FIB_GANN_TOOLS, 'fib')}
           </div>
         )}
       </div>
@@ -428,26 +514,49 @@ export default function TradingViewLeftSidebar({
       <div className="relative flex items-center">
         <button
           type="button"
-          onClick={() => setOpenFlyout(openFlyout === 'patterns' ? null : 'patterns')}
+          onClick={() => {
+            const t = groupTools.patterns;
+            onSelectTool?.(t.id, t.label);
+            setOpenFlyout(null);
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setOpenFlyout(openFlyout === 'patterns' ? null : 'patterns');
+          }}
           className={railBtnClass(isToolInGroup(TV_PATTERN_TOOLS) || openFlyout === 'patterns')}
-          title="XABCD Pattern, Elliott Waves, Cycles"
+          title={`${groupTools.patterns.label} (clic direct pour activer · flèche pour Elliott / XABCD)`}
         >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-            <polyline points="4,18 9,7 13,12 17,8 20,17" />
-            <line x1="4" y1="18" x2="13" y2="12" />
-            <line x1="13" y1="12" x2="20" y2="17" />
-            <line x1="9" y1="7" x2="17" y2="8" />
-            <circle cx="4" cy="18" r="1.6" fill="currentColor" />
-            <circle cx="9" cy="7" r="1.6" fill="currentColor" />
-            <circle cx="13" cy="12" r="1.6" fill="currentColor" />
-            <circle cx="17" cy="8" r="1.6" fill="currentColor" />
-            <circle cx="20" cy="17" r="1.6" fill="currentColor" />
-          </svg>
-          <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
+          {groupTools.patterns.id === 'xabcd' ? (
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="4,18 9,7 13,12 17,8 20,17" />
+              <line x1="4" y1="18" x2="13" y2="12" />
+              <line x1="13" y1="12" x2="20" y2="17" />
+              <line x1="9" y1="7" x2="17" y2="8" />
+              <circle cx="4" cy="18" r="1.6" fill="currentColor" />
+              <circle cx="9" cy="7" r="1.6" fill="currentColor" />
+              <circle cx="13" cy="12" r="1.6" fill="currentColor" />
+              <circle cx="17" cy="8" r="1.6" fill="currentColor" />
+              <circle cx="20" cy="17" r="1.6" fill="currentColor" />
+            </svg>
+          ) : (
+            (() => { const Ico = getToolIcon(groupTools.patterns.id); return <Ico className="h-4 w-4" />; })()
+          )}
         </button>
+        <span
+          role="button"
+          tabIndex={0}
+          aria-label="Liste patterns"
+          onClick={(e) => {
+            e.stopPropagation();
+            setOpenFlyout(openFlyout === 'patterns' ? null : 'patterns');
+          }}
+          className="absolute right-0 bottom-0 flex h-3.5 w-3.5 items-end justify-end pr-0.5 pb-0.5 text-slate-400 hover:text-white cursor-pointer z-10"
+        >
+          <ChevronRight className="h-2.5 w-2.5" />
+        </span>
         {openFlyout === 'patterns' && (
           <div className="absolute left-full top-0 ml-1.5 z-50">
-            {renderGroupedMenu(TV_PATTERN_TOOLS)}
+            {renderGroupedMenu(TV_PATTERN_TOOLS, 'patterns')}
           </div>
         )}
       </div>
@@ -456,23 +565,46 @@ export default function TradingViewLeftSidebar({
       <div className="relative flex items-center">
         <button
           type="button"
-          onClick={() => setOpenFlyout(openFlyout === 'forecast' ? null : 'forecast')}
+          onClick={() => {
+            const t = groupTools.forecast;
+            onSelectTool?.(t.id, t.label);
+            setOpenFlyout(null);
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setOpenFlyout(openFlyout === 'forecast' ? null : 'forecast');
+          }}
           className={railBtnClass(isToolInGroup(TV_FORECAST_TOOLS) || openFlyout === 'forecast')}
-          title="Long Position, Forecasting, Volume Profile, Measurers"
+          title={`${groupTools.forecast.label} (clic direct pour activer · flèche pour Short / Volume)`}
         >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="5" cy="6.5" r="1.7" />
-            <line x1="6.8" y1="6.5" x2="20" y2="6.5" />
-            <line x1="5" y1="12" x2="19" y2="12" />
-            <polyline points="11,7.5 11,11.2 14,11.2" strokeWidth="1.5" />
-            <circle cx="5" cy="17.5" r="1.7" />
-            <line x1="6.8" y1="17.5" x2="20" y2="17.5" />
-          </svg>
-          <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
+          {groupTools.forecast.id === 'long_position' || groupTools.forecast.id === 'short_position' ? (
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="5" cy="6.5" r="1.7" />
+              <line x1="6.8" y1="6.5" x2="20" y2="6.5" />
+              <line x1="5" y1="12" x2="19" y2="12" />
+              <polyline points="11,7.5 11,11.2 14,11.2" strokeWidth="1.5" />
+              <circle cx="5" cy="17.5" r="1.7" />
+              <line x1="6.8" y1="17.5" x2="20" y2="17.5" />
+            </svg>
+          ) : (
+            (() => { const Ico = getToolIcon(groupTools.forecast.id); return <Ico className="h-4 w-4" />; })()
+          )}
         </button>
+        <span
+          role="button"
+          tabIndex={0}
+          aria-label="Liste positions"
+          onClick={(e) => {
+            e.stopPropagation();
+            setOpenFlyout(openFlyout === 'forecast' ? null : 'forecast');
+          }}
+          className="absolute right-0 bottom-0 flex h-3.5 w-3.5 items-end justify-end pr-0.5 pb-0.5 text-slate-400 hover:text-white cursor-pointer z-10"
+        >
+          <ChevronRight className="h-2.5 w-2.5" />
+        </span>
         {openFlyout === 'forecast' && (
           <div className="absolute left-full top-0 ml-1.5 z-50">
-            {renderGroupedMenu(TV_FORECAST_TOOLS)}
+            {renderGroupedMenu(TV_FORECAST_TOOLS, 'forecast')}
           </div>
         )}
       </div>
@@ -481,25 +613,48 @@ export default function TradingViewLeftSidebar({
       <div className="relative flex items-center">
         <button
           type="button"
-          onClick={() => setOpenFlyout(openFlyout === 'brush' ? null : 'brush')}
+          onClick={() => {
+            const t = groupTools.brush;
+            onSelectTool?.(t.id, t.label);
+            setOpenFlyout(null);
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setOpenFlyout(openFlyout === 'brush' ? null : 'brush');
+          }}
           className={railBtnClass(isToolInGroup(TV_BRUSH_SHAPE_TOOLS) || openFlyout === 'brush')}
-          title="Rectangle, Brushes, Arrows, Shapes"
+          title={`${groupTools.brush.label} (clic direct pour activer · flèche pour pinceau / formes)`}
         >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-            <line x1="7.5" y1="6" x2="16.5" y2="6" />
-            <line x1="7.5" y1="18" x2="16.5" y2="18" />
-            <line x1="6" y1="7.5" x2="6" y2="16.5" />
-            <line x1="18" y1="7.5" x2="18" y2="16.5" />
-            <circle cx="6" cy="6" r="1.7" />
-            <circle cx="18" cy="6" r="1.7" />
-            <circle cx="6" cy="18" r="1.7" />
-            <circle cx="18" cy="18" r="1.7" />
-          </svg>
-          <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
+          {groupTools.brush.id === 'rectangle' ? (
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+              <line x1="7.5" y1="6" x2="16.5" y2="6" />
+              <line x1="7.5" y1="18" x2="16.5" y2="18" />
+              <line x1="6" y1="7.5" x2="6" y2="16.5" />
+              <line x1="18" y1="7.5" x2="18" y2="16.5" />
+              <circle cx="6" cy="6" r="1.7" />
+              <circle cx="18" cy="6" r="1.7" />
+              <circle cx="6" cy="18" r="1.7" />
+              <circle cx="18" cy="18" r="1.7" />
+            </svg>
+          ) : (
+            (() => { const Ico = getToolIcon(groupTools.brush.id); return <Ico className="h-4 w-4" />; })()
+          )}
         </button>
+        <span
+          role="button"
+          tabIndex={0}
+          aria-label="Liste formes"
+          onClick={(e) => {
+            e.stopPropagation();
+            setOpenFlyout(openFlyout === 'brush' ? null : 'brush');
+          }}
+          className="absolute right-0 bottom-0 flex h-3.5 w-3.5 items-end justify-end pr-0.5 pb-0.5 text-slate-400 hover:text-white cursor-pointer z-10"
+        >
+          <ChevronRight className="h-2.5 w-2.5" />
+        </span>
         {openFlyout === 'brush' && (
           <div className="absolute left-full top-0 ml-1.5 z-50">
-            {renderGroupedMenu(TV_BRUSH_SHAPE_TOOLS)}
+            {renderGroupedMenu(TV_BRUSH_SHAPE_TOOLS, 'brush')}
           </div>
         )}
       </div>
@@ -508,16 +663,39 @@ export default function TradingViewLeftSidebar({
       <div className="relative flex items-center">
         <button
           type="button"
-          onClick={() => setOpenFlyout(openFlyout === 'text' ? null : 'text')}
+          onClick={() => {
+            const t = groupTools.text;
+            onSelectTool?.(t.id, t.label);
+            setOpenFlyout(null);
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setOpenFlyout(openFlyout === 'text' ? null : 'text');
+          }}
           className={railBtnClass(isToolInGroup(TV_TEXT_TOOLS) || openFlyout === 'text')}
-          title="Text, Notes, Callout, Pin, Flag"
+          title={`${groupTools.text.label} (clic direct pour activer · flèche pour notes)`}
         >
-          <span className="font-serif text-[17px] leading-none font-normal">T</span>
-          <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
+          {groupTools.text.id === 'text' ? (
+            <span className="font-serif text-[17px] leading-none font-normal">T</span>
+          ) : (
+            (() => { const Ico = getToolIcon(groupTools.text.id); return <Ico className="h-4 w-4" />; })()
+          )}
         </button>
+        <span
+          role="button"
+          tabIndex={0}
+          aria-label="Liste texte"
+          onClick={(e) => {
+            e.stopPropagation();
+            setOpenFlyout(openFlyout === 'text' ? null : 'text');
+          }}
+          className="absolute right-0 bottom-0 flex h-3.5 w-3.5 items-end justify-end pr-0.5 pb-0.5 text-slate-400 hover:text-white cursor-pointer z-10"
+        >
+          <ChevronRight className="h-2.5 w-2.5" />
+        </span>
         {openFlyout === 'text' && (
           <div className="absolute left-full top-0 ml-1.5 z-50">
-            {renderGroupedMenu(TV_TEXT_TOOLS)}
+            {renderGroupedMenu(TV_TEXT_TOOLS, 'text')}
           </div>
         )}
       </div>
@@ -526,7 +704,18 @@ export default function TradingViewLeftSidebar({
       <div className="relative flex items-center">
         <button
           type="button"
-          onClick={() => setOpenFlyout(openFlyout === 'emoji' ? null : 'emoji')}
+          onClick={() => {
+            if (lastSticker) {
+              onSelectEmojiOrSticker?.(lastSticker.val, lastSticker.kind, lastSticker.label);
+              setOpenFlyout(null);
+            } else {
+              setOpenFlyout(openFlyout === 'emoji' ? null : 'emoji');
+            }
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setOpenFlyout(openFlyout === 'emoji' ? null : 'emoji');
+          }}
           className={railBtnClass(activeTool === 'sticker' || openFlyout === 'emoji')}
           title="Icons, Emojis & Stickers"
         >
@@ -535,8 +724,19 @@ export default function TradingViewLeftSidebar({
           ) : (
             <Heart className="h-4 w-4" />
           )}
-          <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
         </button>
+        <span
+          role="button"
+          tabIndex={0}
+          aria-label="Menu icônes"
+          onClick={(e) => {
+            e.stopPropagation();
+            setOpenFlyout(openFlyout === 'emoji' ? null : 'emoji');
+          }}
+          className="absolute right-0 bottom-0 flex h-3.5 w-3.5 items-end justify-end pr-0.5 pb-0.5 text-slate-400 hover:text-white cursor-pointer z-10"
+        >
+          <ChevronRight className="h-2.5 w-2.5" />
+        </span>
         {openFlyout === 'emoji' && (
           <div className="absolute left-full top-0 ml-1.5 w-80 rounded-xl border border-[#26355c] bg-[#0f1629] shadow-2xl z-50 flex flex-col overflow-hidden">
             {emojiTab === 'emojis' && (
@@ -567,6 +767,7 @@ export default function TradingViewLeftSidebar({
                       key={`${em}-${idx}`}
                       type="button"
                       onClick={() => {
+                        setLastSticker({ val: em, kind: 'emoji', label: null });
                         onSelectEmojiOrSticker?.(em, 'emoji');
                         setOpenFlyout(null);
                       }}
@@ -590,6 +791,7 @@ export default function TradingViewLeftSidebar({
                       key={st.id}
                       type="button"
                       onClick={() => {
+                        setLastSticker({ val: st.emoji, kind: 'sticker', label: st.label });
                         onSelectEmojiOrSticker?.(st.emoji, 'sticker', st.label);
                         setOpenFlyout(null);
                       }}
@@ -640,6 +842,7 @@ export default function TradingViewLeftSidebar({
                               type="button"
                               onClick={() => {
                                 setRecentIcons((prev) => [ic, ...prev.filter((x) => x !== ic)].slice(0, 8));
+                                setLastSticker({ val: ic, kind: 'icon', label: null });
                                 onSelectEmojiOrSticker?.(ic, 'icon');
                                 setOpenFlyout(null);
                               }}
@@ -726,13 +929,31 @@ export default function TradingViewLeftSidebar({
       <div className="relative flex items-center">
         <button
           type="button"
-          onClick={() => setOpenFlyout(openFlyout === 'magnet' ? null : 'magnet')}
+          onClick={() => {
+            onChangeMagnetMode?.(magnetMode === 'off' ? 'weak' : 'off');
+            setOpenFlyout(null);
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setOpenFlyout(openFlyout === 'magnet' ? null : 'magnet');
+          }}
           className={railBtnClass(magnetMode !== 'off' || openFlyout === 'magnet')}
           title={`Magnet mode snaps (${magnetMode})`}
         >
           <Magnet className={`h-4 w-4 ${magnetMode === 'strong' ? 'text-indigo-400' : ''}`} />
-          <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
         </button>
+        <span
+          role="button"
+          tabIndex={0}
+          aria-label="Options magnétisme"
+          onClick={(e) => {
+            e.stopPropagation();
+            setOpenFlyout(openFlyout === 'magnet' ? null : 'magnet');
+          }}
+          className="absolute right-0 bottom-0 flex h-3.5 w-3.5 items-end justify-end pr-0.5 pb-0.5 text-slate-400 hover:text-white cursor-pointer z-10"
+        >
+          <ChevronRight className="h-2.5 w-2.5" />
+        </span>
         {openFlyout === 'magnet' && (
           <div className="absolute left-full top-0 ml-1.5 w-52 rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl text-xs z-50">
             {[
@@ -798,7 +1019,14 @@ export default function TradingViewLeftSidebar({
       <div className="relative flex items-center">
         <button
           type="button"
-          onClick={() => setOpenFlyout(openFlyout === 'lock' ? null : 'lock')}
+          onClick={() => {
+            onChangeLockState?.({ ...lockState, drawings: !lockState.drawings });
+            setOpenFlyout(null);
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setOpenFlyout(openFlyout === 'lock' ? null : 'lock');
+          }}
           className={railBtnClass(
             lockState.drawings || lockState.indicators || openFlyout === 'lock'
           )}
@@ -809,8 +1037,19 @@ export default function TradingViewLeftSidebar({
           ) : (
             <Unlock className="h-4 w-4" />
           )}
-          <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
         </button>
+        <span
+          role="button"
+          tabIndex={0}
+          aria-label="Options verrouillage"
+          onClick={(e) => {
+            e.stopPropagation();
+            setOpenFlyout(openFlyout === 'lock' ? null : 'lock');
+          }}
+          className="absolute right-0 bottom-0 flex h-3.5 w-3.5 items-end justify-end pr-0.5 pb-0.5 text-slate-400 hover:text-white cursor-pointer z-10"
+        >
+          <ChevronRight className="h-2.5 w-2.5" />
+        </span>
         {openFlyout === 'lock' && (
           <div className="absolute left-full top-0 ml-1.5 w-56 rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl text-xs z-50">
             <button
@@ -855,7 +1094,14 @@ export default function TradingViewLeftSidebar({
       <div className="relative flex items-center">
         <button
           type="button"
-          onClick={() => setOpenFlyout(openFlyout === 'hide' ? null : 'hide')}
+          onClick={() => {
+            onChangeHideState?.({ ...hideState, drawings: !hideState.drawings });
+            setOpenFlyout(null);
+          }}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setOpenFlyout(openFlyout === 'hide' ? null : 'hide');
+          }}
           className={railBtnClass(
             hideState.drawings ||
               hideState.indicators ||
@@ -873,8 +1119,19 @@ export default function TradingViewLeftSidebar({
               <path d="M16 19l4-4" strokeWidth="1.6" />
             </svg>
           )}
-          <ChevronRight className="absolute right-0.5 bottom-0.5 h-2.5 w-2.5 text-slate-500" />
         </button>
+        <span
+          role="button"
+          tabIndex={0}
+          aria-label="Options masquage"
+          onClick={(e) => {
+            e.stopPropagation();
+            setOpenFlyout(openFlyout === 'hide' ? null : 'hide');
+          }}
+          className="absolute right-0 bottom-0 flex h-3.5 w-3.5 items-end justify-end pr-0.5 pb-0.5 text-slate-400 hover:text-white cursor-pointer z-10"
+        >
+          <ChevronRight className="h-2.5 w-2.5" />
+        </span>
         {openFlyout === 'hide' && (
           <div className="absolute left-full top-0 ml-1.5 w-56 rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl text-xs z-50">
             <button

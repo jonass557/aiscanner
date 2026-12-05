@@ -27,6 +27,24 @@ export const ADVANCED_1PT_TOOLS = [
   'anchored_vwap',
 ];
 
+export const MULTI_POINT_PATTERNS = {
+  elliott_correction: { labels: ['', '(A)', '(B)', '(C)'], minPoints: 4, maxPoints: 4, isElliott: true },
+  elliott_impulse: { labels: ['', '(1)', '(2)', '(3)', '(4)', '(5)'], minPoints: 6, maxPoints: 6, isElliott: true },
+  elliott_triangle: { labels: ['', '(A)', '(B)', '(C)', '(D)', '(E)'], minPoints: 6, maxPoints: 6, isElliott: true },
+  elliott_double: { labels: ['', '(W)', '(X)', '(Y)'], minPoints: 4, maxPoints: 4, isElliott: true },
+  elliott_triple: { labels: ['', '(W)', '(X)', '(Y)', '(XX)', '(Z)'], minPoints: 6, maxPoints: 6, isElliott: true },
+  xabcd: { labels: ['X', 'A', 'B', 'C', 'D'], minPoints: 5, maxPoints: 5, isHarmonic: true },
+  cypher: { labels: ['X', 'A', 'B', 'C', 'D'], minPoints: 5, maxPoints: 5, isHarmonic: true },
+  abcd: { labels: ['A', 'B', 'C', 'D'], minPoints: 4, maxPoints: 4, isHarmonic: true },
+  head_shoulders: { labels: ['LS', 'L1', 'HEAD', 'R1', 'RS'], minPoints: 5, maxPoints: 5, isHarmonic: true },
+  triangle_pattern: { labels: ['A', 'B', 'C', 'D'], minPoints: 4, maxPoints: 4, isHarmonic: true },
+  three_drives: { labels: ['1', 'A', '2', 'B', '3'], minPoints: 5, maxPoints: 5, isHarmonic: true },
+};
+
+export function isMultiPointPatternTool(toolType) {
+  return Boolean(MULTI_POINT_PATTERNS[toolType]);
+}
+
 export function renderAdvancedDrawing({
   d,
   p1,
@@ -163,6 +181,101 @@ export function renderAdvancedDrawing({
             ))}
           </g>
         ))}
+      </g>
+    );
+  }
+
+  // 9a. True Multi-Point Harmonic Patterns & Elliott Waves (step-by-step vertex array)
+  const multiCfg = MULTI_POINT_PATTERNS[d.type];
+  if (multiCfg && Array.isArray(d.points) && d.points.length >= 1 && typeof d._coordFn === 'function') {
+    const pts = d.points
+      .map((rawPt, idx) => {
+        const sc = rawPt?.time != null && rawPt?.price != null ? d._coordFn(rawPt.time, rawPt.price) : null;
+        if (!sc || !Number.isFinite(sc.x) || !Number.isFinite(sc.y)) return null;
+        return { x: sc.x, y: sc.y, label: multiCfg.labels[idx] ?? '' };
+      })
+      .filter(Boolean);
+
+    if (!pts.length) return null;
+    const polyPoints = pts.map((pt) => `${pt.x},${pt.y}`).join(' ');
+    const strokeCol = d.color || (multiCfg.isElliott ? '#60a5fa' : '#3b82f6');
+    const showFills = multiCfg.isHarmonic && !multiCfg.isElliott;
+
+    return (
+      <g key={d.id} opacity={op} className="pointer-events-auto cursor-pointer" onClick={onClick} {...dragHandlers}>
+        {showFills && pts.length >= 3 && (
+          <polygon
+            points={pts.slice(0, 3).map((pt) => `${pt.x},${pt.y}`).join(' ')}
+            fill={strokeCol}
+            fillOpacity={0.14}
+          />
+        )}
+        {showFills && pts.length >= 5 && (
+          <polygon
+            points={pts.slice(2, 5).map((pt) => `${pt.x},${pt.y}`).join(' ')}
+            fill={strokeCol}
+            fillOpacity={0.14}
+          />
+        )}
+        {pts.length >= 2 && (
+          <>
+            <polyline
+              points={polyPoints}
+              fill="none"
+              stroke="transparent"
+              strokeWidth={16}
+              strokeLinejoin="round"
+            />
+            <polyline
+              points={polyPoints}
+              fill="none"
+              stroke={strokeCol}
+              strokeWidth={lw || 2}
+              strokeDasharray={dash}
+              strokeLinejoin="round"
+              strokeLinecap="round"
+            />
+          </>
+        )}
+        {pts.map((pt, i) => {
+          const prev = i > 0 ? pts[i - 1] : null;
+          const next = i < pts.length - 1 ? pts[i + 1] : null;
+          let isPeak = false;
+          if (prev && next) isPeak = pt.y <= (prev.y + next.y) / 2;
+          else if (prev) isPeak = pt.y <= prev.y;
+          else if (next) isPeak = pt.y <= next.y;
+          const labelY = isPeak ? pt.y - 11 : pt.y + 18;
+          return (
+            <g key={i}>
+              {(isSelected || multiCfg.isHarmonic || i > 0 || pts.length === 1) && (
+                <circle
+                  cx={pt.x}
+                  cy={pt.y}
+                  r={multiCfg.isElliott ? 3 : 3.5}
+                  fill={strokeCol}
+                  stroke="#ffffff"
+                  strokeWidth={1}
+                />
+              )}
+              {pt.label && (
+                <text
+                  x={pt.x}
+                  y={labelY}
+                  textAnchor="middle"
+                  fill={d.textColor || (multiCfg.isElliott ? '#f8fafc' : '#e2e8f0')}
+                  stroke="rgba(15, 23, 42, 0.85)"
+                  strokeWidth={3}
+                  paintOrder="stroke"
+                  fontSize={d.fontSize || 13}
+                  fontWeight="bold"
+                  style={{ pointerEvents: 'none', userSelect: 'none' }}
+                >
+                  {pt.label}
+                </text>
+              )}
+            </g>
+          );
+        })}
       </g>
     );
   }

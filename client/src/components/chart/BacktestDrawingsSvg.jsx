@@ -1,6 +1,6 @@
 import { memo, useState, useRef, useEffect, useCallback } from 'react';
 import { isDrawingVisibleOnTimeframe } from './TradingViewDrawingToolbar.jsx';
-import { renderAdvancedDrawing } from './SharedAdvancedDrawings.jsx';
+import { renderAdvancedDrawing, MULTI_POINT_PATTERNS } from './SharedAdvancedDrawings.jsx';
 import {
   computeLineTextCutout,
   LineCutoutMask,
@@ -216,6 +216,22 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
           }
 
           const h = ds.handle;
+          if (h && h.startsWith('pt_') && Array.isArray(init.points)) {
+            const ptIdx = Number(h.slice(3));
+            const nextPts = init.points.map((p, idx) =>
+              idx === ptIdx ? { time: curT ?? p.time, price: currPrice } : p
+            );
+            const firstPt = nextPts[0];
+            const lastPt = nextPts[nextPts.length - 1];
+            return {
+              ...d,
+              points: nextPts,
+              time: firstPt?.time ?? d.time,
+              price: firstPt?.price ?? d.price,
+              time2: lastPt?.time ?? d.time2,
+              price2: lastPt?.price ?? d.price2,
+            };
+          }
           if (h === 'p1') return { ...d, price: currPrice, time: curT ?? init.time };
           if (h === 'p2') return { ...d, price2: currPrice, time2: curT ?? init.time2 };
           if (h === 'tr') return { ...d, price: currPrice, time2: curT ?? init.time2 };
@@ -239,12 +255,19 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
             const t1 = toUnixSec(init.time);
             const t2 = toUnixSec(init.time2);
             const deltaT = curT != null && startT != null ? curT - startT : 0;
+            const shiftedPts = Array.isArray(init.points)
+              ? init.points.map((pt) => ({
+                  time: (toUnixSec(pt.time) ?? pt.time) + deltaT,
+                  price: Number((Number(pt.price) + deltaP).toFixed(dp)),
+                }))
+              : undefined;
             return {
               ...d,
               price: Number((init.price + deltaP).toFixed(dp)),
               price2: init.price2 != null ? Number((init.price2 + deltaP).toFixed(dp)) : init.price2,
               time: t1 != null ? t1 + deltaT : init.time,
               time2: t2 != null && Number.isFinite(t2) ? t2 + deltaT : init.time2,
+              ...(shiftedPts ? { points: shiftedPts } : {}),
             };
           }
 
@@ -465,6 +488,35 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
           setHandle(5, sx, botY);
           setHandle(6, midX, botY);
           setHandle(7, ex, botY);
+          return;
+        }
+
+        if (ds.handle?.startsWith('pt_') && Array.isArray(init.points)) {
+          const ptIdx = Number(ds.handle.slice(3));
+          const prevRaw = ptIdx > 0 ? init.points[ptIdx - 1] : null;
+          const nextRaw = ptIdx < init.points.length - 1 ? init.points[ptIdx + 1] : null;
+          const prevSc = prevRaw ? getCoords(prevRaw.time, prevRaw.price) : null;
+          const nextSc = nextRaw ? getCoords(nextRaw.time, nextRaw.price) : null;
+          if (prevSc && proxyLineRef.current) {
+            showEl(proxyLineRef.current);
+            proxyLineRef.current.setAttribute('x1', String(prevSc.x));
+            proxyLineRef.current.setAttribute('y1', String(prevSc.y));
+            proxyLineRef.current.setAttribute('x2', String(px));
+            proxyLineRef.current.setAttribute('y2', String(py));
+            proxyLineRef.current.setAttribute('stroke', col);
+            proxyLineRef.current.setAttribute('stroke-width', lw);
+          }
+          if (nextSc && proxyFibRefs.current[0]) {
+            const nxtEl = proxyFibRefs.current[0];
+            showEl(nxtEl);
+            nxtEl.setAttribute('x1', String(px));
+            nxtEl.setAttribute('y1', String(py));
+            nxtEl.setAttribute('x2', String(nextSc.x));
+            nxtEl.setAttribute('y2', String(nextSc.y));
+            nxtEl.setAttribute('stroke', col);
+            nxtEl.setAttribute('stroke-width', lw);
+          }
+          setHandle(0, px, py);
           return;
         }
 
@@ -1168,17 +1220,24 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
                 currentCandleTime: currentCandle ? toUnixSec(currentCandle.time) : null,
               });
 
+              const entryStartX =
+                sim.entered && sim.entryTime != null
+                  ? Math.max(startX, Math.min(endX, getCoords(sim.entryTime, d.entry)?.x ?? startX))
+                  : startX;
               const trackEndX =
                 sim.entered && sim.trackTime != null
-                  ? Math.max(startX, Math.min(endX, getCoords(sim.trackTime, sim.trackPrice)?.x ?? startX))
+                  ? Math.max(entryStartX, Math.min(endX, getCoords(sim.trackTime, sim.trackPrice)?.x ?? entryStartX))
                   : startX;
               const trackEndY =
                 sim.entered
                   ? (mainSeriesRef.current?.priceToCoordinate(sim.trackPrice) ?? entryY)
                   : entryY;
 
+              const reachedW = sim.entered ? Math.max(2, trackEndX - entryStartX) : 0;
               const traversedW = sim.entered ? Math.max(0, trackEndX - startX) : 0;
-              const remainingW = Math.max(0, boxW - traversedW);
+              const inProfitSide = sim.entered && (isLong ? Number(sim.trackPrice) >= Number(d.entry) : Number(sim.trackPrice) <= Number(d.entry));
+              const clampedTpTrackY = isLong ? Math.max(tpY, Math.min(entryY, trackEndY)) : Math.min(tpY, Math.max(entryY, trackEndY));
+              const clampedSlTrackY = isLong ? Math.min(slY, Math.max(entryY, trackEndY)) : Math.max(slY, Math.min(entryY, trackEndY));
               const topY = isLong ? tpY : slY;
               const botY = isLong ? slY : tpY;
               const targetTopY = isLong ? tpY : entryY;
@@ -1191,6 +1250,10 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
               const slCol = d.slColor || '#f23645';
               const tpOp = d.tpOpacity ?? 0.2;
               const slOp = d.slOpacity ?? 0.2;
+              const baseTpOp = Math.max(0.10, Math.min(0.22, tpOp * 0.85));
+              const baseSlOp = Math.max(0.10, Math.min(0.22, slOp * 0.85));
+              const reachedTpOp = Math.min(0.75, Math.max(0.42, tpOp + 0.28));
+              const reachedSlOp = Math.min(0.75, Math.max(0.42, slOp + 0.28));
               const txtCol = d.textColor || '#ffffff';
               const txtOp = d.textOpacity ?? 1;
               const fSize = d.fontSize || 11;
@@ -1214,17 +1277,31 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
               return (
                 <g key={d.id} data-drawing-id={d.id} className="pointer-events-auto cursor-pointer" onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}>
                   <rect x={startX} y={Math.min(tpY, slY)} width={boxW} height={Math.abs(slY - tpY)} fill="transparent" cursor="move" {...makeDragProps(d, 'body')} />
-                  {traversedW > 0 && (
-                    <rect x={startX} y={targetTopY} width={traversedW} height={targetH} fill={tpCol} fillOpacity={Math.min(0.85, tpOp + 0.35)} stroke={tpCol} strokeWidth={lineW} strokeDasharray="4,4" cursor="move" {...makeDragProps(d, 'body')} />
+                  {/* Unreached base Target & Stop zones (lighter opacity) */}
+                  <rect x={startX} y={targetTopY} width={boxW} height={targetH} fill={tpCol} fillOpacity={baseTpOp} stroke={tpCol} strokeWidth={Math.max(1, lineW)} cursor="move" {...makeDragProps(d, 'body')} />
+                  <rect x={startX} y={stopTopY} width={boxW} height={stopH} fill={slCol} fillOpacity={baseSlOp} stroke={slCol} strokeWidth={Math.max(1, lineW)} cursor="move" {...makeDragProps(d, 'body')} />
+                  {/* Distinct richer fill ONLY across the exact price zone reached by candles */}
+                  {sim.entered && reachedW > 0 && inProfitSide && Math.abs(clampedTpTrackY - entryY) >= 1 && (
+                    <rect
+                      x={entryStartX}
+                      y={Math.min(entryY, clampedTpTrackY)}
+                      width={reachedW}
+                      height={Math.max(2, Math.abs(clampedTpTrackY - entryY))}
+                      fill={tpCol}
+                      fillOpacity={reachedTpOp}
+                      pointerEvents="none"
+                    />
                   )}
-                  {remainingW > 0 && (
-                    <rect x={startX + traversedW} y={targetTopY} width={remainingW} height={targetH} fill={tpCol} fillOpacity={tpOp} stroke={tpCol} strokeWidth={Math.max(1, lineW)} cursor="move" {...makeDragProps(d, 'body')} />
-                  )}
-                  {traversedW > 0 && (
-                    <rect x={startX} y={stopTopY} width={traversedW} height={stopH} fill={slCol} fillOpacity={Math.min(0.85, slOp + 0.35)} stroke={slCol} strokeWidth={lineW} strokeDasharray="4,4" cursor="move" {...makeDragProps(d, 'body')} />
-                  )}
-                  {remainingW > 0 && (
-                    <rect x={startX + traversedW} y={stopTopY} width={remainingW} height={stopH} fill={slCol} fillOpacity={slOp} stroke={slCol} strokeWidth={Math.max(1, lineW)} cursor="move" {...makeDragProps(d, 'body')} />
+                  {sim.entered && reachedW > 0 && !inProfitSide && Math.abs(clampedSlTrackY - entryY) >= 1 && (
+                    <rect
+                      x={entryStartX}
+                      y={Math.min(entryY, clampedSlTrackY)}
+                      width={reachedW}
+                      height={Math.max(2, Math.abs(clampedSlTrackY - entryY))}
+                      fill={slCol}
+                      fillOpacity={reachedSlOp}
+                      pointerEvents="none"
+                    />
                   )}
 
                   {/* Entry separator */}
@@ -1233,11 +1310,8 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
                   {/* Realistic live price tracking line: ONLY visible after candle touches Entry */}
                   {sim.entered && (
                     <>
-                      <line x1={startX} y1={entryY} x2={trackEndX} y2={trackEndY} stroke="#94a3b8" strokeWidth={1.5} strokeDasharray="5,4" />
+                      <line x1={entryStartX} y1={entryY} x2={trackEndX} y2={trackEndY} stroke="#94a3b8" strokeWidth={1.5} strokeDasharray="5,4" />
                       <circle cx={trackEndX} cy={trackEndY} r={3.5} fill={sim.hitOutcome === 'tp' ? '#10b981' : sim.hitOutcome === 'sl' ? '#ef4444' : '#94a3b8'} />
-                      {traversedW > 2 && (
-                        <line x1={trackEndX} y1={topY} x2={trackEndX} y2={botY} stroke="#facc15" strokeWidth={1.5} strokeDasharray="3,3" />
-                      )}
                     </>
                   )}
 
@@ -1282,8 +1356,9 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
             const p1Adv = getCoords(d.time, d.price);
             const p2Adv = d.time2 != null && d.price2 != null ? getCoords(d.time2, d.price2) : null;
             const resizeCursorAdv = getStretchCursor(p1Adv, p2Adv);
+            const needsCoordFn = d.type === 'anchored_vwap' || Boolean(MULTI_POINT_PATTERNS[d.type]);
             const advNode = renderAdvancedDrawing({
-              d: d.type === 'anchored_vwap' ? { ...d, _coordFn: (t, pr) => getCoords(t, pr) } : d,
+              d: needsCoordFn ? { ...d, _coordFn: (t, pr) => getCoords(t, pr) } : d,
               p1: p1Adv,
               p2: p2Adv,
               candles: visibleCandles,
@@ -1292,19 +1367,35 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
               dragHandlers: makeDragProps(d, 'body'),
             });
             if (advNode) {
+              const isMultiPts = Boolean(MULTI_POINT_PATTERNS[d.type]) && Array.isArray(d.points) && d.points.length >= 2;
               return (
                 <g key={d.id} data-drawing-id={d.id}>
                   {advNode}
-                  {isSelected && p1Adv && (
+                  {isSelected && isMultiPts ? (
+                    d.points.map((rawPt, ptIdx) => {
+                      const sc = getCoords(rawPt.time, rawPt.price);
+                      if (!sc) return null;
+                      return (
+                        <g key={ptIdx}>
+                          <circle cx={sc.x} cy={sc.y} r={16} fill="transparent" cursor="move" {...makeDragProps(d, `pt_${ptIdx}`)} />
+                          <circle cx={sc.x} cy={sc.y} r={5.5} fill="#ffffff" stroke="#2962ff" strokeWidth={2} pointerEvents="none" />
+                        </g>
+                      );
+                    })
+                  ) : (
                     <>
-                      <circle cx={p1Adv.x} cy={p1Adv.y} r={16} fill="transparent" cursor={resizeCursorAdv} {...makeDragProps(d, 'p1')} />
-                      <circle cx={p1Adv.x} cy={p1Adv.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} pointerEvents="none" />
-                    </>
-                  )}
-                  {isSelected && p2Adv && (
-                    <>
-                      <circle cx={p2Adv.x} cy={p2Adv.y} r={16} fill="transparent" cursor={resizeCursorAdv} {...makeDragProps(d, 'p2')} />
-                      <circle cx={p2Adv.x} cy={p2Adv.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} pointerEvents="none" />
+                      {isSelected && p1Adv && (
+                        <>
+                          <circle cx={p1Adv.x} cy={p1Adv.y} r={16} fill="transparent" cursor={resizeCursorAdv} {...makeDragProps(d, 'p1')} />
+                          <circle cx={p1Adv.x} cy={p1Adv.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} pointerEvents="none" />
+                        </>
+                      )}
+                      {isSelected && p2Adv && (
+                        <>
+                          <circle cx={p2Adv.x} cy={p2Adv.y} r={16} fill="transparent" cursor={resizeCursorAdv} {...makeDragProps(d, 'p2')} />
+                          <circle cx={p2Adv.x} cy={p2Adv.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} pointerEvents="none" />
+                        </>
+                      )}
                     </>
                   )}
                 </g>

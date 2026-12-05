@@ -77,7 +77,7 @@ import TradingViewDrawingToolbar from '../../components/chart/TradingViewDrawing
 import TradingViewContextMenu, { ChartTableViewModal, ChartObjectTreeModal } from '../../components/chart/TradingViewContextMenu.jsx';
 import TradingViewSettingsModal from '../../components/chart/TradingViewSettingsModal.jsx';
 import { DEFAULT_TV_SETTINGS } from '../../components/chart/tradingViewConstants.js';
-import { ADVANCED_1PT_TOOLS, ADVANCED_LINE_TYPES } from '../../components/chart/SharedAdvancedDrawings.jsx';
+import { ADVANCED_1PT_TOOLS, ADVANCED_LINE_TYPES, MULTI_POINT_PATTERNS } from '../../components/chart/SharedAdvancedDrawings.jsx';
 import BacktestDrawingsSvg from '../../components/chart/BacktestDrawingsSvg.jsx';
 
 const INITIAL_CAPITAL = 10000;
@@ -615,6 +615,14 @@ export default function Backtesting() {
   const dragStateRef = useRef(null);
   const commitDragRef = useRef(null);
   const beginDragRef = useRef(null);
+  const multiPointRef = useRef(null);
+  const multiPointCleanupRef = useRef(null);
+  useEffect(() => {
+    return () => {
+      multiPointCleanupRef.current?.();
+      multiPointCleanupRef.current = null;
+    };
+  }, []);
   useEffect(() => {
     dragStateRef.current = dragState;
   }, [dragState]);
@@ -2178,9 +2186,42 @@ export default function Backtesting() {
 
   const lastFinishPlacementTimeRef = useRef(0);
 
-  // Direct interactive SVG placement: supports BOTH click-drag-release AND click-move-click without panning chart
+  const finishMultiPointPlacement = useCallback((cancelIfShort = false) => {
+    const mp = multiPointRef.current;
+    multiPointCleanupRef.current?.();
+    multiPointCleanupRef.current = null;
+    if (!mp) return;
+    multiPointRef.current = null;
+    setDrawings((prev) => {
+      if (cancelIfShort && mp.lockedCount < 2) {
+        return prev.filter((item) => item.id !== mp.drawingId);
+      }
+      return prev.map((item) => {
+        if (item.id !== mp.drawingId || !Array.isArray(item.points)) return item;
+        const trimmed = item.points.slice(0, Math.min(mp.maxPoints, mp.lockedCount));
+        const lastPt = trimmed[trimmed.length - 1] || trimmed[0];
+        return {
+          ...item,
+          points: trimmed,
+          time2: lastPt?.time ?? item.time2,
+          price2: lastPt?.price ?? item.price2,
+        };
+      });
+    });
+    setPendingPoints([]);
+    lastFinishPlacementTimeRef.current = performance.now();
+    if (!keepDrawingRef.current) {
+      activeDrawingToolRef.current = 'none';
+      setActiveDrawingTool('none');
+    }
+  }, []);
+
+  // Direct interactive SVG placement: supports BOTH click-drag-release, click-move-click, AND multi-point step-by-step patterns
   const handleOverlayPointerDown = useCallback((e) => {
-    if (e.button === 2) return; // Right-click is strictly for TradingViewContextMenu
+    if (e.button === 2) {
+      if (multiPointRef.current) finishMultiPointPlacement(true);
+      return; // Right-click is strictly for TradingViewContextMenu
+    }
     const activeTool = activeDrawingToolRef.current;
     if (!activeTool || activeTool === 'none') return;
     if (dragStateRef.current?.fromPlacement) {
@@ -2195,7 +2236,7 @@ export default function Backtesting() {
       }
       return;
     }
-    if (performance.now() - lastFinishPlacementTimeRef.current < 80) return;
+    if (!multiPointRef.current && performance.now() - lastFinishPlacementTimeRef.current < 80) return;
     e.stopPropagation();
     if (e.cancelable) e.preventDefault();
     if (lockStateRef.current.drawings) {
@@ -2213,6 +2254,102 @@ export default function Backtesting() {
     const id = Date.now().toString(36);
     const dp = getDecimals(clickedPrice);
     const roundedPrice = Number(Number(clickedPrice).toFixed(dp));
+
+    // Continue active step-by-step Elliott Wave / Harmonic multi-point placement
+    if (multiPointRef.current) {
+      const mp = multiPointRef.current;
+      const nextPt = { time: clickedTime, price: roundedPrice };
+      const nextLocked = mp.lockedCount + 1;
+      const reachedEnd = nextLocked >= mp.maxPoints;
+      setDrawings((prev) =>
+        prev.map((item) => {
+          if (item.id !== mp.drawingId) return item;
+          const pts = Array.isArray(item.points) ? [...item.points] : [{ time: item.time, price: item.price }];
+          pts[mp.lockedCount] = nextPt;
+          if (!reachedEnd) pts[nextLocked] = nextPt;
+          return {
+            ...item,
+            points: reachedEnd ? pts.slice(0, mp.maxPoints) : pts,
+            time2: nextPt.time,
+            price2: nextPt.price,
+          };
+        })
+      );
+      mp.lockedCount = nextLocked;
+      if (reachedEnd) {
+        finishMultiPointPlacement(false);
+      } else {
+        setPendingPoints((prev) => [...prev.slice(0, nextLocked - 1), nextPt]);
+      }
+      return;
+    }
+
+    // Start new step-by-step Elliott / XABCD pattern placement (vertex 1 + live cursor vertex 2)
+    const multiCfg = MULTI_POINT_PATTERNS[activeTool];
+    if (multiCfg) {
+      const cfg = draftToolConfigRef.current || {};
+      const pt0 = { time: clickedTime, price: roundedPrice };
+      const newDrawing = {
+        ...cfg,
+        id,
+        symbol: selectedPair.symbol,
+        type: activeTool,
+        time: clickedTime,
+        price: roundedPrice,
+        time2: clickedTime,
+        price2: roundedPrice,
+        points: [pt0, pt0],
+        color: cfg.useCustomColor ? cfg.color : (multiCfg.isElliott ? '#60a5fa' : '#3b82f6'),
+        lineWidth: cfg.lineWidth || 2,
+        lineStyle: cfg.lineStyle || 'solid',
+        fillOpacity: multiCfg.isElliott ? 0 : (cfg.fillOpacity ?? 0.14),
+      };
+      setDrawings((prev) => [...prev, newDrawing]);
+      setSelectedDrawingId(id);
+      setPendingPoints([pt0]);
+      multiPointRef.current = { drawingId: id, lockedCount: 1, maxPoints: multiCfg.maxPoints, type: activeTool };
+
+      let rafPending = null;
+      const onMove = (ev) => {
+        if (!multiPointRef.current || !chartContainerRef.current) return;
+        const cx = ev.clientX;
+        const cy = ev.clientY;
+        if (rafPending) cancelAnimationFrame(rafPending);
+        rafPending = requestAnimationFrame(() => {
+          rafPending = null;
+          const curMp = multiPointRef.current;
+          if (!curMp || !chartContainerRef.current) return;
+          const r = chartContainerRef.current.getBoundingClientRect();
+          const mPt = getPointFromCoords(cx - r.left, Math.max(0, Math.min(r.height, cy - r.top)));
+          if (!mPt || mPt.price == null || mPt.time == null) return;
+          const snP = Number(Number(snapBacktestPrice(mPt.price, mPt.time)).toFixed(getDecimals(mPt.price)));
+          const previewPt = { time: mPt.time, price: snP };
+          setDrawings((prev) =>
+            prev.map((item) => {
+              if (item.id !== curMp.drawingId) return item;
+              const pts = Array.isArray(item.points) ? [...item.points] : [pt0];
+              pts[curMp.lockedCount] = previewPt;
+              return { ...item, points: pts, time2: previewPt.time, price2: previewPt.price };
+            })
+          );
+        });
+      };
+      const onKey = (ev) => {
+        if (ev.key === 'Escape') {
+          finishMultiPointPlacement(true);
+        } else if (ev.key === 'Enter') {
+          finishMultiPointPlacement(false);
+        }
+      };
+      window.addEventListener('pointermove', onMove, { passive: true });
+      window.addEventListener('keydown', onKey);
+      multiPointCleanupRef.current = () => {
+        if (rafPending) cancelAnimationFrame(rafPending);
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('keydown', onKey);
+      };
+      return;
+    }
 
     if (['brush', 'highlighter', 'path', 'polyline'].includes(activeTool)) {
       setIsBrushing(true);
@@ -2352,7 +2489,7 @@ export default function Backtesting() {
     dragStateRef.current = nextDrag;
     setDragState(nextDrag);
     beginDragRef.current?.(nextDrag);
-  }, [getPointFromCoords, snapBacktestPrice, selectedPair.symbol, selectedPair.base, currentCandle, getBarIntervalSec]);
+  }, [getPointFromCoords, snapBacktestPrice, selectedPair.symbol, selectedPair.base, currentCandle, getBarIntervalSec, finishMultiPointPlacement]);
 
   const handleOverlayPointerMove = useCallback((e) => {
     if (!chartContainerRef.current) return;
@@ -2399,6 +2536,12 @@ export default function Backtesting() {
     e.stopPropagation();
     if (e.cancelable) e.preventDefault();
 
+    // If multi-point Elliott / Harmonic placement is in progress, clicking places the next vertex!
+    if (multiPointRef.current) {
+      handleOverlayPointerDown(e);
+      return;
+    }
+
     // If a 2-click placement is still active, this click on the shape/handle finishes placement cleanly!
     if (dragStateRef.current?.fromPlacement) {
       commitDragRef.current?.(e.clientX, e.clientY);
@@ -2436,7 +2579,7 @@ export default function Backtesting() {
     dragStateRef.current = nextDrag;
     setDragState(nextDrag);
     beginDragRef.current?.(nextDrag);
-  }, [lockState.drawings, cursorMode, selectedDrawingId]);
+  }, [lockState.drawings, cursorMode, selectedDrawingId, handleOverlayPointerDown]);
 
   // Unified Pointer-Event drag props (avoids duplicate pointerdown+mousedown+touchstart overhead)
   const makeDragProps = useCallback((drawing, handle) => ({
@@ -2615,6 +2758,7 @@ export default function Backtesting() {
             if (c === 'eraser') toast('Mode Gomme : cliquez sur un dessin pour le supprimer', { icon: '🧹' });
           }}
           onSelectTool={(toolId, label) => {
+            if (multiPointRef.current) finishMultiPointPlacement(true);
             if (toolId === 'none') {
               setActiveDrawingTool('none');
               setPendingPoints([]);
@@ -2886,7 +3030,9 @@ export default function Backtesting() {
                 <PenTool className="h-4 w-4 animate-pulse" />
                 <span>
                   Outil actif : <strong className="text-white uppercase">{activeToolMeta?.nameFr || activeDrawingTool}</strong>.
-                  {pendingPoints.length === 0
+                  {MULTI_POINT_PATTERNS[activeDrawingTool]
+                    ? ` Point ${Math.min(pendingPoints.length + 1, MULTI_POINT_PATTERNS[activeDrawingTool].maxPoints)} / ${MULTI_POINT_PATTERNS[activeDrawingTool].maxPoints} — Cliquez pour placer chaque sommet (Échap pour terminer).`
+                    : pendingPoints.length === 0
                     ? ' Cliquez sur le graphique pour positionner le 1er point.'
                     : ' Cliquez sur le graphique pour poser le 2ème point et finaliser le tracé.'}
                 </span>

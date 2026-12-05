@@ -4,6 +4,7 @@ import {
   computeLineTextCutout,
   getStretchCursor,
 } from '../drawingTextLayout.jsx';
+import { MULTI_POINT_PATTERNS, isMultiPointPatternTool } from '../../components/chart/SharedAdvancedDrawings.jsx';
 import { generateRealisticCandles } from '../candleSanitizer.js';
 
 describe('simulatePositionExecution', () => {
@@ -164,5 +165,18 @@ describe('generateRealisticCandles', () => {
         expect(c.time).toBeGreaterThan(candles[i - 1].time);
       }
     }
+  });
+});
+
+describe('MULTI_POINT_PATTERNS (Elliott & Harmonics)', () => {
+  it('defines step-by-step vertex counts >= 4 for Elliott waves and XABCD', () => {
+    expect(isMultiPointPatternTool('elliott_correction')).toBe(true);
+    expect(MULTI_POINT_PATTERNS.elliott_correction.maxPoints).toBe(4);
+    expect(MULTI_POINT_PATTERNS.elliott_correction.labels).toEqual(['', '(A)', '(B)', '(C)']);
+    expect(MULTI_POINT_PATTERNS.elliott_impulse.maxPoints).toBe(6);
+    expect(MULTI_POINT_PATTERNS.elliott_impulse.labels).toEqual(['', '(1)', '(2)', '(3)', '(4)', '(5)']);
+    expect(MULTI_POINT_PATTERNS.xabcd.maxPoints).toBe(5);
+    expect(MULTI_POINT_PATTERNS.xabcd.labels).toEqual(['X', 'A', 'B', 'C', 'D']);
+    expect(isMultiPointPatternTool('trendline')).toBe(false);
   });
 });
