@@ -2,33 +2,40 @@ import { BaseProvider } from './BaseProvider.js';
 import logger from '../../config/logger.js';
 
 /**
- * Google Gemini multimodal provider — tuned for LOW LATENCY and RESILIENCE.
+ * Google Gemini multimodal provider — latest generation (3.5 Flash-Lite, 3.6 Flash, 3.8 Flash & Gemini 4).
  *
- * Measured behaviour (see benchmark): the newest "preview-class" models
- * (e.g. gemini-3.8-flash) regularly answer 503 "high demand", 429 quota, or take
- * 40s. So instead of retrying the SAME failing model several times (which blew
- * past the browser timeout), we:
- *   - try each model in a reliability-ordered chain, moving on IMMEDIATELY on
- *     503 / 429 / 404 / timeout (no same-model retries);
- *   - cap every attempt (ATTEMPT_TIMEOUT_MS) and the whole call (TOTAL_BUDGET_MS)
- *     so one AI call can never exceed the client's timeout;
- *   - disable "thinking" by default (thinkingBudget: 0) which cuts latency from
- *     seconds to ~1s on flash models. Override with GEMINI_THINKING_BUDGET.
+ * Uses `gemini-3.8-flash` as the default primary model and respects the admin-selected
+ * model directly without routing to deprecated 2.x/legacy models.
+ * Automatically fails over on 404/429/503/timeout within TOTAL_BUDGET_MS.
  */
 
-// Ordered by measured reliability/latency:
-// gemini-3.5-flash: ~4s, supporte vision + JSON, ultra stable.
-// gemini-flash-lite-latest: ~4-5s, rapide et disponible.
-// gemini-3.1-flash-lite: ~7s, excellent fallback.
-// gemini-3.8-flash: modèle avancé mais plus lourd (10-30s).
-// gemini-flash-latest: fallback de sécurité.
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
+
+export const RECENT_GEMINI_MODELS = [
+  'gemini-3.8-flash',
+  'gemini-4-hydrogen',
+  'gemini-4-neon',
+  'gemini-4-carbon',
+  'gemini-3.6-flash',
+  'gemini-3.5-flash-lite',
+];
+
+const DEPRECATED_GEMINI_RE = /^gemini-(?:1\.|2\.|flash-latest|flash-lite-latest|pro-latest)/i;
+
+export const normalizeGeminiModel = (model) => {
+  const clean = String(model || '').trim();
+  if (!clean || DEPRECATED_GEMINI_RE.test(clean)) return DEFAULT_GEMINI_MODEL;
+  return clean;
+};
+
+// Ordered fallback chain of recent supported Google Gemini API models
 const FALLBACK_CHAIN = [
-  'gemini-2.5-flash',
-  'gemini-2.0-flash',
-  'gemini-2.5-flash-lite',
-  'gemini-flash-latest',
-  'gemini-2.5-pro',
-  'gemini-pro-latest',
+  'gemini-3.8-flash',
+  'gemini-3.5-flash-lite',
+  'gemini-3.6-flash',
+  'gemini-4-hydrogen',
+  'gemini-4-neon',
+  'gemini-4-carbon',
 ];
 
 const ATTEMPT_TIMEOUT_MS = 20000; // 20s per model attempt
@@ -48,7 +55,7 @@ export class GeminiProvider extends BaseProvider {
     super(config);
     this.name = 'gemini';
     this.apiKey = config?.apiKey;
-    this.model = config?.model || FALLBACK_CHAIN[0];
+    this.model = normalizeGeminiModel(config?.model);
   }
 
   isConfigured() {
@@ -80,15 +87,14 @@ export class GeminiProvider extends BaseProvider {
    * generateContent with a model chain, per-attempt timeout and a global budget.
    */
   async executeGenerate(body) {
-    const primary = this.model && !/^gemini-(4|3\.8)-/i.test(this.model) ? this.model : null;
+    const primary = normalizeGeminiModel(this.model);
     const chain = [...new Set([primary, ...FALLBACK_CHAIN].filter(Boolean))];
     const startedAt = Date.now();
     let lastError = null;
 
     const baseConfig = body.generationConfig || {};
     const budgetVal = thinkingBudget();
-    // Only attach thinkingConfig if explicitly configured to a number; otherwise omit it
-    // because models like gemini-flash-lite-latest reject thinkingConfig with 400 INVALID_ARGUMENT.
+    // Attach thinkingConfig if configured; if a model rejects thinking parameters, retry without it.
     const bodyWithConfig = budgetVal !== null
       ? { ...body, generationConfig: { ...baseConfig, thinkingConfig: { thinkingBudget: budgetVal } } }
       : body;

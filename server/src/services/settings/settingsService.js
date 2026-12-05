@@ -80,10 +80,16 @@ const DEF_BY_KEY = new Map(SETTING_DEFS.map((d) => [d.key, d]));
  * written onto `config`. Settings persist as strings, but consumers read typed
  * values (e.g. a boolean flag) — without this, the string "false" is truthy.
  */
+const DEPRECATED_GEMINI_RE = /^gemini-(?:1\.|2\.|flash-latest|flash-lite-latest|pro-latest)/i;
+
 const coerce = (def, value) => {
   if (!def || value == null) return value;
   if (def.type === 'boolean') return value === true || value === 'true';
   if (def.type === 'number') return Number(value);
+  if (def.key === 'ai.gemini.model') {
+    const clean = String(value).trim();
+    return !clean || DEPRECATED_GEMINI_RE.test(clean) ? 'gemini-3.8-flash' : clean;
+  }
   return value;
 };
 

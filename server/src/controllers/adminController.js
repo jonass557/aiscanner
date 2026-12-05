@@ -8,6 +8,7 @@ import { PLANS } from '../config/plans.js';
 import { logAdmin } from '../services/logService.js';
 import config from '../config/index.js';
 import * as settingsService from '../services/settings/settingsService.js';
+import { normalizeGeminiModel } from '../services/ai/GeminiProvider.js';
 
 /**
  * GET /admin/stats
@@ -465,9 +466,9 @@ export const testProvider = asyncHandler(async (req, res) => {
       message = ok ? 'Connexion réussie ! Clé Anthropic acceptée.' : 'Échec d’authentification (clé invalide).';
     } else if (provider === 'gemini') {
       const t0 = Date.now();
-      const selectedModel = String(req.body.model || settingsService.getValue('ai.gemini.model') || 'gemini-3.8-flash').trim();
-      const isAliasModel = /^gemini-(4|3\.8)-/i.test(selectedModel);
-      const effectiveTestModel = isAliasModel ? 'gemini-2.5-flash' : selectedModel;
+      const selectedModel = normalizeGeminiModel(
+        req.body.model || settingsService.getValue('ai.gemini.model') || 'gemini-3.8-flash'
+      );
 
       // Step 1: validate API key against /v1beta/models
       const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models', {
@@ -480,8 +481,9 @@ export const testProvider = asyncHandler(async (req, res) => {
         ok = false;
         message = `Échec Gemini (HTTP ${r.status}) : ${detail}`;
       } else {
-        // Step 2: test real generateContent call on target/effective model
-        const testEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/${effectiveTestModel}:generateContent`;
+        const modelsPayload = await r.json().catch(() => ({}));
+        // Step 2: test real generateContent call directly on the selected model (never fallback to deprecated 2.5)
+        const testEndpoint = `https://generativelanguage.googleapis.com/v1beta/models/${selectedModel}:generateContent`;
         const genRes = await fetch(testEndpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
@@ -489,19 +491,32 @@ export const testProvider = asyncHandler(async (req, res) => {
             contents: [{ role: 'user', parts: [{ text: 'Reply with OK' }] }],
             generationConfig: { maxOutputTokens: 4, temperature: 0 },
           }),
-          signal: AbortSignal.timeout(12000),
+          signal: AbortSignal.timeout(15000),
         });
         const latency = Date.now() - t0;
         if (genRes.ok) {
           ok = true;
-          message = isAliasModel
-            ? `Connexion réussie (${latency}ms) ! Clé valide · Modèle sélectionné : ${selectedModel} (routé via ${effectiveTestModel} sur l’API Google).`
-            : `Connexion réussie (${latency}ms) ! Clé Gemini valide et modèle ${selectedModel} opérationnel.`;
+          // Persist tested model & key immediately across the whole platform
+          if (req.body.persistOnSuccess !== false) {
+            const updates = [{ key: 'ai.gemini.model', value: selectedModel }];
+            if (typeof req.body.apiKey === 'string' && req.body.apiKey.trim()) {
+              updates.push({ key: 'ai.gemini.apiKey', value: req.body.apiKey.trim() });
+            }
+            await settingsService.setMany(updates, req.user._id);
+          }
+          message = `Connexion réussie (${latency}ms) ! Clé Gemini valide · Modèle ${selectedModel} opérationnel et activé sur toute la plateforme.`;
         } else {
           const genErr = await genRes.json().catch(() => ({}));
           const detail = genErr?.error?.message || `HTTP ${genRes.status}`;
+          const recentAvailable = (modelsPayload?.models || [])
+            .map((m) => String(m.name || '').replace(/^models\//, ''))
+            .filter((name) => /^gemini-(4|3\.)/i.test(name))
+            .slice(0, 6);
+          const hint = recentAvailable.length
+            ? ` Modèles récents disponibles sur votre clé : ${recentAvailable.join(', ')}.`
+            : '';
           ok = false;
-          message = `Clé reconnue mais échec sur le modèle ${effectiveTestModel} (HTTP ${genRes.status}) : ${detail}`;
+          message = `Clé reconnue mais échec sur le modèle ${selectedModel} (HTTP ${genRes.status}) : ${detail}${hint}`;
         }
       }
     } else {
@@ -512,5 +527,13 @@ export const testProvider = asyncHandler(async (req, res) => {
     message = `Échec de connexion : ${err.message}`;
   }
 
-  return sendSuccess(res, { data: { ok, message } });
+  return sendSuccess(res, {
+    data: {
+      ok,
+      message,
+      model: provider === 'gemini'
+        ? normalizeGeminiModel(req.body.model || settingsService.getValue('ai.gemini.model'))
+        : undefined,
+    },
+  });
 });

@@ -18,18 +18,21 @@ import { useTheme } from '../../context/ThemeContext.jsx';
  * - Les paramètres globaux sans interruption de service
  */
 
+const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash';
+
 const GEMINI_MODELS = [
-  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Recommandé — Analyse Rapide & Vision)', badge: 'Flash 3.8' },
+  { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Par défaut — Analyse Rapide & Vision)', badge: 'Par défaut' },
   { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogène (Nouvelle Génération — Ultra Rapide)', badge: 'Gen 4' },
   { id: 'gemini-4-neon', label: 'Gemini 4 Neon (Haute Performance Multimodale)', badge: 'Gen 4' },
   { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon (Raisonnement Institutionnel Profond)', badge: 'Gen 4 Pro' },
-  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Rapide, Vision & JSON Natif Google)', badge: 'Stable' },
-  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (Raisonnement Institutionnel Avancé)', badge: 'Plus Puissant' },
-  { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash-Lite (Ultra Rapide & Haute Disponibilité)', badge: 'Ultra Rapide' },
-  { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash (Stable Production & Vision)', badge: 'Stable' },
-  { id: 'gemini-flash-latest', label: 'Gemini Flash Latest (Dernière version Flash)', badge: 'Auto' },
-  { id: 'gemini-pro-latest', label: 'Gemini Pro Latest (Dernière version Pro)', badge: 'Pro Auto' },
+  { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash (Rapide, Vision & JSON)', badge: 'Flash 3.6' },
+  { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (Ultra Rapide & Haute Disponibilité)', badge: 'Flash-Lite' },
 ];
+
+const normalizeGeminiModel = (model) => {
+  const m = String(model || '').trim();
+  return GEMINI_MODELS.some((item) => item.id === m) ? m : DEFAULT_GEMINI_MODEL;
+};
 
 const FIELD_META = {
   'ai.provider': { label: 'Fournisseur de raisonnement actif', hint: 'gemini | openai | claude | nvidia' },
@@ -105,13 +108,17 @@ export default function AdminAIConfig() {
 
   const load = async () => {
     const [{ data: cfg }, { data: st }] = await Promise.all([adminApi.aiConfig(), adminApi.settings()]);
-    setAiConfig(cfg.data);
     const grouped = st.data.settings;
     setGroups(grouped);
     const seed = {};
     Object.values(grouped).flat().forEach((f) => {
       seed[f.key] = f.secret ? '' : f.value ?? '';
     });
+    seed['ai.gemini.model'] = normalizeGeminiModel(seed['ai.gemini.model'] || cfg?.data?.providers?.gemini?.model);
+    if (cfg?.data?.providers?.gemini) {
+      cfg.data.providers.gemini.model = seed['ai.gemini.model'];
+    }
+    setAiConfig(cfg.data);
     setValues(seed);
   };
 
@@ -119,7 +126,18 @@ export default function AdminAIConfig() {
     load().finally(() => setLoading(false));
   }, []);
 
-  const onChange = (key, val) => setValues((v) => ({ ...v, [key]: val }));
+  const onChange = (key, val) => {
+    setValues((v) => ({ ...v, [key]: val }));
+    if (key === 'ai.gemini.model') {
+      const normalized = normalizeGeminiModel(val);
+      setAiConfig((prev) =>
+        prev?.providers?.gemini
+          ? { ...prev, providers: { ...prev.providers, gemini: { ...prev.providers.gemini, model: normalized } } }
+          : prev
+      );
+      setTests((t) => ({ ...t, gemini: null }));
+    }
+  };
 
   const save = async (customPayload = null) => {
     setSaving(true);
@@ -184,7 +202,8 @@ export default function AdminAIConfig() {
     try {
       const extra = {};
       if (provider === 'gemini') {
-        if (values['ai.gemini.model']) extra.model = values['ai.gemini.model'];
+        extra.model = normalizeGeminiModel(values['ai.gemini.model'] || aiConfig?.providers?.gemini?.model);
+        extra.persistOnSuccess = true;
         if (values['ai.gemini.apiKey']?.trim()) extra.apiKey = values['ai.gemini.apiKey'].trim();
       } else if (provider === 'openai' || provider === 'claude' || provider === 'nvidia') {
         const modelKey = 'ai.' + provider + '.model';
@@ -194,6 +213,13 @@ export default function AdminAIConfig() {
       }
       const { data } = await adminApi.testProvider(provider, extra);
       setTests((t) => ({ ...t, [provider]: { loading: false, ...data.data } }));
+      if (provider === 'gemini' && data?.data?.ok) {
+        await load();
+        setFlash({
+          tone: 'green',
+          text: `Modèle ${data.data.model || extra.model} testé avec succès et mis à jour sur toute la plateforme.`,
+        });
+      }
     } catch (err) {
       setTests((t) => ({
         ...t,
@@ -457,7 +483,7 @@ export default function AdminAIConfig() {
                 onClick={() => runTest('gemini')}
                 className="border-cyan-500/40 text-cyan-300 hover:bg-cyan-500/10"
               >
-                <PlugZap className="h-4 w-4" /> Tester la Clé Gemini
+                <PlugZap className="h-4 w-4" /> Tester {normalizeGeminiModel(values['ai.gemini.model'] || aiConfig?.providers?.gemini?.model)}
               </Button>
               <Button
                 variant="primary"
@@ -489,7 +515,7 @@ export default function AdminAIConfig() {
                 Sélectionner le Modèle Gemini (Dernière Génération)
               </label>
               <select
-                value={values['ai.gemini.model'] || 'gemini-3.8-flash'}
+                value={normalizeGeminiModel(values['ai.gemini.model'] || aiConfig?.providers?.gemini?.model)}
                 onChange={(e) => onChange('ai.gemini.model', e.target.value)}
                 className="w-full rounded-xl border border-slate-700 bg-slate-900/90 px-3 py-2.5 text-sm text-white focus:border-cyan-500 focus:outline-none focus:ring-1 focus:ring-cyan-500"
               >
@@ -500,7 +526,7 @@ export default function AdminAIConfig() {
                 ))}
               </select>
               <p className="mt-1 text-xs text-slate-400">
-                <strong>gemini-3.8-flash</strong> est recommandé pour des analyses graphiques instantanées sans délai.
+                <strong>gemini-3.8-flash</strong> est le modèle par défaut. Changer de modèle met immédiatement à jour la carte de test ci-dessous, puis le valide sur toute la plateforme dès que le test réussit.
               </p>
             </div>
 
@@ -547,6 +573,9 @@ export default function AdminAIConfig() {
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         {Object.entries(aiConfig.providers).map(([name, p]) => {
           const test = tests[name];
+          const liveModel = name === 'gemini'
+            ? normalizeGeminiModel(values['ai.gemini.model'] || p.model)
+            : (values[`ai.${name}.model`] || p.model || '—');
           return (
             <div key={name} className="rounded-2xl p-5 border border-slate-800 bg-slate-900/90 shadow-lg">
               <div className="flex items-center justify-between">
@@ -560,7 +589,7 @@ export default function AdminAIConfig() {
               <dl className="mt-3 space-y-1.5 text-sm">
                 <div className="flex justify-between gap-2">
                   <dt className="text-slate-400">Modèle</dt>
-                  <dd className="truncate font-mono text-xs text-cyan-300">{p.model || '—'}</dd>
+                  <dd className="truncate font-mono text-xs text-cyan-300">{liveModel}</dd>
                 </div>
                 <div className="flex justify-between">
                   <dt className="text-slate-400">Clé</dt>
@@ -746,6 +775,27 @@ export default function AdminAIConfig() {
                     >
                       <span className={`inline-block h-5 w-5 transform rounded-full bg-white transition ${on ? 'translate-x-6' : 'translate-x-1'}`} />
                     </button>
+                  </div>
+                );
+              }
+              if (f.key === 'ai.gemini.model') {
+                return (
+                  <div key={f.key} className="space-y-1.5">
+                    <label className="block text-xs font-semibold uppercase tracking-wider text-slate-300">
+                      {meta.label}
+                    </label>
+                    <select
+                      value={normalizeGeminiModel(values[f.key] || aiConfig?.providers?.gemini?.model)}
+                      onChange={(e) => onChange(f.key, e.target.value)}
+                      className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-slate-100 focus:border-cyan-500 focus:outline-none focus:ring-1 focus:ring-cyan-500 transition"
+                    >
+                      {GEMINI_MODELS.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                    {meta.hint && <p className="text-[11px] text-slate-400">{meta.hint}</p>}
                   </div>
                 );
               }

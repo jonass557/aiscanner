@@ -27,7 +27,19 @@ const createApp = () => {
   const app = express();
 
   // Security headers
-  app.use(helmet());
+  app.use(
+    helmet({
+      contentSecurityPolicy: {
+        directives: {
+          ...helmet.contentSecurityPolicy.getDefaultDirectives(),
+          'img-src': ["'self'", 'data:', 'blob:', 'https:'],
+          'media-src': ["'self'", 'data:', 'blob:', 'https:'],
+          'connect-src': ["'self'", 'https:', 'wss:', 'blob:', 'data:'],
+        },
+      },
+      crossOriginEmbedderPolicy: false,
+    })
+  );
 
   // CORS: allow configured production frontendUrl plus standard local dev origins
   const devOrigins = ['http://localhost:3000', 'http://localhost:5173', 'http://127.0.0.1:3000', 'http://127.0.0.1:5173'];

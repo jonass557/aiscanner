@@ -81,7 +81,8 @@ export default function Scanner() {
 
   const setChosenFile = useCallback((f) => {
     if (!f) return;
-    if (!ALLOWED.includes(f.type)) {
+    const isValidMime = ALLOWED.includes(f.type) || /\.(png|jpe?g|webp)$/i.test(f.name || '');
+    if (!isValidMime) {
       toast.error('Unsupported format. Use PNG, JPG, JPEG, or WEBP.');
       return;
     }
@@ -91,7 +92,18 @@ export default function Scanner() {
     }
     setFile(f);
     setResult(null);
-    setPreview(URL.createObjectURL(f));
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string' && reader.result.startsWith('data:')) {
+        setPreview(reader.result);
+      } else {
+        setPreview(URL.createObjectURL(f));
+      }
+    };
+    reader.onerror = () => {
+      setPreview(URL.createObjectURL(f));
+    };
+    reader.readAsDataURL(f);
   }, []);
 
   // Paste-from-clipboard support.
@@ -219,8 +231,12 @@ export default function Scanner() {
             </div>
           ) : (
             <div>
-              <div className="relative overflow-hidden rounded-2xl border border-gray-200 dark:border-gray-800">
-                <img src={preview} alt="Chart preview" className="max-h-[420px] w-full object-contain bg-gray-100 dark:bg-gray-900" />
+              <div className="relative overflow-hidden rounded-2xl border border-gray-200 dark:border-gray-800 bg-gray-100 dark:bg-gray-900">
+                <img
+                  src={preview}
+                  alt="Chart preview"
+                  className="min-h-[180px] max-h-[420px] w-full object-contain bg-gray-100 dark:bg-gray-900"
+                />
                 <button
                   onClick={clear}
                   className="absolute right-3 top-3 rounded-lg bg-black/60 p-1.5 text-white hover:bg-black/80"

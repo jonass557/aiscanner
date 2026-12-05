@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useEffect } from 'react';
 import toast from 'react-hot-toast';
 import { Layers, UploadCloud, X, ScanLine } from 'lucide-react';
 import Button from '../../components/ui/Button.jsx';
@@ -58,7 +58,8 @@ export default function MultiTimeframe() {
 
   const setFileFor = useCallback((tf, f) => {
     if (!f) return;
-    if (!ALLOWED.includes(f.type)) {
+    const isValidMime = ALLOWED.includes(f.type) || /\.(png|jpe?g|webp)$/i.test(f.name || '');
+    if (!isValidMime) {
       toast.error('Unsupported format. Use PNG, JPG, JPEG, or WEBP.');
       return;
     }
@@ -66,7 +67,17 @@ export default function MultiTimeframe() {
       toast.error('File too large. Max 10 MB.');
       return;
     }
-    setCharts((prev) => ({ ...prev, [tf]: { file: f, preview: URL.createObjectURL(f) } }));
+    const reader = new FileReader();
+    reader.onload = () => {
+      const url = typeof reader.result === 'string' && reader.result.startsWith('data:')
+        ? reader.result
+        : URL.createObjectURL(f);
+      setCharts((prev) => ({ ...prev, [tf]: { file: f, preview: url } }));
+    };
+    reader.onerror = () => {
+      setCharts((prev) => ({ ...prev, [tf]: { file: f, preview: URL.createObjectURL(f) } }));
+    };
+    reader.readAsDataURL(f);
   }, []);
 
   const clearAll = () => {

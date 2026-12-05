@@ -48,11 +48,21 @@ export default function TradeValidator() {
 
   const setChosenFile = useCallback((f) => {
     if (!f) return;
-    if (!ALLOWED.includes(f.type)) { toast.error('Format non supporté. PNG, JPEG, WEBP.'); return; }
+    const isValidMime = ALLOWED.includes(f.type) || /\.(png|jpe?g|webp)$/i.test(f.name || '');
+    if (!isValidMime) { toast.error('Format non supporté. PNG, JPEG, WEBP.'); return; }
     if (f.size > MAX_SIZE) { toast.error('Fichier trop volumineux. Max 10 MB.'); return; }
     setFile(f);
     setResult(null);
-    setPreview(URL.createObjectURL(f));
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string' && reader.result.startsWith('data:')) {
+        setPreview(reader.result);
+      } else {
+        setPreview(URL.createObjectURL(f));
+      }
+    };
+    reader.onerror = () => setPreview(URL.createObjectURL(f));
+    reader.readAsDataURL(f);
   }, []);
 
   const clearAll = () => { setFile(null); setPreview(null); setResult(null); };
