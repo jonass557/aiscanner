@@ -404,21 +404,18 @@ export default function Backtesting() {
   const [playbackSpeed, setPlaybackSpeed] = useState(1);
   const [loading, setLoading] = useState(true);
 
-  // Historical Backtest Period (Mois, Jour, Année)
+  // Historical Backtest Start Date (Cut Replay exact start)
   const [startDate, setStartDate] = useState(() => {
     const d = new Date();
     d.setMonth(d.getMonth() - 6);
     return d.toISOString().slice(0, 10);
   });
-  const [endDate, setEndDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [showDateRangeModal, setShowDateRangeModal] = useState(false);
   const [modalStartDate, setModalStartDate] = useState(startDate);
-  const [modalEndDate, setModalEndDate] = useState(endDate);
 
   useEffect(() => {
     setModalStartDate(startDate);
-    setModalEndDate(endDate);
-  }, [startDate, endDate]);
+  }, [startDate]);
 
   // Chart Customization State & Local Storage Persistence
   const [chartType, setChartType] = useState('candlestick');
@@ -823,27 +820,27 @@ export default function Backtesting() {
     }
   }, [selectedPair]);
 
-  // Date range application (starts immediately at start date, stops at end date)
-  const handleApplyDateRange = (sDate, eDate) => {
+  // Start-date Cut Replay application: places the cut strictly at start date so Replay runs forward to present
+  const handleApplyDateRange = (sDate) => {
+    if (!sDate) return;
     setStartDate(sDate);
-    setEndDate(eDate);
     setIsPlaying(false);
+    setCutMode(false);
     const startSec = Math.floor(new Date(`${sDate}T00:00:00Z`).getTime() / 1000);
-    const endSec = Math.floor(new Date(`${eDate}T23:59:59Z`).getTime() / 1000);
+    const nowSec = Math.floor(Date.now() / 1000);
 
-    const applyRangeData = (bars) => {
-      // Keep ALL historical candles up to endSec so prior periods stay visible on the chart!
-      const bounded = bars.filter((c) => c.time <= endSec);
-      const inRangeCount = bounded.filter((c) => c.time >= startSec).length;
-      if (inRangeCount >= 3) {
+    const applyStartCutData = (bars) => {
+      // Keep ALL historical candles up to present so prior periods stay visible and Replay advances freely
+      const bounded = bars.filter((c) => c.time <= nowSec);
+      const startIdx = bounded.findIndex((c) => c.time >= startSec);
+      const hasFutureToReplay = startIdx > 0 && bounded.length - startIdx >= 1;
+      if (hasFutureToReplay) {
         setAllCandles(bounded);
-        const startIdx = bounded.findIndex((c) => c.time >= startSec);
-        const initialReplayIdx = startIdx > 0 ? startIdx : Math.min(15, bounded.length);
-        setCutIndex(initialReplayIdx);
-        setReplayIndex(initialReplayIdx);
+        setCutIndex(startIdx);
+        setReplayIndex(startIdx);
         setShowDateRangeModal(false);
         if (mainSeriesRef.current) {
-          const visible = bounded.slice(0, initialReplayIdx);
+          const visible = bounded.slice(0, startIdx);
           if (chartType === 'line' || chartType === 'area') {
             mainSeriesRef.current.setData(visible.map((c) => ({ time: c.time, value: c.close })));
           } else {
@@ -857,17 +854,20 @@ export default function Backtesting() {
         }
         toast.success(
           isEn
-            ? `Backtest bounded: ${sDate} to ${eDate}. Prior history preserved & positioned at start date.`
-            : `Période délimitée : ${sDate} au ${eDate}. Historique précédent conservé et graphique positionné au début.`
+            ? `Cut placed on ${sDate}. Press Replay to start backtesting from this exact date.`
+            : `Cut positionné exactement au ${sDate}. Lancez le Replay pour démarrer votre analyse.`
         );
         return true;
       }
       return false;
     };
 
-    // Only reuse in-memory candles if they already include history before startSec
-    const hasPriorInMemory = allCandles.length > 0 && allCandles[0].time < startSec;
-    if (hasPriorInMemory && applyRangeData(allCandles)) return;
+    // Only reuse in-memory candles if they include history before startSec AND candles at/after startSec
+    const hasValidWindowInMemory =
+      allCandles.length > 0 &&
+      allCandles[0].time < startSec &&
+      allCandles[allCandles.length - 1].time >= startSec;
+    if (hasValidWindowInMemory && applyStartCutData(allCandles)) return;
 
     const historyStartSec = startSec - 90 * 86400; // ensure at least 90 days of prior candles for context
     marketApi
@@ -877,15 +877,15 @@ export default function Backtesting() {
         const sorted =
           raw.length > 0
             ? sanitizeCandles(raw, selectedPair.base)
-            : generateRealisticCandles(selectedPair.base, timeframe, 15000, historyStartSec, endSec);
-        if (!applyRangeData(sorted)) {
-          const continuous = generateRealisticCandles(selectedPair.base, timeframe, 15000, historyStartSec, endSec);
-          applyRangeData(continuous);
+            : generateRealisticCandles(selectedPair.base, timeframe, 15000, historyStartSec, nowSec);
+        if (!applyStartCutData(sorted)) {
+          const continuous = generateRealisticCandles(selectedPair.base, timeframe, 15000, historyStartSec, nowSec);
+          applyStartCutData(continuous);
         }
       })
       .catch(() => {
-        const continuous = generateRealisticCandles(selectedPair.base, timeframe, 15000, historyStartSec, endSec);
-        applyRangeData(continuous);
+        const continuous = generateRealisticCandles(selectedPair.base, timeframe, 15000, historyStartSec, nowSec);
+        applyStartCutData(continuous);
       });
   };
 
@@ -2480,10 +2480,10 @@ export default function Backtesting() {
             <button
               onClick={() => setShowDateRangeModal(true)}
               className="flex items-center gap-1 rounded-lg border border-gray-700 bg-gray-800/80 px-2 py-1 text-[11px] font-bold text-gray-200 hover:border-brand-500 transition"
-              title="Période historique du Backtest"
+              title={isEn ? 'Backtest start date (Cut Replay)' : 'Date de début du Backtest (Cut Replay)'}
             >
               <Calendar className="h-3 w-3 text-brand-400" />
-              <span className="font-mono">{startDate} → {endDate}</span>
+              <span className="font-mono">{isEn ? `Start: ${startDate}` : `Début : ${startDate}`}</span>
             </button>
             <div className="flex items-center gap-1 rounded-lg bg-gray-900/90 px-2 py-1 border border-gray-800 text-[11px]">
               <Wallet className="h-3 w-3 text-brand-400" />
@@ -4967,14 +4967,16 @@ export default function Backtesting() {
         )}
       </div>
 
-      {/* DATE RANGE MODAL (Mois, Jour, Année) */}
+      {/* START DATE CUT MODAL */}
       {showDateRangeModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-fadeIn">
           <div className="w-full max-w-md rounded-2xl border border-gray-800 bg-[#0d1322] p-5 shadow-2xl space-y-4">
             <div className="flex items-center justify-between border-b border-gray-800 pb-3">
               <div className="flex items-center gap-2">
                 <Calendar className="h-5 w-5 text-brand-400" />
-                <h3 className="font-bold text-sm text-white">Délimiter la Période du Backtest</h3>
+                <h3 className="font-bold text-sm text-white">
+                  {isEn ? 'Backtest Start Date (Cut Replay)' : 'Date de Début du Backtest (Cut Replay)'}
+                </h3>
               </div>
               <button onClick={() => setShowDateRangeModal(false)} className="text-gray-400 hover:text-white">
                 <X className="h-4 w-4" />
@@ -4982,76 +4984,56 @@ export default function Backtesting() {
             </div>
 
             <p className="text-xs text-gray-400 leading-relaxed">
-              Sélectionnez la période historique de début et de fin pour initialiser le backtest (Mois, Jour, Année).
+              {isEn
+                ? 'Choose the exact start date. The Cut tool will position and slice the chart right at this date so you can press Replay immediately.'
+                : 'Choisissez la date de début souhaitée. L’outil Cut se placera et coupera le graphique exactement à cette date pour lancer votre Replay.'}
             </p>
 
-            {/* Date Inputs */}
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-400 mb-1">
-                  Date de Début (depuis l'an 2000)
-                </label>
-                <input
-                  type="date"
-                  min="2000-01-01"
-                  max={new Date().toISOString().slice(0, 10)}
-                  value={modalStartDate}
-                  onChange={(e) => setModalStartDate(e.target.value)}
-                  className="w-full rounded-xl border border-gray-700 bg-gray-800 px-3 py-2 text-xs font-mono font-bold text-white focus:outline-none focus:ring-1 focus:ring-brand-500"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-400 mb-1">
-                  Date de Fin
-                </label>
-                <input
-                  type="date"
-                  min="2000-01-01"
-                  max={new Date().toISOString().slice(0, 10)}
-                  value={modalEndDate}
-                  onChange={(e) => setModalEndDate(e.target.value)}
-                  className="w-full rounded-xl border border-gray-700 bg-gray-800 px-3 py-2 text-xs font-mono font-bold text-white focus:outline-none focus:ring-1 focus:ring-brand-500"
-                />
-              </div>
+            {/* Single Start Date Input */}
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-gray-400 mb-1.5">
+                {isEn ? 'Start Date (from year 2000)' : "Date de Début (depuis l'an 2000)"}
+              </label>
+              <input
+                type="date"
+                min="2000-01-01"
+                max={new Date().toISOString().slice(0, 10)}
+                value={modalStartDate}
+                onChange={(e) => setModalStartDate(e.target.value)}
+                className="w-full rounded-xl border border-gray-700 bg-gray-800 px-3 py-2.5 text-sm font-mono font-bold text-white focus:outline-none focus:ring-1 focus:ring-brand-500"
+              />
             </div>
 
-            {/* Quick Presets */}
+            {/* Quick Start Date Presets */}
             <div className="space-y-1.5">
-              <span className="text-[10px] uppercase font-bold text-gray-500">Périodes prédéfinies :</span>
+              <span className="text-[10px] uppercase font-bold text-gray-500">
+                {isEn ? 'Quick Start Presets:' : 'Dates de début rapides :'}
+              </span>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
                 {[
-                  { label: 'Depuis 2000 (26+ Ans)', from2000: true },
-                  { label: 'Ère 2000 - 2008', customRange: ['2000-01-01', '2008-12-31'] },
-                  { label: 'Ère 2008 - 2016', customRange: ['2008-01-01', '2016-12-31'] },
-                  { label: 'Ère 2016 - 2020', customRange: ['2016-01-01', '2020-12-31'] },
-                  { label: '5 Ans (2021-2026)', days: 1825 },
-                  { label: '2 Ans (2024-2026)', days: 730 },
-                  { label: '1 An Récents', days: 365 },
-                  { label: '6 Mois Récents', days: 180 },
-                  { label: '3 Mois Récents', days: 90 },
-                  { label: 'Année 2024', year: 2024 },
-                  { label: 'Année 2025', year: 2025 },
-                  { label: 'Historique Complet (2000-Présent)', all: true },
+                  { label: 'Depuis 2000', fixedDate: '2000-01-03' },
+                  { label: '5 Ans', days: 1825 },
+                  { label: '2 Ans', days: 730 },
+                  { label: '1 An', days: 365 },
+                  { label: '6 Mois', days: 180 },
+                  { label: '3 Mois', days: 90 },
+                  { label: '1 Mois', days: 30 },
+                  { label: '1 Semaine', days: 7 },
+                  { label: 'Début 2024', fixedDate: '2024-01-02' },
+                  { label: 'Début 2025', fixedDate: '2025-01-02' },
+                  { label: 'Début 2026', fixedDate: '2026-01-02' },
+                  { label: '2020 (COVID)', fixedDate: '2020-03-01' },
                 ].map((p, idx) => (
                   <button
                     key={idx}
                     type="button"
                     onClick={() => {
-                      const now = new Date();
-                      if (p.all || p.from2000) {
-                        setModalStartDate('2000-01-01');
-                        setModalEndDate(now.toISOString().slice(0, 10));
-                      } else if (p.customRange) {
-                        setModalStartDate(p.customRange[0]);
-                        setModalEndDate(p.customRange[1]);
-                      } else if (p.year) {
-                        setModalStartDate(`${p.year}-01-01`);
-                        setModalEndDate(`${p.year}-12-31`);
+                      if (p.fixedDate) {
+                        setModalStartDate(p.fixedDate);
                       } else {
                         const past = new Date();
                         past.setDate(past.getDate() - p.days);
                         setModalStartDate(past.toISOString().slice(0, 10));
-                        setModalEndDate(now.toISOString().slice(0, 10));
                       }
                     }}
                     className="rounded-lg border border-gray-800 bg-gray-900/80 px-2 py-1.5 text-center text-[11px] font-semibold text-gray-300 hover:border-brand-500/50 hover:bg-gray-800 hover:text-white transition"
@@ -5068,13 +5050,13 @@ export default function Backtesting() {
                 onClick={() => setShowDateRangeModal(false)}
                 className="px-3 py-2 rounded-xl text-xs font-bold text-gray-400 hover:text-white hover:bg-gray-800"
               >
-                Annuler
+                {isEn ? 'Cancel' : 'Annuler'}
               </button>
               <button
-                onClick={() => handleApplyDateRange(modalStartDate, modalEndDate)}
+                onClick={() => handleApplyDateRange(modalStartDate)}
                 className="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-500 text-xs font-bold text-white shadow-lg shadow-brand-600/30 transition"
               >
-                Appliquer la période
+                {isEn ? 'Cut & Start Here' : 'Couper & Démarrer ici'}
               </button>
             </div>
           </div>
