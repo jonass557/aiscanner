@@ -195,10 +195,14 @@ class BacktestErrorBoundary extends Component {
   static getDerivedStateFromError() {
     return { hasError: true };
   }
+  componentDidCatch(err) {
+    console.error('Backtest UI boundary caught error:', err);
+  }
   render() {
     if (this.state.hasError) {
+      if (this.props.compact) return null;
       return (
-        <div className="flex flex-col items-center justify-center h-full w-full bg-[#090d16] text-slate-200 p-6 gap-3">
+        <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#090d16]/85 text-slate-200 p-6 gap-3">
           <p className="text-sm font-bold text-rose-400">Une erreur d'affichage du tracé a été interceptée.</p>
           <button
             type="button"
@@ -711,11 +715,17 @@ export default function Backtesting() {
     setLotSize(lotConfig.default);
   }, [lotConfig]);
 
+  // Visible slice of candles up to current replay index (used by overlays, HUD, and coordinate index mapping)
+  const visibleCandles = useMemo(() => {
+    if (!allCandles.length || replayIndex <= 0) return [];
+    return allCandles.slice(0, replayIndex);
+  }, [allCandles, replayIndex]);
+
   // Current replay bar price
   const currentCandle = useMemo(() => {
-    if (!allCandles.length || replayIndex <= 0) return null;
-    return allCandles[Math.min(replayIndex - 1, allCandles.length - 1)];
-  }, [allCandles, replayIndex]);
+    if (!visibleCandles.length) return null;
+    return visibleCandles[visibleCandles.length - 1];
+  }, [visibleCandles]);
 
   const currentPrice = currentCandle ? currentCandle.close : selectedPair.base;
 
@@ -2057,15 +2067,16 @@ export default function Backtesting() {
       return;
     }
 
-    if (activeTool === 'long_position' || activeTool === 'short_position') {
-      const isLong = activeTool === 'long_position';
+    if (activeTool === 'long_position' || activeTool === 'short_position' || activeTool === 'long' || activeTool === 'short') {
+      const isLong = activeTool === 'long_position' || activeTool === 'long';
+      const normalizedPosType = isLong ? 'long_position' : 'short_position';
       const slDelta = roundedPrice * 0.005;
       const tp = Number((roundedPrice + (isLong ? 1 : -1) * slDelta * 3).toFixed(dp));
       const sl = Number((roundedPrice + (isLong ? -1 : 1) * slDelta).toFixed(dp));
       const newDrawing = {
         id,
         symbol: selectedPair.symbol,
-        type: activeTool,
+        type: normalizedPosType,
         entry: roundedPrice,
         tp,
         sl,
@@ -2540,16 +2551,7 @@ export default function Backtesting() {
               }
               return;
             }
-            // Map TradingView tool IDs to Backtesting's drawing renderer + generic fallback
-            const mappedTool =
-              toolId === 'long_position'
-                ? 'long'
-                : toolId === 'short_position'
-                ? 'short'
-                : toolId === 'measure' || toolId === 'price_range' || toolId === 'date_range' || toolId === 'date_price_range'
-                ? 'ruler'
-                : toolId;
-            setActiveDrawingTool(mappedTool);
+            setActiveDrawingTool(toolId);
             setPendingPoints([]);
             toast(`Outil actif : ${label || toolId}. Cliquez sur le graphique pour tracer.`, { icon: '✏️' });
           }}
@@ -2800,6 +2802,7 @@ export default function Backtesting() {
 
           {/* Floating TradingView Drawing Properties Toolbar (appears on Fib Retracement activation OR when any drawing is selected) */}
           {(selectedDrawing || activeDrawingTool !== 'none') && (
+            <BacktestErrorBoundary compact onRecover={() => setSelectedDrawingId(null)}>
             <TradingViewDrawingToolbar
               drawing={
                 selectedDrawing
@@ -2872,6 +2875,7 @@ export default function Backtesting() {
                 setActiveDrawer('order');
               }}
             />
+            </BacktestErrorBoundary>
           )}
 
           {/* Top-Left Live Candle Inspector HUD (Full date and exact hour of creation) */}
