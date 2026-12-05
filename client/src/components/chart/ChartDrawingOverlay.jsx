@@ -2,6 +2,12 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import toast from 'react-hot-toast';
 import TradingViewDrawingToolbar, { isDrawingVisibleOnTimeframe } from './TradingViewDrawingToolbar.jsx';
 import { renderAdvancedDrawing, ADVANCED_1PT_TOOLS } from './SharedAdvancedDrawings.jsx';
+import {
+  computeLineTextCutout,
+  LineCutoutMask,
+  LineTextOverlay,
+  computeRectTextPos,
+} from '../../utils/drawingTextLayout.jsx';
 
 /**
  * Interactive SVG drawing overlay for LiveChart (supports all TradingView sidebar tools:
@@ -42,6 +48,8 @@ export default function ChartDrawingOverlay({
   const [editingTextDraft, setEditingTextDraft] = useState('');
   const [dragState, setDragState] = useState(null);
   const dragStateRef = useRef(null);
+  const [liveDrag, setLiveDrag] = useState(null);
+  const liveDragRef = useRef(null);
   const lastFinishTimeRef = useRef(0);
   const [lockedCursorTime, setLockedCursorTime] = useState(null);
   const [, setRenderTick] = useState(0);
@@ -187,65 +195,84 @@ export default function ChartDrawingOverlay({
 
   const isDragging = Boolean(dragState);
 
+  const commitDragCoords = useCallback((clientX, clientY) => {
+    const ds = dragStateRef.current;
+    if (!ds || !svgRef.current) return;
+    const xUse = clientX ?? liveDragRef.current?.clientX;
+    const yUse = clientY ?? liveDragRef.current?.clientY;
+    if (xUse == null || yUse == null) return;
+    const coords = getChartCoords(xUse, yUse);
+    if (!coords || coords.price == null) return;
+    setDrawings((prev) =>
+      prev.map((d) => {
+        if (d.id !== ds.id) return d;
+        if (ds.handle === 'p1') {
+          return { ...d, p1: coords, time: coords.time, price: coords.price };
+        }
+        if (ds.handle === 'p2') {
+          return { ...d, p2: coords, price2: coords.price };
+        }
+        if (ds.handle === 'body' && ds.initial) {
+          const init = ds.initial;
+          const startCoords = getChartCoords(ds.startX, ds.startY);
+          if (!startCoords) return d;
+          const dP = (coords.price || 0) - (startCoords.price || 0);
+          const dT = coords.time != null && startCoords.time != null ? coords.time - startCoords.time : 0;
+          const next = { ...d };
+          if (init.p1) next.p1 = { ...init.p1, price: (init.p1.price ?? 0) + dP, time: (init.p1.time ?? 0) + dT };
+          if (init.p2) next.p2 = { ...init.p2, price: (init.p2.price ?? 0) + dP, time: (init.p2.time ?? 0) + dT };
+          if (init.price != null) next.price = init.price + dP;
+          if (init.price2 != null) next.price2 = init.price2 + dP;
+          if (init.entry != null) next.entry = init.entry + dP;
+          if (init.tp != null) next.tp = init.tp + dP;
+          if (init.sl != null) { next.sl = init.sl + dP; next.slPrice = init.sl + dP; }
+          return next;
+        }
+        return d;
+      })
+    );
+  }, [getChartCoords, setDrawings]);
+
   useEffect(() => {
     if (!isDragging) return;
-    let rafId = null;
-    let latestX = null;
-    let latestY = null;
-
-    const flushDrag = () => {
-      rafId = null;
-      const ds = dragStateRef.current;
-      if (!ds || latestX == null || !svgRef.current) return;
-      const coords = getChartCoords(latestX, latestY);
-      if (!coords || coords.price == null) return;
-      if (!ds.moved && (Math.abs(latestX - ds.startX) >= 5 || Math.abs(latestY - ds.startY) >= 5)) {
-        ds.moved = true;
-      }
-      setDrawings((prev) =>
-        prev.map((d) => {
-          if (d.id !== ds.id) return d;
-          if (ds.handle === 'p1') {
-            return { ...d, p1: coords, time: coords.time, price: coords.price };
-          }
-          if (ds.handle === 'p2') {
-            return { ...d, p2: coords, price2: coords.price };
-          }
-          if (ds.handle === 'body' && ds.initial) {
-            const init = ds.initial;
-            const startCoords = getChartCoords(ds.startX, ds.startY);
-            if (!startCoords) return d;
-            const dP = (coords.price || 0) - (startCoords.price || 0);
-            const dT = coords.time != null && startCoords.time != null ? coords.time - startCoords.time : 0;
-            const next = { ...d };
-            if (init.p1) next.p1 = { ...init.p1, price: (init.p1.price ?? 0) + dP, time: (init.p1.time ?? 0) + dT };
-            if (init.p2) next.p2 = { ...init.p2, price: (init.p2.price ?? 0) + dP, time: (init.p2.time ?? 0) + dT };
-            if (init.price != null) next.price = init.price + dP;
-            if (init.price2 != null) next.price2 = init.price2 + dP;
-            if (init.entry != null) next.entry = init.entry + dP;
-            if (init.tp != null) next.tp = init.tp + dP;
-            if (init.sl != null) { next.sl = init.sl + dP; next.slPrice = init.sl + dP; }
-            return next;
-          }
-          return d;
-        })
-      );
-    };
 
     const onMove = (e) => {
-      latestX = e.clientX;
-      latestY = e.clientY;
-      if (rafId == null) rafId = window.requestAnimationFrame(flushDrag);
+      const ds = dragStateRef.current;
+      if (!ds || !svgRef.current) return;
+      const rect = svgRef.current.getBoundingClientRect();
+      const px = e.clientX - rect.left;
+      const py = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
+      if (!ds.moved && (Math.abs(e.clientX - ds.startX) >= 5 || Math.abs(e.clientY - ds.startY) >= 5)) {
+        ds.moved = true;
+      }
+      let snapPt = null;
+      if (magnetMode !== 'off') {
+        const snapped = getChartCoords(e.clientX, e.clientY);
+        if (snapped && snapped.price != null) snapPt = toScreen(snapped);
+      }
+      const nextLive = {
+        id: ds.id,
+        handle: ds.handle,
+        px,
+        py,
+        startPx: ds.startX - rect.left,
+        startPy: ds.startY - rect.top,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        snapPt,
+      };
+      liveDragRef.current = nextLive;
+      setLiveDrag(nextLive);
     };
 
-    const onUp = () => {
-      if (rafId != null) {
-        window.cancelAnimationFrame(rafId);
-        rafId = null;
-        flushDrag();
-      }
+    const onUp = (e) => {
       const ds = dragStateRef.current;
+      if (ds?.moved || liveDragRef.current) {
+        commitDragCoords(e?.clientX, e?.clientY);
+      }
       if (ds?.fromPlacement && !ds?.moved) return;
+      liveDragRef.current = null;
+      setLiveDrag(null);
       dragStateRef.current = null;
       setDragState(null);
       if (ds?.fromPlacement) {
@@ -258,16 +285,18 @@ export default function ChartDrawingOverlay({
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
     return () => {
-      if (rafId != null) window.cancelAnimationFrame(rafId);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
     };
-  }, [isDragging, getChartCoords, keepDrawing, onToolFinished, setDrawings]);
+  }, [isDragging, magnetMode, getChartCoords, toScreen, commitDragCoords, keepDrawing, onToolFinished]);
 
   const handlePointerDown = (e) => {
     if (e.button === 2) return;
     if (dragStateRef.current?.fromPlacement) {
+      commitDragCoords(e.clientX, e.clientY);
+      liveDragRef.current = null;
+      setLiveDrag(null);
       dragStateRef.current = null;
       setDragState(null);
       lastFinishTimeRef.current = performance.now();
@@ -479,6 +508,9 @@ export default function ChartDrawingOverlay({
     e.stopPropagation();
     if (e.cancelable) e.preventDefault();
     if (dragStateRef.current?.fromPlacement) {
+      commitDragCoords(e.clientX, e.clientY);
+      liveDragRef.current = null;
+      setLiveDrag(null);
       dragStateRef.current = null;
       setDragState(null);
       lastFinishTimeRef.current = performance.now();
@@ -508,6 +540,9 @@ export default function ChartDrawingOverlay({
   const handleDrawingClick = (d, e) => {
     e.stopPropagation();
     if (dragStateRef.current?.fromPlacement) {
+      commitDragCoords(e.clientX, e.clientY);
+      liveDragRef.current = null;
+      setLiveDrag(null);
       dragStateRef.current = null;
       setDragState(null);
       lastFinishTimeRef.current = performance.now();
@@ -646,8 +681,23 @@ export default function ChartDrawingOverlay({
       >
         {!hidden &&
           drawings.filter((d) => isDrawingVisibleOnTimeframe(d, timeframe)).map((d) => {
-          const s1 = toScreen(d.p1);
-          const s2 = toScreen(d.p2);
+          let s1 = toScreen(d.p1);
+          let s2 = toScreen(d.p2);
+          if (liveDrag?.id === d.id) {
+            const dragPt = magnetMode !== 'off' && liveDrag.snapPt
+              ? liveDrag.snapPt
+              : { x: liveDrag.px, y: liveDrag.py };
+            if (liveDrag.handle === 'p1' && s1) {
+              s1 = dragPt;
+            } else if (liveDrag.handle === 'p2' && s2) {
+              s2 = dragPt;
+            } else if (liveDrag.handle === 'body') {
+              const dx = dragPt.x - liveDrag.startPx;
+              const dy = dragPt.y - liveDrag.startPy;
+              if (s1) s1 = { x: s1.x + dx, y: s1.y + dy };
+              if (s2) s2 = { x: s2.x + dx, y: s2.y + dy };
+            }
+          }
 
           if ((d.type === 'brush' || d.type === 'highlighter') && d.points?.length) {
             const pathStr = d.points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x},${p.y}`).join(' ');
@@ -754,6 +804,19 @@ export default function ChartDrawingOverlay({
           if (d.type === 'horizontal' || d.type === 'horizontal_ray') {
             const hCol = d.color || '#2962ff';
             const hDash = d.lineStyle === 'dashed' ? '6,6' : d.lineStyle === 'dotted' ? '2,4' : 'none';
+            const xEndApprox = d.type === 'horizontal_ray' ? Math.max(s1.x + 300, 900) : 900;
+            const xStartApprox = d.type === 'horizontal_ray' ? s1.x : 0;
+            const hLayout = computeLineTextCutout({
+              x1: xStartApprox,
+              y1: s1.y,
+              x2: xEndApprox,
+              y2: s1.y,
+              text: d.text,
+              textVAlign: d.textVAlign || 'Middle',
+              textHAlign: d.textHAlign || 'Center',
+              fontSize: d.fontSize || 16,
+              maskId: `cdo-mask-${d.id}`,
+            });
             return (
               <g
                 key={d.id}
@@ -762,6 +825,7 @@ export default function ChartDrawingOverlay({
                 onClick={(e) => handleDrawingClick(d, e)}
                 onPointerDown={(e) => startHandleDrag(e, d, 'body')}
               >
+                <LineCutoutMask layout={hLayout} />
                 <line
                   x1={d.type === 'horizontal_ray' ? s1.x : 0}
                   y1={s1.y}
@@ -770,19 +834,16 @@ export default function ChartDrawingOverlay({
                   stroke={hCol}
                   strokeWidth={d.lineWidth ?? 1.5}
                   strokeDasharray={hDash}
+                  mask={hLayout?.hasCutout ? `url(#${hLayout.maskId})` : undefined}
                 />
                 {d.text && (
-                  <text
-                    x={d.type === 'horizontal_ray' ? s1.x + 8 : 16}
-                    y={d.textVAlign === 'Bottom' ? s1.y + (d.fontSize || 14) + 2 : s1.y - 6}
-                    fill={d.textColor || hCol}
+                  <LineTextOverlay
+                    layout={hLayout}
+                    color={d.textColor || hCol}
                     opacity={d.textOpacity ?? 1}
-                    fontSize={d.fontSize || 14}
-                    fontWeight={d.textBold ? 'bold' : 'normal'}
-                    fontStyle={d.textItalic ? 'italic' : 'normal'}
-                  >
-                    {d.text}
-                  </text>
+                    bold={d.textBold}
+                    italic={d.textItalic}
+                  />
                 )}
               </g>
             );
@@ -854,20 +915,15 @@ export default function ChartDrawingOverlay({
             const showBg = d.showBg ?? true;
             const dash = d.lineStyle === 'dashed' ? '6,6' : d.lineStyle === 'dotted' ? '2,4' : 'none';
             const midDash = d.middleLineStyle === 'solid' ? 'none' : d.middleLineStyle === 'dotted' ? '2,4' : '6,6';
-            const txtY =
-              d.textVAlign === 'Bottom'
-                ? ry + rh - 8
-                : d.textVAlign === 'Middle'
-                ? ry + rh / 2 + (d.fontSize || 14) / 3
-                : ry + (d.fontSize || 14) + 6;
-            const txtX =
-              d.textHAlign === 'Right'
-                ? rx + rw - 8
-                : d.textHAlign === 'Center'
-                ? rx + rw / 2
-                : rx + 8;
-            const txtAnchor =
-              d.textHAlign === 'Right' ? 'end' : d.textHAlign === 'Center' ? 'middle' : 'start';
+            const rectTxt = computeRectTextPos({
+              rx,
+              ry,
+              rw,
+              rh,
+              textVAlign: d.textVAlign || 'Top',
+              textHAlign: d.textHAlign || 'Left',
+              fontSize: d.fontSize || 14,
+            });
             return (
               <g
                 key={d.id}
@@ -902,9 +958,10 @@ export default function ChartDrawingOverlay({
                 )}
                 {d.text && (
                   <text
-                    x={txtX}
-                    y={txtY}
-                    textAnchor={txtAnchor}
+                    x={rectTxt.txtX}
+                    y={rectTxt.txtY}
+                    textAnchor={rectTxt.txtAnchor}
+                    dominantBaseline={rectTxt.dominantBaseline}
                     fill={d.textColor || '#9c27b0'}
                     opacity={d.textOpacity ?? 1}
                     fontSize={d.fontSize || 14}
@@ -1192,6 +1249,17 @@ export default function ChartDrawingOverlay({
             const markerId = `arrow-${d.id}`;
             const hasRightArrow = d.lineEndRight === 'arrow' || d.type === 'arrow';
             const hasLeftArrow = d.lineEndLeft === 'arrow';
+            const lineTextLayout = computeLineTextCutout({
+              x1: s1.x,
+              y1: s1.y,
+              x2: s2.x,
+              y2: s2.y,
+              text: d.text,
+              textVAlign: d.textVAlign || 'Middle',
+              textHAlign: d.textHAlign || 'Center',
+              fontSize: d.fontSize || 16,
+              maskId: `cdo-line-mask-${d.id}`,
+            });
             return (
               <g
                 key={d.id}
@@ -1200,6 +1268,7 @@ export default function ChartDrawingOverlay({
                 onClick={(e) => handleDrawingClick(d, e)}
                 onPointerDown={(e) => startHandleDrag(e, d, 'body')}
               >
+                <LineCutoutMask layout={lineTextLayout} />
                 {(hasRightArrow || hasLeftArrow) && (
                   <defs>
                     <marker id={markerId} markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto-start-reverse">
@@ -1217,6 +1286,7 @@ export default function ChartDrawingOverlay({
                   strokeDasharray={lDash}
                   markerStart={hasLeftArrow ? `url(#${markerId})` : undefined}
                   markerEnd={hasRightArrow ? `url(#${markerId})` : undefined}
+                  mask={lineTextLayout?.hasCutout ? `url(#${lineTextLayout.maskId})` : undefined}
                 />
                 {d.showMiddlePoint && (
                   <circle cx={midX} cy={midY} r={3.5} fill={lCol} stroke="#ffffff" strokeWidth={1} />
@@ -1237,19 +1307,13 @@ export default function ChartDrawingOverlay({
                   </text>
                 )}
                 {d.text && (
-                  <text
-                    x={d.textHAlign === 'Left' ? s1.x + 8 : d.textHAlign === 'Right' ? s2.x - 8 : midX}
-                    y={d.textVAlign === 'Bottom' ? midY + (d.fontSize || 16) + 4 : d.textVAlign === 'Top' ? midY - 10 : midY - 6}
-                    textAnchor={d.textHAlign === 'Left' ? 'start' : d.textHAlign === 'Right' ? 'end' : 'middle'}
-                    fill={d.textColor || '#ffffff'}
+                  <LineTextOverlay
+                    layout={lineTextLayout}
+                    color={d.textColor || '#ffffff'}
                     opacity={d.textOpacity ?? 1}
-                    fontSize={d.fontSize || 16}
-                    fontWeight={d.textBold ? 'bold' : 'normal'}
-                    fontStyle={d.textItalic ? 'italic' : 'normal'}
-                    style={{ pointerEvents: 'none' }}
-                  >
-                    {d.text}
-                  </text>
+                    bold={d.textBold}
+                    italic={d.textItalic}
+                  />
                 )}
                 {d.type === 'measure' && d.p1?.price && d.p2?.price && (
                   <text x={midX} y={midY - 6} fill="#facc15" fontSize="11" fontWeight="bold">
