@@ -319,7 +319,8 @@ export default function DashboardLayout() {
 
       {/* Main Container */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex items-center justify-between gap-1.5 border-b border-[#1E2B4E] bg-[#0B1124]/95 px-2.5 py-2 sm:px-4 sm:py-2.5 backdrop-blur-md lg:px-6">
+        {!isBacktesting && (
+          <header className="sticky top-0 z-30 flex items-center justify-between gap-1.5 border-b border-[#1E2B4E] bg-[#0B1124]/95 px-2.5 py-2 sm:px-4 sm:py-2.5 backdrop-blur-md lg:px-6">
           <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 shrink">
             {/* Sidebar Menu Toggle Button (hidden on Backtesting) */}
             {!isBacktesting && (
@@ -395,7 +396,8 @@ export default function DashboardLayout() {
               </span>
             </div>
           </div>
-        </header>
+          </header>
+        )}
 
         <main className={`flex-1 w-full max-w-full ${isBacktesting ? 'p-0 overflow-hidden' : 'p-3 sm:p-5 lg:p-6'}`}>
           {requiresSubscription && (

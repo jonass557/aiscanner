@@ -156,3 +156,17 @@ export function computeRectTextPos({
   const dominantBaseline = textVAlign === 'Middle' ? 'central' : 'auto';
   return { txtX, txtY, txtAnchor, dominantBaseline };
 }
+
+/**
+ * Dynamic diagonal/axial resize arrow cursor matching handle stretch direction.
+ * Never returns crosshair so stretch handles always show double-arrow resize pointers.
+ */
+export function getStretchCursor(p1, p2) {
+  if (!p1 || !p2) return 'nwse-resize';
+  const dx = Math.abs((p2.x ?? 0) - (p1.x ?? 0));
+  const dy = Math.abs((p2.y ?? 0) - (p1.y ?? 0));
+  if (dx > 10 && dy < 6) return 'ew-resize';
+  if (dy > 10 && dx < 6) return 'ns-resize';
+  const sameSign = ((p2.x ?? 0) - (p1.x ?? 0)) * ((p2.y ?? 0) - (p1.y ?? 0)) >= 0;
+  return sameSign ? 'nwse-resize' : 'nesw-resize';
+}

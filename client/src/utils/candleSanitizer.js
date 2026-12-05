@@ -245,9 +245,11 @@ export const generateRealisticCandles = (
 
   const baseVol = rawBaseVol * tfVolMultiplier;
 
-  // Determine date boundaries and bar count
-  let startSec = customStartSec ? Math.floor(Number(customStartSec)) : null;
-  let endSec = customEndSec ? Math.floor(Number(customEndSec)) : nowSec;
+  // Determine deterministic grid-aligned date boundaries and bar count
+  let startSec = customStartSec ? Math.floor(Number(customStartSec) / tfSec) * tfSec : null;
+  let endSec = customEndSec
+    ? Math.floor(Number(customEndSec) / tfSec) * tfSec
+    : Math.floor(nowSec / tfSec) * tfSec;
   let totalBars = count;
 
   if (startSec && endSec && endSec > startSec) {

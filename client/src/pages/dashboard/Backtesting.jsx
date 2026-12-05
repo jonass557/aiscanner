@@ -1,4 +1,5 @@
 import { Component, useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import {
   createChart,
@@ -58,6 +59,7 @@ import {
   Sparkles,
   Calendar,
   Type,
+  ArrowLeft,
 } from 'lucide-react';
 import Button from '../../components/ui/Button.jsx';
 import Badge from '../../components/ui/Badge.jsx';
@@ -365,6 +367,7 @@ const calculateTradePnl = (pos, currentPrice) => {
 };
 
 export default function Backtesting() {
+  const navigate = useNavigate();
   const { t, lang } = useLanguage();
   const isEn = lang === 'en';
 
@@ -767,10 +770,11 @@ export default function Backtesting() {
             : generateRealisticCandles(selectedPair.base, timeframe, 5000);
 
         if (sorted.length > 0) {
-          setAllCandles(sorted);
-
           let newIdx = sorted.length;
-          if (preserveCurrentTime && curTimestamp) {
+          const keepReplayCursor =
+            preserveCurrentTime &&
+            (cutModeRef.current || replayIndexRef.current < allCandlesRef.current.length);
+          if (keepReplayCursor && curTimestamp) {
             let closestIdx = -1;
             let minDiff = Infinity;
             for (let i = 0; i < sorted.length; i++) {
@@ -790,6 +794,9 @@ export default function Backtesting() {
             newIdx = sorted.length;
             setCutIndex(0);
           }
+          allCandlesRef.current = sorted;
+          replayIndexRef.current = newIdx;
+          setAllCandles(sorted);
           setReplayIndex(newIdx);
 
           if (mainSeriesRef.current) {
@@ -859,6 +866,8 @@ export default function Backtesting() {
       const startIdx = bounded.findIndex((c) => c.time >= startSec);
       const hasFutureToReplay = startIdx > 0 && bounded.length - startIdx >= 1;
       if (hasFutureToReplay) {
+        allCandlesRef.current = bounded;
+        replayIndexRef.current = startIdx;
         setAllCandles(bounded);
         setCutIndex(startIdx);
         setReplayIndex(startIdx);
@@ -1114,12 +1123,8 @@ export default function Backtesting() {
         }
       });
 
-      chart.timeScale().subscribeVisibleTimeRangeChange(() => {
-        setRenderTick((t) => t + 1);
-      });
-      chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
-        setRenderTick((t) => t + 1);
-      });
+      // Pan/zoom viewport sync lives directly inside isolated BacktestDrawingsSvg
+      // so panning never re-renders the entire 4,200-line Backtesting component.
 
       const handleResize = () => {
         if (chartContainerRef.current && chartInstanceRef.current) {
@@ -2072,8 +2077,8 @@ export default function Backtesting() {
       const y = mainSeriesRef.current.priceToCoordinate(price);
       if (y == null || isNaN(y)) return null;
 
-      let x = Number.isInteger(sec) ? ts.timeToCoordinate(sec) : null;
-      if (x == null && allCandlesRef.current.length > 0 && Number.isFinite(sec)) {
+      let x = null;
+      if (allCandlesRef.current.length > 0 && Number.isFinite(sec)) {
         const bars = allCandlesRef.current;
         const maxVisIdx = Math.max(0, Math.min(bars.length - 1, (replayIndexRef.current || bars.length) - 1));
         const firstT = Number(bars[0].time);
@@ -2095,9 +2100,13 @@ export default function Backtesting() {
           }
           const tLo = Number(bars[lo].time);
           const tHi = Number(bars[hi].time);
-          const frac = tHi > tLo ? (sec - tLo) / (tHi - tLo) : 0;
+          const rawSpan = tHi > tLo ? tHi - tLo : barSec;
+          const effSpan = rawSpan > barSec * 2 ? barSec : rawSpan;
+          const frac = Math.max(0, Math.min(1, (sec - tLo) / effSpan));
           x = ts.logicalToCoordinate(lo + frac);
         }
+      } else if (Number.isInteger(sec)) {
+        x = ts.timeToCoordinate(sec);
       }
       if (x == null || isNaN(x)) return null;
       return { x, y };
@@ -2134,7 +2143,9 @@ export default function Backtesting() {
           const frac = logical - lo;
           const tLo = Number(bars[lo].time);
           const tHi = Number(bars[hi]?.time ?? tLo);
-          time = tLo + frac * (tHi > tLo ? tHi - tLo : barSec);
+          const rawSpan = tHi > tLo ? tHi - tLo : barSec;
+          const effSpan = rawSpan > barSec * 2 ? barSec : rawSpan;
+          time = tLo + frac * effSpan;
         }
         return { time, price };
       }
@@ -2451,7 +2462,7 @@ export default function Backtesting() {
   return (
     <div
       ref={chartWrapperRef}
-      className="flex flex-col h-[calc(100vh-57px)] w-full bg-[#090d16] text-gray-200 select-none overflow-hidden"
+      className="flex flex-col h-[100dvh] w-full bg-[#090d16] text-gray-200 select-none overflow-hidden"
     >
       {/* 1. TRADINGVIEW TOP NAVBAR (Backtesting Mode: includes Replay & Undo/Redo) */}
       <TradingViewNavbar
@@ -2534,7 +2545,16 @@ export default function Backtesting() {
         onSelectBroker={(id) => setActiveBroker(id)}
         onOpenOrderPanel={() => setActiveDrawer('order')}
         rightSlot={
-          <div className="hidden lg:flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={() => navigate('/dashboard')}
+              className="flex items-center gap-1 rounded-lg border border-indigo-500/30 bg-indigo-500/15 px-2 py-1 text-[11px] font-bold text-indigo-300 hover:bg-indigo-500/25 transition"
+              title={isEn ? 'Back to Dashboard' : 'Retour au Dashboard'}
+            >
+              <ArrowLeft className="h-3 w-3" />
+              <span className="hidden sm:inline">Dashboard</span>
+            </button>
+            <div className="hidden lg:flex items-center gap-1.5">
             <button
               onClick={() => setShowDateRangeModal(true)}
               className="flex items-center gap-1 rounded-lg border border-gray-700 bg-gray-800/80 px-2 py-1 text-[11px] font-bold text-gray-200 hover:border-brand-500 transition"
@@ -2564,6 +2584,7 @@ export default function Backtesting() {
             >
               <RotateCcw className="h-3 w-3" />
             </button>
+            </div>
           </div>
         }
       />

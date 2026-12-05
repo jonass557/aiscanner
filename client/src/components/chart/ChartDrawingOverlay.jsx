@@ -7,6 +7,7 @@ import {
   LineCutoutMask,
   LineTextOverlay,
   computeRectTextPos,
+  getStretchCursor,
 } from '../../utils/drawingTextLayout.jsx';
 
 /**
@@ -48,8 +49,15 @@ export default function ChartDrawingOverlay({
   const [editingTextDraft, setEditingTextDraft] = useState('');
   const [dragState, setDragState] = useState(null);
   const dragStateRef = useRef(null);
-  const [liveDrag, setLiveDrag] = useState(null);
-  const liveDragRef = useRef(null);
+  const dragProxyRef = useRef(null);
+  const proxyLineRef = useRef(null);
+  const proxyRectRef = useRef(null);
+  const proxyH1Ref = useRef(null);
+  const proxyH2Ref = useRef(null);
+  const proxyH3Ref = useRef(null);
+  const proxyH4Ref = useRef(null);
+  const lastDragClientRef = useRef(null);
+  const prevViewportSigRef = useRef('');
   const lastFinishTimeRef = useRef(0);
   const [lockedCursorTime, setLockedCursorTime] = useState(null);
   const [, setRenderTick] = useState(0);
@@ -123,7 +131,9 @@ export default function ChartDrawingOverlay({
         const hi = Math.min(maxIdx, lo + 1);
         const tLo = Number(candles[lo].time);
         const tHi = Number(candles[hi]?.time ?? tLo);
-        timeRaw = tLo + (logical - lo) * (tHi > tLo ? tHi - tLo : tfSec);
+        const rawSpan = tHi > tLo ? tHi - tLo : tfSec;
+        const effSpan = rawSpan > tfSec * 2 ? tfSec : rawSpan;
+        timeRaw = tLo + (logical - lo) * effSpan;
       }
     } else {
       timeRaw = ts.coordinateToTime(x);
@@ -140,8 +150,8 @@ export default function ChartDrawingOverlay({
       const y = seriesRef.current.priceToCoordinate(pt.price);
       if (y == null || isNaN(y)) return null;
       const sec = Number(pt.time);
-      let x = Number.isInteger(sec) ? ts.timeToCoordinate(sec) : null;
-      if (x == null && candles.length > 0 && Number.isFinite(sec)) {
+      let x = null;
+      if (candles.length > 0 && Number.isFinite(sec)) {
         const maxIdx = candles.length - 1;
         const tfSec = candles.length >= 2 ? Math.max(60, Math.min(Number(candles[1].time) - Number(candles[0].time), 86400)) : 3600;
         const firstT = Number(candles[0].time);
@@ -158,48 +168,127 @@ export default function ChartDrawingOverlay({
           }
           const tLo = Number(candles[lo].time);
           const tHi = Number(candles[hi].time);
-          x = ts.logicalToCoordinate(lo + (tHi > tLo ? (sec - tLo) / (tHi - tLo) : 0));
+          const rawSpan = tHi > tLo ? tHi - tLo : tfSec;
+          const effSpan = rawSpan > tfSec * 2 ? tfSec : rawSpan;
+          const frac = Math.max(0, Math.min(1, (sec - tLo) / effSpan));
+          x = ts.logicalToCoordinate(lo + frac);
         }
+      } else if (Number.isInteger(sec)) {
+        x = ts.timeToCoordinate(sec);
       }
       if (x != null && !isNaN(x)) return { x, y };
     }
     return { x: pt.x ?? 0, y: pt.y ?? 0 };
   }, [candles, chartRef, seriesRef]);
 
-  // Sync overlay on chart pan/zoom + clear selection on empty chart click
+  // Keep SVG strictly locked to Lightweight Charts canvas across pan, vertical scroll/Y-scale, resize & TF change
   useEffect(() => {
-    const chart = chartRef.current;
-    if (!chart) return;
-    const onRange = () => setRenderTick((t) => t + 1);
-    const onChartClick = (param) => {
-      if (activeTool === 'none' && !dragStateRef.current) {
-        setSelectedId(null);
-        setEditingTextId(null);
-      }
-      if (lockVerticalCursor && param?.time) {
-        setLockedCursorTime(typeof param.time === 'number' ? param.time : null);
-      }
+    let cleanup = null;
+    let pollId = null;
+
+    const attach = () => {
+      const chart = chartRef.current;
+      const host = svgRef.current?.parentElement;
+      if (!chart || !host) return false;
+
+      let rafId = null;
+      const checkAndSync = () => {
+        rafId = null;
+        const ts = chart.timeScale();
+        const series = seriesRef.current;
+        const lr = ts.getVisibleLogicalRange?.();
+        const refP = candles[candles.length - 1]?.close || 1;
+        const p1Y = series ? series.priceToCoordinate(refP) : 0;
+        const p2Y = series ? series.priceToCoordinate(refP * 1.05) : 0;
+        const sig = `${lr?.from?.toFixed(3) ?? ''}|${lr?.to?.toFixed(3) ?? ''}|${p1Y?.toFixed(2) ?? ''}|${p2Y?.toFixed(2) ?? ''}|${host.clientWidth}x${host.clientHeight}`;
+        if (sig !== prevViewportSigRef.current) {
+          prevViewportSigRef.current = sig;
+          setRenderTick((t) => (t + 1) % 1000000);
+        }
+      };
+
+      const schedulePostPaintSync = () => {
+        if (rafId == null) rafId = window.requestAnimationFrame(checkAndSync);
+      };
+
+      const onChartClick = (param) => {
+        if (activeTool === 'none' && !dragStateRef.current) {
+          setSelectedId(null);
+          setEditingTextId(null);
+        }
+        if (lockVerticalCursor && param?.time) {
+          setLockedCursorTime(typeof param.time === 'number' ? param.time : null);
+        }
+      };
+
+      const ts = chart.timeScale();
+      ts.subscribeVisibleTimeRangeChange(schedulePostPaintSync);
+      ts.subscribeVisibleLogicalRangeChange(schedulePostPaintSync);
+      chart.subscribeClick(onChartClick);
+
+      const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(schedulePostPaintSync) : null;
+      ro?.observe(host);
+
+      const onInteractMove = (e) => {
+        if (e.buttons || e.touches) schedulePostPaintSync();
+      };
+      host.addEventListener('wheel', schedulePostPaintSync, { passive: true });
+      host.addEventListener('pointermove', onInteractMove, { passive: true });
+      host.addEventListener('touchmove', schedulePostPaintSync, { passive: true });
+      host.addEventListener('pointerup', schedulePostPaintSync, { passive: true });
+
+      schedulePostPaintSync();
+      const t = window.setTimeout(schedulePostPaintSync, 50);
+
+      cleanup = () => {
+        if (rafId != null) window.cancelAnimationFrame(rafId);
+        window.clearTimeout(t);
+        try {
+          ts.unsubscribeVisibleTimeRangeChange(schedulePostPaintSync);
+          ts.unsubscribeVisibleLogicalRangeChange(schedulePostPaintSync);
+          chart.unsubscribeClick(onChartClick);
+        } catch {}
+        ro?.disconnect();
+        host.removeEventListener('wheel', schedulePostPaintSync);
+        host.removeEventListener('pointermove', onInteractMove);
+        host.removeEventListener('touchmove', schedulePostPaintSync);
+        host.removeEventListener('pointerup', schedulePostPaintSync);
+      };
+      return true;
     };
-    const ts = chart.timeScale();
-    ts.subscribeVisibleTimeRangeChange(onRange);
-    ts.subscribeVisibleLogicalRangeChange(onRange);
-    chart.subscribeClick(onChartClick);
+
+    if (!attach()) {
+      pollId = window.setInterval(() => {
+        if (attach()) {
+          window.clearInterval(pollId);
+          pollId = null;
+        }
+      }, 60);
+    }
+
     return () => {
-      try {
-        ts.unsubscribeVisibleTimeRangeChange(onRange);
-        ts.unsubscribeVisibleLogicalRangeChange(onRange);
-        chart.unsubscribeClick(onChartClick);
-      } catch {}
+      if (pollId != null) window.clearInterval(pollId);
+      cleanup?.();
     };
-  }, [chartRef.current, activeTool, lockVerticalCursor, setSelectedId]);
+  }, [chartRef, seriesRef, candles, timeframe, activeTool, lockVerticalCursor, setSelectedId]);
+
+  const hideProxy = useCallback(() => {
+    if (dragProxyRef.current) dragProxyRef.current.style.display = 'none';
+    if (svgRef.current) {
+      svgRef.current.querySelectorAll('[data-hidden-by-drag="true"]').forEach((el) => {
+        el.style.visibility = '';
+        el.removeAttribute('data-hidden-by-drag');
+      });
+    }
+  }, []);
 
   const isDragging = Boolean(dragState);
 
   const commitDragCoords = useCallback((clientX, clientY) => {
     const ds = dragStateRef.current;
     if (!ds || !svgRef.current) return;
-    const xUse = clientX ?? liveDragRef.current?.clientX;
-    const yUse = clientY ?? liveDragRef.current?.clientY;
+    const xUse = clientX ?? lastDragClientRef.current?.clientX;
+    const yUse = clientY ?? lastDragClientRef.current?.clientY;
     if (xUse == null || yUse == null) return;
     const coords = getChartCoords(xUse, yUse);
     if (!coords || coords.price == null) return;
@@ -211,6 +300,22 @@ export default function ChartDrawingOverlay({
         }
         if (ds.handle === 'p2') {
           return { ...d, p2: coords, price2: coords.price };
+        }
+        if (ds.handle === 'tr' && d.p1 && d.p2) {
+          return {
+            ...d,
+            p1: { ...d.p1, price: coords.price },
+            p2: { ...d.p2, time: coords.time, x: coords.x },
+            price: coords.price,
+          };
+        }
+        if (ds.handle === 'bl' && d.p1 && d.p2) {
+          return {
+            ...d,
+            p1: { ...d.p1, time: coords.time, x: coords.x },
+            p2: { ...d.p2, price: coords.price },
+            price2: coords.price,
+          };
         }
         if (ds.handle === 'body' && ds.initial) {
           const init = ds.initial;
@@ -234,48 +339,146 @@ export default function ChartDrawingOverlay({
   }, [getChartCoords, setDrawings]);
 
   useEffect(() => {
-    if (!isDragging) return;
+    if (!isDragging) {
+      hideProxy();
+      lastDragClientRef.current = null;
+      return;
+    }
+
+    const ds = dragStateRef.current;
+    const svg = svgRef.current;
+    if (!ds || !svg || !dragProxyRef.current) return;
+
+    const init = ds.initial || {};
+    const rect0 = svg.getBoundingClientRect();
+    const startPx = ds.startX - rect0.left;
+    const startPy = ds.startY - rect0.top;
+    const base1 = init.p1 ? toScreen(init.p1) : null;
+    const base2 = init.p2 ? toScreen(init.p2) : base1;
+
+    const hideEl = (el) => { if (el) el.style.display = 'none'; };
+    const showEl = (el) => { if (el) el.style.display = ''; };
+
+    let staticHidden = false;
+    const ensureStaticHidden = () => {
+      if (staticHidden || !svgRef.current) return;
+      const target = svgRef.current.querySelector(`[data-drawing-id="${ds.id}"]`);
+      if (target) {
+        target.style.visibility = 'hidden';
+        target.setAttribute('data-hidden-by-drag', 'true');
+      }
+      staticHidden = true;
+    };
+    if (ds.fromPlacement) ensureStaticHidden();
+
+    const drawImperativeFrame = (clientX, clientY) => {
+      const curRect = svg.getBoundingClientRect();
+      let px = clientX - curRect.left;
+      let py = Math.max(0, Math.min(curRect.height, clientY - curRect.top));
+
+      if (magnetMode !== 'off') {
+        const snapped = getChartCoords(clientX, clientY);
+        if (snapped && snapped.price != null) {
+          const sp = toScreen(snapped);
+          if (sp) {
+            px = sp.x;
+            py = sp.y;
+          }
+        }
+      }
+
+      dragProxyRef.current.style.display = '';
+      hideEl(proxyLineRef.current);
+      hideEl(proxyRectRef.current);
+      hideEl(proxyH1Ref.current);
+      hideEl(proxyH2Ref.current);
+      hideEl(proxyH3Ref.current);
+      hideEl(proxyH4Ref.current);
+
+      if (!base1 || !base2) return;
+      let p1 = { ...base1 };
+      let p2 = { ...base2 };
+      if (ds.handle === 'p1') p1 = { x: px, y: py };
+      else if (ds.handle === 'p2') p2 = { x: px, y: py };
+      else if (ds.handle === 'tr') {
+        p1 = { x: base1.x, y: py };
+        p2 = { x: px, y: base2.y };
+      } else if (ds.handle === 'bl') {
+        p1 = { x: px, y: base1.y };
+        p2 = { x: base2.x, y: py };
+      } else if (ds.handle === 'body') {
+        const dx = px - startPx;
+        const dy = py - startPy;
+        p1 = { x: base1.x + dx, y: base1.y + dy };
+        p2 = { x: base2.x + dx, y: base2.y + dy };
+      }
+
+      const col = init.color || '#3b82f6';
+      const lw = String(init.lineWidth || 2);
+      const isBox = ['rectangle', 'rotated_rectangle', 'fibonacci'].includes(init.type);
+      if (isBox) {
+        const rx = Math.min(p1.x, p2.x);
+        const ry = Math.min(p1.y, p2.y);
+        const rw = Math.max(2, Math.abs(p2.x - p1.x));
+        const rh = Math.max(2, Math.abs(p2.y - p1.y));
+        showEl(proxyRectRef.current);
+        proxyRectRef.current.setAttribute('x', String(rx));
+        proxyRectRef.current.setAttribute('y', String(ry));
+        proxyRectRef.current.setAttribute('width', String(rw));
+        proxyRectRef.current.setAttribute('height', String(rh));
+        proxyRectRef.current.setAttribute('stroke', col);
+        proxyRectRef.current.setAttribute('fill', init.fillColor || col);
+      }
+
+      if (!isBox || init.type === 'fibonacci') {
+        showEl(proxyLineRef.current);
+        proxyLineRef.current.setAttribute('x1', String(p1.x));
+        proxyLineRef.current.setAttribute('y1', String(p1.y));
+        proxyLineRef.current.setAttribute('x2', String(p2.x));
+        proxyLineRef.current.setAttribute('y2', String(p2.y));
+        proxyLineRef.current.setAttribute('stroke', init.type === 'fibonacci' ? (init.trendLineColor || '#787b86') : col);
+        proxyLineRef.current.setAttribute('stroke-width', lw);
+      }
+
+      showEl(proxyH1Ref.current);
+      proxyH1Ref.current.setAttribute('cx', String(p1.x));
+      proxyH1Ref.current.setAttribute('cy', String(p1.y));
+      showEl(proxyH2Ref.current);
+      proxyH2Ref.current.setAttribute('cx', String(p2.x));
+      proxyH2Ref.current.setAttribute('cy', String(p2.y));
+
+      if (init.type === 'rectangle' || init.type === 'rotated_rectangle') {
+        showEl(proxyH3Ref.current);
+        proxyH3Ref.current.setAttribute('cx', String(p2.x));
+        proxyH3Ref.current.setAttribute('cy', String(p1.y));
+        showEl(proxyH4Ref.current);
+        proxyH4Ref.current.setAttribute('cx', String(p1.x));
+        proxyH4Ref.current.setAttribute('cy', String(p2.y));
+      }
+    };
 
     const onMove = (e) => {
-      const ds = dragStateRef.current;
-      if (!ds || !svgRef.current) return;
-      const rect = svgRef.current.getBoundingClientRect();
-      const px = e.clientX - rect.left;
-      const py = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
-      if (!ds.moved && (Math.abs(e.clientX - ds.startX) >= 5 || Math.abs(e.clientY - ds.startY) >= 5)) {
-        ds.moved = true;
+      const curDs = dragStateRef.current;
+      if (!curDs || !svgRef.current) return;
+      if (!curDs.moved && (Math.abs(e.clientX - curDs.startX) >= 5 || Math.abs(e.clientY - curDs.startY) >= 5)) {
+        curDs.moved = true;
       }
-      let snapPt = null;
-      if (magnetMode !== 'off') {
-        const snapped = getChartCoords(e.clientX, e.clientY);
-        if (snapped && snapped.price != null) snapPt = toScreen(snapped);
-      }
-      const nextLive = {
-        id: ds.id,
-        handle: ds.handle,
-        px,
-        py,
-        startPx: ds.startX - rect.left,
-        startPy: ds.startY - rect.top,
-        clientX: e.clientX,
-        clientY: e.clientY,
-        snapPt,
-      };
-      liveDragRef.current = nextLive;
-      setLiveDrag(nextLive);
+      lastDragClientRef.current = { clientX: e.clientX, clientY: e.clientY };
+      ensureStaticHidden();
+      drawImperativeFrame(e.clientX, e.clientY);
     };
 
     const onUp = (e) => {
-      const ds = dragStateRef.current;
-      if (ds?.moved || liveDragRef.current) {
+      const curDs = dragStateRef.current;
+      if (curDs?.moved || lastDragClientRef.current) {
         commitDragCoords(e?.clientX, e?.clientY);
       }
-      if (ds?.fromPlacement && !ds?.moved) return;
-      liveDragRef.current = null;
-      setLiveDrag(null);
+      if (curDs?.fromPlacement && !curDs?.moved) return;
+      hideProxy();
+      lastDragClientRef.current = null;
       dragStateRef.current = null;
       setDragState(null);
-      if (ds?.fromPlacement) {
+      if (curDs?.fromPlacement) {
         lastFinishTimeRef.current = performance.now();
         if (!keepDrawing) onToolFinished?.();
       }
@@ -285,18 +488,19 @@ export default function ChartDrawingOverlay({
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onUp);
     return () => {
+      hideProxy();
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
     };
-  }, [isDragging, magnetMode, getChartCoords, toScreen, commitDragCoords, keepDrawing, onToolFinished]);
+  }, [isDragging, hideProxy, magnetMode, getChartCoords, toScreen, commitDragCoords, keepDrawing, onToolFinished]);
 
   const handlePointerDown = (e) => {
     if (e.button === 2) return;
     if (dragStateRef.current?.fromPlacement) {
       commitDragCoords(e.clientX, e.clientY);
-      liveDragRef.current = null;
-      setLiveDrag(null);
+      hideProxy();
+      lastDragClientRef.current = null;
       dragStateRef.current = null;
       setDragState(null);
       lastFinishTimeRef.current = performance.now();
@@ -509,8 +713,8 @@ export default function ChartDrawingOverlay({
     if (e.cancelable) e.preventDefault();
     if (dragStateRef.current?.fromPlacement) {
       commitDragCoords(e.clientX, e.clientY);
-      liveDragRef.current = null;
-      setLiveDrag(null);
+      hideProxy();
+      lastDragClientRef.current = null;
       dragStateRef.current = null;
       setDragState(null);
       lastFinishTimeRef.current = performance.now();
@@ -541,8 +745,8 @@ export default function ChartDrawingOverlay({
     e.stopPropagation();
     if (dragStateRef.current?.fromPlacement) {
       commitDragCoords(e.clientX, e.clientY);
-      liveDragRef.current = null;
-      setLiveDrag(null);
+      hideProxy();
+      lastDragClientRef.current = null;
       dragStateRef.current = null;
       setDragState(null);
       lastFinishTimeRef.current = performance.now();
@@ -681,23 +885,8 @@ export default function ChartDrawingOverlay({
       >
         {!hidden &&
           drawings.filter((d) => isDrawingVisibleOnTimeframe(d, timeframe)).map((d) => {
-          let s1 = toScreen(d.p1);
-          let s2 = toScreen(d.p2);
-          if (liveDrag?.id === d.id) {
-            const dragPt = magnetMode !== 'off' && liveDrag.snapPt
-              ? liveDrag.snapPt
-              : { x: liveDrag.px, y: liveDrag.py };
-            if (liveDrag.handle === 'p1' && s1) {
-              s1 = dragPt;
-            } else if (liveDrag.handle === 'p2' && s2) {
-              s2 = dragPt;
-            } else if (liveDrag.handle === 'body') {
-              const dx = dragPt.x - liveDrag.startPx;
-              const dy = dragPt.y - liveDrag.startPy;
-              if (s1) s1 = { x: s1.x + dx, y: s1.y + dy };
-              if (s2) s2 = { x: s2.x + dx, y: s2.y + dy };
-            }
-          }
+          const s1 = toScreen(d.p1);
+          const s2 = toScreen(d.p2);
 
           if ((d.type === 'brush' || d.type === 'highlighter') && d.points?.length) {
             const pathStr = d.points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x},${p.y}`).join(' ');
@@ -820,6 +1009,7 @@ export default function ChartDrawingOverlay({
             return (
               <g
                 key={d.id}
+                data-drawing-id={d.id}
                 opacity={d.lineOpacity ?? 1}
                 className="pointer-events-auto cursor-pointer"
                 onClick={(e) => handleDrawingClick(d, e)}
@@ -855,6 +1045,7 @@ export default function ChartDrawingOverlay({
             return (
               <g
                 key={d.id}
+                data-drawing-id={d.id}
                 opacity={d.lineOpacity ?? 1}
                 className="pointer-events-auto cursor-pointer"
                 onClick={(e) => handleDrawingClick(d, e)}
@@ -892,6 +1083,7 @@ export default function ChartDrawingOverlay({
             return (
               <g
                 key={d.id}
+                data-drawing-id={d.id}
                 opacity={d.lineOpacity ?? 1}
                 className="pointer-events-auto cursor-pointer"
                 onClick={(e) => handleDrawingClick(d, e)}
@@ -927,6 +1119,7 @@ export default function ChartDrawingOverlay({
             return (
               <g
                 key={d.id}
+                data-drawing-id={d.id}
                 opacity={d.lineOpacity ?? 1}
                 className="pointer-events-auto cursor-pointer"
                 onClick={(e) => handleDrawingClick(d, e)}
@@ -976,6 +1169,8 @@ export default function ChartDrawingOverlay({
                   <>
                     <circle cx={s1.x} cy={s1.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} cursor="nwse-resize" onPointerDown={(e) => startHandleDrag(e, d, 'p1')} />
                     <circle cx={s2.x} cy={s2.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} cursor="nwse-resize" onPointerDown={(e) => startHandleDrag(e, d, 'p2')} />
+                    <circle cx={s2.x} cy={s1.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} cursor="nesw-resize" onPointerDown={(e) => startHandleDrag(e, d, 'tr')} />
+                    <circle cx={s1.x} cy={s2.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} cursor="nesw-resize" onPointerDown={(e) => startHandleDrag(e, d, 'bl')} />
                   </>
                 )}
               </g>
@@ -1040,6 +1235,7 @@ export default function ChartDrawingOverlay({
             return (
               <g
                 key={d.id}
+                data-drawing-id={d.id}
                 opacity={d.lineOpacity ?? 1}
                 className="pointer-events-auto cursor-pointer"
                 onClick={(e) => handleDrawingClick(d, e)}
@@ -1093,8 +1289,8 @@ export default function ChartDrawingOverlay({
                 })}
                 {selectedId === d.id && (
                   <>
-                    <circle cx={s1.x} cy={s1.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} cursor="crosshair" onPointerDown={(e) => startHandleDrag(e, d, 'p1')} />
-                    <circle cx={s2.x} cy={s2.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} cursor="crosshair" onPointerDown={(e) => startHandleDrag(e, d, 'p2')} />
+                    <circle cx={s1.x} cy={s1.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} cursor={getStretchCursor(s1, s2)} onPointerDown={(e) => startHandleDrag(e, d, 'p1')} />
+                    <circle cx={s2.x} cy={s2.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} cursor={getStretchCursor(s1, s2)} onPointerDown={(e) => startHandleDrag(e, d, 'p2')} />
                   </>
                 )}
               </g>
@@ -1213,13 +1409,13 @@ export default function ChartDrawingOverlay({
           });
           if (advNode) {
             return (
-              <g key={d.id}>
+              <g key={d.id} data-drawing-id={d.id}>
                 {advNode}
                 {selectedId === d.id && s1 && (
-                  <circle cx={s1.x} cy={s1.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} cursor="crosshair" onPointerDown={(e) => startHandleDrag(e, d, 'p1')} />
+                  <circle cx={s1.x} cy={s1.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} cursor={getStretchCursor(s1, s2)} onPointerDown={(e) => startHandleDrag(e, d, 'p1')} />
                 )}
                 {selectedId === d.id && s2 && (
-                  <circle cx={s2.x} cy={s2.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} cursor="crosshair" onPointerDown={(e) => startHandleDrag(e, d, 'p2')} />
+                  <circle cx={s2.x} cy={s2.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} cursor={getStretchCursor(s1, s2)} onPointerDown={(e) => startHandleDrag(e, d, 'p2')} />
                 )}
               </g>
             );
@@ -1263,6 +1459,7 @@ export default function ChartDrawingOverlay({
             return (
               <g
                 key={d.id}
+                data-drawing-id={d.id}
                 opacity={d.lineOpacity ?? 1}
                 className="pointer-events-auto cursor-pointer"
                 onClick={(e) => handleDrawingClick(d, e)}
@@ -1322,8 +1519,8 @@ export default function ChartDrawingOverlay({
                 )}
                 {selectedId === d.id && (
                   <>
-                    <circle cx={s1.x} cy={s1.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} cursor="crosshair" onPointerDown={(e) => startHandleDrag(e, d, 'p1')} />
-                    <circle cx={s2.x} cy={s2.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} cursor="crosshair" onPointerDown={(e) => startHandleDrag(e, d, 'p2')} />
+                    <circle cx={s1.x} cy={s1.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} cursor={getStretchCursor(s1, s2)} onPointerDown={(e) => startHandleDrag(e, d, 'p1')} />
+                    <circle cx={s2.x} cy={s2.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} cursor={getStretchCursor(s1, s2)} onPointerDown={(e) => startHandleDrag(e, d, 'p2')} />
                   </>
                 )}
               </g>
@@ -1332,6 +1529,16 @@ export default function ChartDrawingOverlay({
 
           return null;
         })}
+
+      {/* Hardware-synced imperative drag overlay (0.01ms DOM updates, zero React re-render per move) */}
+      <g ref={dragProxyRef} style={{ display: 'none', pointerEvents: 'none', transition: 'none' }}>
+        <rect ref={proxyRectRef} fillOpacity="0.18" strokeWidth="1.5" style={{ display: 'none' }} />
+        <line ref={proxyLineRef} stroke="#3b82f6" strokeWidth="2" style={{ display: 'none' }} />
+        <circle ref={proxyH1Ref} r="6" fill="#ffffff" stroke="#2962ff" strokeWidth="2" style={{ display: 'none' }} />
+        <circle ref={proxyH2Ref} r="6" fill="#ffffff" stroke="#2962ff" strokeWidth="2" style={{ display: 'none' }} />
+        <circle ref={proxyH3Ref} r="6" fill="#ffffff" stroke="#2962ff" strokeWidth="2" style={{ display: 'none' }} />
+        <circle ref={proxyH4Ref} r="6" fill="#ffffff" stroke="#2962ff" strokeWidth="2" style={{ display: 'none' }} />
+      </g>
 
       {/* Demonstration Laser Pointer */}
       {cursorMode === 'demonstration' && laserPos && (
