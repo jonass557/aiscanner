@@ -310,5 +310,72 @@ describe('AI Managed Trading - Risk & Execution Engine', () => {
         })
       ).rejects.toThrow('LECTURE SEULE');
     });
+
+    it('guides user clearly when pat_ token is submitted without a Deriv App ID', async () => {
+      const adapter = new DerivBrokerAdapter();
+      const prevEnv = process.env.DERIV_APP_ID;
+      delete process.env.DERIV_APP_ID;
+      try {
+        const res = await adapter.validatePermissions({
+          accountId: 'ACCOUNT-1',
+          appId: '',
+          token: 'pat_example123456',
+          accountType: 'demo',
+        });
+        expect(res.success).toBe(false);
+        expect(res.error).toContain('Deriv App ID');
+        expect(res.error).toContain('developers.deriv.com');
+      } finally {
+        if (prevEnv !== undefined) process.env.DERIV_APP_ID = prevEnv;
+      }
+    });
+
+    it('authenticates pat_ token cleanly via Deriv v1 REST /options/accounts and /otp', async () => {
+      const adapter = new DerivBrokerAdapter();
+      const origFetch = globalThis.fetch;
+      globalThis.fetch = async (url) => {
+        if (String(url).endsWith('/options/accounts')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                data: [
+                  { account_id: 'OPT-DEMO-777', account_type: 'demo', currency: 'USD', balance: '10000.00' },
+                ],
+              }),
+          };
+        }
+        if (String(url).endsWith('/otp')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                websocket_url: 'wss://api.derivws.com/trading/v1/options/ws/demo?otp=test123',
+              }),
+          };
+        }
+        return { ok: false, status: 404, text: async () => 'not found' };
+      };
+
+      try {
+        const res = await adapter.validatePermissions({
+          accountId: 'ACCOUNT-1',
+          appId: '99999',
+          token: 'pat_example123456',
+          accountType: 'demo',
+        });
+        expect(res.success).toBe(true);
+        expect(res.canRead).toBe(true);
+        expect(res.canTrade).toBe(true);
+        expect(res.accountId).toBe('OPT-DEMO-777');
+        expect(res.accountType).toBe('demo');
+        expect(res.balance).toBe(10000);
+        expect(res.currency).toBe('USD');
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+    });
   });
 });

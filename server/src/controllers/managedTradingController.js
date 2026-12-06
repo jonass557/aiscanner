@@ -169,19 +169,21 @@ export const resetEmergency = asyncHandler(async (req, res) => {
  */
 export const connectBrokerAccount = asyncHandler(async (req, res) => {
   const userId = req.user._id;
-  const { broker, accountName, accountId, token, secret, accountType = 'demo' } = req.body || {};
+  const { broker, accountName, accountId, appId, token, secret, accountType = 'demo' } = req.body || {};
 
   if (!broker || !accountName) {
     throw ApiError.badRequest('Le nom du broker et le libellé du compte sont obligatoires.');
   }
 
   const adapter = getBrokerAdapter(broker);
+  const resolvedAppId = String(appId || process.env.DERIV_APP_ID || '').trim();
 
   // Validate credentials with the broker adapter
   const validation = await adapter.validatePermissions({
     accountId: accountId || 'DEFAULT',
-    token,
-    secret,
+    appId: resolvedAppId,
+    token: String(token || '').trim(),
+    secret: String(secret || '').trim(),
     accountType,
     currency: req.body?.currency || 'USD',
     balance: req.body?.balance || 10000,
@@ -202,8 +204,9 @@ export const connectBrokerAccount = asyncHandler(async (req, res) => {
   }
 
   account.accountName = accountName;
+  account.appId = validation.appId || resolvedAppId || account.appId || '';
   account.accountType = validation.accountType || accountType;
-  account.setToken(token || 'paper-sim');
+  account.setToken(String(token || 'paper-sim').trim());
   if (secret) account.setSecret(secret);
   account.permissions = validation.permissions || ['read'];
   account.isTradeAuthorized = Boolean(validation.canTrade);

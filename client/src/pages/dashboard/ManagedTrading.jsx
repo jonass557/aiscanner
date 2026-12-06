@@ -11,6 +11,7 @@ import {
 import { useLanguage } from '../../context/LanguageContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { managedTradingApi, opportunityApi, marketApi, strategyApi } from '../../services/endpoints.js';
+import { getErrorMessage } from '../../services/api.js';
 import LiveChart from '../../components/analysis/LiveChart.jsx';
 import toast from 'react-hot-toast';
 
@@ -170,6 +171,7 @@ export default function ManagedTrading() {
   const [newBroker, setNewBroker] = useState('deriv');
   const [newAccountName, setNewAccountName] = useState('');
   const [newAccountId, setNewAccountId] = useState('');
+  const [newDerivAppId, setNewDerivAppId] = useState('');
   const [newToken, setNewToken] = useState('');
   const [newSecret, setNewSecret] = useState('');
   const [newAccountType, setNewAccountType] = useState('demo');
@@ -768,14 +770,16 @@ export default function ManagedTrading() {
         broker: newBroker,
         accountName: newAccountName,
         accountId: newAccountId || (newBroker === 'paper' ? 'PAPER-01' : 'ACCOUNT-1'),
-        token: newToken,
-        secret: newSecret,
+        appId: newBroker === 'deriv' ? newDerivAppId.trim() : undefined,
+        token: newToken.trim(),
+        secret: newSecret.trim(),
         accountType: newAccountType,
       });
       toast.success(data.message || 'Compte connecté avec succès !');
       setAddAccountModalOpen(false);
       setNewAccountName('');
       setNewAccountId('');
+      setNewDerivAppId('');
       setNewToken('');
       setNewSecret('');
 
@@ -786,7 +790,7 @@ export default function ManagedTrading() {
       }
       await loadData();
     } catch (err) {
-      toast.error(err?.response?.data?.message || err.message || 'Échec de connexion');
+      toast.error(getErrorMessage(err) || 'Échec de connexion');
     } finally {
       setConnectingAccount(false);
     }
@@ -2688,11 +2692,72 @@ export default function ManagedTrading() {
 
               {newBroker !== 'paper' && (
                 <>
+                  {newBroker === 'deriv' && (
+                    <>
+                      <div>
+                        <label className="block text-gray-500 mb-1">
+                          {isEn ? 'Deriv Account Mode' : 'Type de Compte Deriv'}
+                        </label>
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setNewAccountType('demo')}
+                            className={`py-2 rounded-xl border font-bold transition ${
+                              newAccountType === 'demo'
+                                ? 'border-amber-500 bg-amber-500/15 text-amber-500'
+                                : 'border-gray-300 dark:border-gray-700 text-gray-500'
+                            }`}
+                          >
+                            Compte Démo
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setNewAccountType('real')}
+                            className={`py-2 rounded-xl border font-bold transition ${
+                              newAccountType === 'real'
+                                ? 'border-emerald-500 bg-emerald-500/15 text-emerald-500'
+                                : 'border-gray-300 dark:border-gray-700 text-gray-500'
+                            }`}
+                          >
+                            Compte Réel
+                          </button>
+                        </div>
+                        <p className="text-[10px] text-amber-600 dark:text-amber-400 mt-1 font-medium">
+                          ⚠️ Sur Deriv, sélectionnez d&apos;abord votre compte <strong>{newAccountType === 'demo' ? 'Démo' : 'Réel'}</strong> AVANT de créer votre token (idem pour l&apos;autre mode).
+                        </p>
+                      </div>
+
+                      <div>
+                        <label className="block text-gray-500 mb-1">
+                          {isEn ? 'Deriv App ID (required for pat_ tokens)' : 'Deriv App ID (requis pour les jetons pat_...)'}
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="ex: 12345 (App PAT créée sur developers.deriv.com)"
+                          value={newDerivAppId}
+                          onChange={(e) => setNewDerivAppId(e.target.value)}
+                          className="w-full rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 font-mono dark:text-white"
+                        />
+                        <p className="text-[10px] text-gray-400 mt-1">
+                          Sur{' '}
+                          <a href="https://developers.deriv.com" target="_blank" rel="noreferrer" className="text-cyan-500 underline font-semibold">
+                            developers.deriv.com
+                          </a>
+                          , créez une application de type <strong>PAT</strong> et collez son <strong>App ID</strong> ici (facultatif si déjà configuré côté serveur).
+                        </p>
+                      </div>
+                    </>
+                  )}
+
                   <div>
-                    <label className="block text-gray-500 mb-1">{isEn ? 'Account ID / Login' : 'Identifiant / Login Compte'}</label>
+                    <label className="block text-gray-500 mb-1">
+                      {newBroker === 'deriv'
+                        ? (isEn ? 'Account ID (Optional — auto-detected)' : 'Identifiant Compte (Optionnel — détecté auto)')
+                        : (isEn ? 'Account ID / Login' : 'Identifiant / Login Compte')}
+                    </label>
                     <input
                       type="text"
-                      placeholder="ex: CR123456 ou UID"
+                      placeholder={newBroker === 'deriv' ? 'Laissez vide (détecté automatiquement via le jeton)' : 'ex: UID Binance'}
                       value={newAccountId}
                       onChange={(e) => setNewAccountId(e.target.value)}
                       className="w-full rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 font-mono dark:text-white"
@@ -2701,7 +2766,7 @@ export default function ManagedTrading() {
 
                   <div>
                     <label className="block text-gray-500 mb-1">
-                      {newBroker === 'deriv' ? 'Jeton API Deriv (API Token)' : 'Clé API Binance'}
+                      {newBroker === 'deriv' ? 'Jeton API Deriv (API Token / pat_...)' : 'Clé API Binance'}
                     </label>
                     <input
                       type="password"
@@ -2809,17 +2874,29 @@ export default function ManagedTrading() {
             {/* DERIV GUIDE */}
             {guideBrokerTab === 'deriv' && (
               <div className="space-y-4 text-xs">
+                <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-amber-200 flex items-start gap-2.5">
+                  <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <p className="font-bold text-amber-300">Important — Sélection du compte Démo ou Réel AVANT de créer le token :</p>
+                    <p className="text-[11px] leading-relaxed">
+                      • Pour créer un token pour un <strong>compte Démo</strong>, vous devez <strong>au préalable sélectionner votre compte Démo</strong> (en haut à droite sur Deriv) <strong>avant</strong> de créer le token.<br />
+                      • Pareil pour un <strong>compte Réel</strong> : sélectionnez d&apos;abord votre compte <strong>Réel</strong> sur Deriv <strong>avant</strong> de créer le token.<br />
+                      • Les anciens identifiants <code>CR...</code> ne sont plus requis : laissez le champ <em>Identifiant Compte</em> vide, AI Scanner récupère automatiquement votre compte depuis le jeton.
+                    </p>
+                  </div>
+                </div>
+
                 {/* Steps List */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5">
                   <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3">
                     <span className="flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-white font-bold text-[10px] mb-1.5">1</span>
-                    <h5 className="font-bold text-slate-200">Accéder aux API</h5>
-                    <p className="text-[11px] text-slate-400 mt-1">Sur Deriv.com : <strong>Paramètres du compte</strong> &gt; <strong>Sécurité &amp; sûreté</strong> &gt; <strong>Jeton d'API</strong>.</p>
+                    <h5 className="font-bold text-slate-200">Choisir Démo ou Réel</h5>
+                    <p className="text-[11px] text-slate-400 mt-1">Basculez d&apos;abord Deriv sur <strong>Démo</strong> ou <strong>Réel</strong>, puis ouvrez <strong>Paramètres &gt; Jeton d&apos;API</strong>.</p>
                   </div>
                   <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3">
                     <span className="flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-white font-bold text-[10px] mb-1.5">2</span>
-                    <h5 className="font-bold text-slate-200">Nommer le jeton</h5>
-                    <p className="text-[11px] text-slate-400 mt-1">Saisissez un nom reconnaissable (ex: <code>AIscanner Bot</code>).</p>
+                    <h5 className="font-bold text-slate-200">App ID (pour pat_...)</h5>
+                    <p className="text-[11px] text-slate-400 mt-1">Sur <strong>developers.deriv.com</strong>, créez une app de type <strong>PAT</strong> pour obtenir votre <strong>Deriv App ID</strong>.</p>
                   </div>
                   <div className="rounded-xl border border-red-500/30 bg-red-500/5 p-3">
                     <span className="flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-white font-bold text-[10px] mb-1.5">3</span>
@@ -2829,7 +2906,7 @@ export default function ManagedTrading() {
                   <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3">
                     <span className="flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-white font-bold text-[10px] mb-1.5">4</span>
                     <h5 className="font-bold text-slate-200">Créer &amp; Coller</h5>
-                    <p className="text-[11px] text-slate-400 mt-1">Cliquez sur <strong>Créer</strong>, copiez le jeton et collez-le dans AI Scanner.</p>
+                    <p className="text-[11px] text-slate-400 mt-1">Collez votre <strong>Deriv App ID</strong> et le <strong>Jeton</strong> dans AI Scanner (laissez l&apos;identifiant vide).</p>
                   </div>
                 </div>
 

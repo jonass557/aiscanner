@@ -34,6 +34,11 @@ const brokerAccountSchema = new mongoose.Schema(
       required: true,
       trim: true,
     },
+    appId: {
+      type: String,
+      default: '',
+      trim: true,
+    },
     accountType: {
       type: String,
       enum: ['demo', 'real', 'paper'],
