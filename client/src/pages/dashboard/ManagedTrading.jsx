@@ -2729,21 +2729,20 @@ export default function ManagedTrading() {
 
                       <div>
                         <label className="block text-gray-500 mb-1">
-                          {isEn ? 'Deriv App ID (required for pat_ tokens)' : 'Deriv App ID (requis pour les jetons pat_...)'}
+                          {isEn ? 'Deriv App ID (Optional — preconfigured)' : 'Deriv App ID (Optionnel — déjà préconfiguré)'}
                         </label>
                         <input
                           type="text"
-                          placeholder="ex: 12345 (App PAT créée sur developers.deriv.com)"
+                          placeholder="Laissez vide (utilise l'App ID admin : 35abx...)"
                           value={newDerivAppId}
                           onChange={(e) => setNewDerivAppId(e.target.value)}
                           className="w-full rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 font-mono dark:text-white"
                         />
                         <p className="text-[10px] text-gray-400 mt-1">
-                          Sur{' '}
+                          Déjà configuré globalement par l&apos;administrateur. Laissez vide ou saisissez votre propre App ID depuis{' '}
                           <a href="https://developers.deriv.com" target="_blank" rel="noreferrer" className="text-cyan-500 underline font-semibold">
                             developers.deriv.com
-                          </a>
-                          , créez une application de type <strong>PAT</strong> et collez son <strong>App ID</strong> ici (facultatif si déjà configuré côté serveur).
+                          </a>.
                         </p>
                       </div>
                     </>

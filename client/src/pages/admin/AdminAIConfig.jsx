@@ -61,6 +61,10 @@ const FIELD_META = {
   'payments.sebpay.secretKey': { label: 'Clé secrète SebPay', secret: true },
   'payments.sebpay.baseUrl': { label: 'URL de base SebPay', hint: 'https://new.sebpay.bj/api' },
   'payments.sebpay.callbackUrl': { label: 'URL de callback SebPay' },
+  'brokers.deriv.appId': {
+    label: 'Deriv App ID (AI Delegate — Jetons pat_...)',
+    hint: 'App ID de votre application PAT créée sur developers.deriv.com (préconfiguré : 35abxETTpVErJ5gtPy1IL).',
+  },
   'features.requireEmailVerification': {
     label: 'Vérification email obligatoire',
     hint: "Exige un code OTP par email avant de scanner. Désactivé, l'accès est immédiat.",
@@ -442,6 +446,59 @@ export default function AdminAIConfig() {
               {copiedWebhook ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
               {copiedWebhook ? 'Copié !' : 'Copier l\'URL'}
             </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Carte spéciale 1b : Deriv App ID (AI Delegate & Ordres Directs) */}
+      <div className="relative overflow-hidden rounded-2xl border border-rose-500/30 bg-gradient-to-br from-slate-900 via-slate-800 to-rose-950/30 p-6 shadow-xl">
+        <div className="relative z-10 space-y-4">
+          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+            <div className="flex items-center gap-3">
+              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-rose-500/20 text-rose-400 ring-1 ring-rose-500/40 font-black text-lg">
+                D
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-xl font-bold text-white">Deriv API (AI Delegate — Connexion Directe)</h2>
+                  {values['brokers.deriv.appId'] ? (
+                    <Badge tone="green"><CheckCircle2 className="h-3.5 w-3.5" /> App ID Actif</Badge>
+                  ) : (
+                    <Badge tone="yellow"><XCircle className="h-3.5 w-3.5" /> À configurer</Badge>
+                  )}
+                </div>
+                <p className="text-xs text-slate-400">
+                  Identifiant d&apos;application PAT (<code className="text-rose-300">developers.deriv.com</code>) utilisé automatiquement par tous les utilisateurs pour connecter leur jeton Deriv (<code className="text-rose-300">pat_...</code>).
+                </p>
+              </div>
+            </div>
+            <Button
+              variant="primary"
+              size="sm"
+              loading={saving}
+              onClick={() => save([{ key: 'brokers.deriv.appId', value: (values['brokers.deriv.appId'] || '').trim() }])}
+              className="bg-rose-600 hover:bg-rose-500 text-white font-semibold shrink-0"
+            >
+              <Save className="h-4 w-4" /> Enregistrer Deriv App ID
+            </Button>
+          </div>
+
+          <div className="grid gap-3 md:grid-cols-2 items-end">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-300">
+                Deriv App ID (Application PAT)
+              </label>
+              <input
+                type="text"
+                value={values['brokers.deriv.appId'] ?? ''}
+                onChange={(e) => onChange('brokers.deriv.appId', e.target.value)}
+                placeholder="Ex : 35abxETTpVErJ5gtPy1IL"
+                className="w-full rounded-xl border border-slate-700 bg-slate-900/90 px-3 py-2.5 font-mono text-sm text-white placeholder-slate-500 focus:border-rose-500 focus:outline-none focus:ring-1 focus:ring-rose-500"
+              />
+            </div>
+            <p className="text-xs text-slate-400">
+              Préconfiguré avec <code className="text-emerald-300">35abxETTpVErJ5gtPy1IL</code>. Vous pouvez le modifier à tout moment depuis ce panneau sans redémarrer le serveur.
+            </p>
           </div>
         </div>
       </div>

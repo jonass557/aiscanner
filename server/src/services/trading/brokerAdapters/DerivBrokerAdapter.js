@@ -1,5 +1,6 @@
 import { BaseBrokerAdapter } from './BaseBrokerAdapter.js';
 import logger from '../../../config/logger.js';
+import appConfig from '../../../config/index.js';
 
 const DERIV_API_V1_BASE = 'https://api.derivws.com/trading/v1';
 const DERIV_LEGACY_WS_ENDPOINTS = [
@@ -41,7 +42,12 @@ export class DerivBrokerAdapter extends BaseBrokerAdapter {
   }
 
   _resolveAppId(account) {
-    return String(account?.appId || process.env.DERIV_APP_ID || '').trim();
+    return String(
+      account?.appId ||
+      appConfig.brokers?.deriv?.appId ||
+      process.env.DERIV_APP_ID ||
+      '35abxETTpVErJ5gtPy1IL'
+    ).trim();
   }
 
   /**

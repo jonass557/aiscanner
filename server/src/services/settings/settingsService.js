@@ -59,6 +59,9 @@ export const SETTING_DEFS = [
   { key: 'payments.sebpay.baseUrl', path: 'payments.sebpay.baseUrl', category: 'payments', secret: false },
   { key: 'payments.sebpay.callbackUrl', path: 'payments.sebpay.callbackUrl', category: 'payments', secret: false },
 
+  // --- Brokers (AI Delegate: Deriv PAT App ID) ------------------------------
+  { key: 'brokers.deriv.appId', path: 'brokers.deriv.appId', category: 'payments', secret: false },
+
   // --- Features: behavioral toggles -----------------------------------------
   { key: 'features.requireEmailVerification', path: 'features.requireEmailVerification', category: 'features', secret: false, type: 'boolean' },
   { key: 'features.freeTrialEnabled', path: 'features.freeTrialEnabled', category: 'features', secret: false, type: 'boolean' },

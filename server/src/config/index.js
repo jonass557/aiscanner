@@ -187,6 +187,12 @@ const config = {
     faviconUrl: process.env.BRAND_FAVICON_URL || '',
   },
 
+  brokers: {
+    deriv: {
+      appId: process.env.DERIV_APP_ID || '35abxETTpVErJ5gtPy1IL',
+    },
+  },
+
   // Feature flags — toggle product behaviors without code changes.
   features: {
     // Gate sensitive actions (scan, multi-timeframe, trade validator) behind a

@@ -311,10 +311,32 @@ describe('AI Managed Trading - Risk & Execution Engine', () => {
       ).rejects.toThrow('LECTURE SEULE');
     });
 
-    it('guides user clearly when pat_ token is submitted without a Deriv App ID', async () => {
+    it('uses configured global Deriv App ID when user leaves App ID blank, and respects overrides', async () => {
       const adapter = new DerivBrokerAdapter();
-      const prevEnv = process.env.DERIV_APP_ID;
-      delete process.env.DERIV_APP_ID;
+      const seenHeaders = [];
+      const origFetch = globalThis.fetch;
+      globalThis.fetch = async (url, opts) => {
+        seenHeaders.push(opts?.headers?.['Deriv-App-ID']);
+        if (String(url).endsWith('/options/accounts')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                data: [{ account_id: 'OPT-DEMO-1', account_type: 'demo', currency: 'USD', balance: '5000.00' }],
+              }),
+          };
+        }
+        if (String(url).endsWith('/otp')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ websocket_url: 'wss://api.derivws.com/trading/v1/options/ws/demo?otp=ok' }),
+          };
+        }
+        return { ok: false, status: 404, text: async () => 'not found' };
+      };
+
       try {
         const res = await adapter.validatePermissions({
           accountId: 'ACCOUNT-1',
@@ -322,11 +344,19 @@ describe('AI Managed Trading - Risk & Execution Engine', () => {
           token: 'pat_example123456',
           accountType: 'demo',
         });
-        expect(res.success).toBe(false);
-        expect(res.error).toContain('Deriv App ID');
-        expect(res.error).toContain('developers.deriv.com');
+        expect(res.success).toBe(true);
+        expect(res.appId).toBe('35abxETTpVErJ5gtPy1IL');
+        expect(seenHeaders[0]).toBe('35abxETTpVErJ5gtPy1IL');
+
+        const overrideRes = await adapter.validatePermissions({
+          accountId: 'ACCOUNT-1',
+          appId: 'customApp77',
+          token: 'pat_example123456',
+          accountType: 'demo',
+        });
+        expect(overrideRes.appId).toBe('customApp77');
       } finally {
-        if (prevEnv !== undefined) process.env.DERIV_APP_ID = prevEnv;
+        globalThis.fetch = origFetch;
       }
     });
 

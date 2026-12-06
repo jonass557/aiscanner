@@ -7,6 +7,7 @@ import Opportunity from '../models/Opportunity.js';
 import { executeManagedOrder, triggerEmergencyStop, resetEmergencyStop as serviceResetEmergency } from '../services/trading/orderExecutionService.js';
 import { getBrokerAdapter } from '../services/trading/brokerAdapters/BrokerAdapterFactory.js';
 import { getQuote } from '../services/marketData/index.js';
+import appConfig from '../config/index.js';
 import logger from '../config/logger.js';
 
 /**
@@ -176,7 +177,12 @@ export const connectBrokerAccount = asyncHandler(async (req, res) => {
   }
 
   const adapter = getBrokerAdapter(broker);
-  const resolvedAppId = String(appId || process.env.DERIV_APP_ID || '').trim();
+  const resolvedAppId = String(
+    appId ||
+    appConfig.brokers?.deriv?.appId ||
+    process.env.DERIV_APP_ID ||
+    '35abxETTpVErJ5gtPy1IL'
+  ).trim();
 
   // Validate credentials with the broker adapter
   const validation = await adapter.validatePermissions({
