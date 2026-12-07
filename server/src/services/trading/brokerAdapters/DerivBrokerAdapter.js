@@ -294,6 +294,23 @@ export class DerivBrokerAdapter extends BaseBrokerAdapter {
     return { balance, currency, accountsMap };
   }
 
+  _extractOtpWsUrl(otpRes, accountType = 'demo') {
+    const direct =
+      otpRes?.data?.url ||
+      otpRes?.data?.websocket_url ||
+      otpRes?.data?.ws_url ||
+      otpRes?.url ||
+      otpRes?.websocket_url ||
+      otpRes?.ws_url;
+    if (direct) return String(direct);
+    const rawOtp = otpRes?.data?.otp || otpRes?.otp;
+    if (rawOtp) {
+      const segment = String(accountType || '').toLowerCase() === 'real' ? 'real' : 'demo';
+      return `${DERIV_API_V1_BASE.replace(/^https:/i, 'wss:')}/options/ws/${segment}?otp=${encodeURIComponent(String(rawOtp))}`;
+    }
+    return null;
+  }
+
   /**
    * Inspect a single Deriv PAT Options account: issue OTP and query live WebSocket balance.
    */
@@ -316,7 +333,7 @@ export class DerivBrokerAdapter extends BaseBrokerAdapter {
         method: 'POST',
         body: {},
       });
-      const wsUrl = otpRes?.websocket_url || otpRes?.data?.websocket_url;
+      const wsUrl = this._extractOtpWsUrl(otpRes, accType);
       if (wsUrl) {
         canTrade = true;
         try {
@@ -658,6 +675,8 @@ export class DerivBrokerAdapter extends BaseBrokerAdapter {
       equity: val.equity,
       currency: val.currency,
       accountType: val.accountType,
+      canTrade: val.canTrade,
+      permissions: val.permissions,
     };
   }
 
@@ -682,7 +701,7 @@ export class DerivBrokerAdapter extends BaseBrokerAdapter {
         `/options/accounts/${encodeURIComponent(account.accountId)}/otp`,
         { token, appId, method: 'POST', body: {} }
       );
-      const wsUrl = otpRes?.websocket_url || otpRes?.data?.websocket_url;
+      const wsUrl = this._extractOtpWsUrl(otpRes, account.accountType);
       if (!wsUrl) {
         throw new Error("Deriv n'a pas renvoyé d'URL WebSocket OTP pour ce compte.");
       }

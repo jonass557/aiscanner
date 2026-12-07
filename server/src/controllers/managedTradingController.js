@@ -418,13 +418,13 @@ export const getBrokerAccounts = asyncHandler(async (req, res) => {
     .select('+encryptedToken +encryptedSecret')
     .sort({ createdAt: -1 });
 
-  // Refresh live broker balances (Deriv / Binance); bypass 15s throttle if forced or balance is still 0
+  // Refresh live broker balances & permissions (Deriv / Binance); bypass 15s throttle if forced, balance=0, or read-only
   await Promise.all(
     accounts.map(async (acc) => {
       if (acc.broker === 'paper' || acc.accountType === 'paper') return;
       if (acc.connectionStatus !== 'connected') return;
       const ageMs = acc.lastConnectedAt ? Date.now() - new Date(acc.lastConnectedAt).getTime() : Infinity;
-      const skipThrottle = forceRefresh || Number(acc.balance || 0) === 0;
+      const skipThrottle = forceRefresh || Number(acc.balance || 0) === 0 || !acc.isTradeAuthorized;
       if (!skipThrottle && ageMs < 15000) return;
       try {
         const adapter = getBrokerAdapter(acc.broker);
@@ -434,6 +434,8 @@ export const getBrokerAccounts = asyncHandler(async (req, res) => {
           acc.equity = Number(snap.equity ?? snap.balance);
           if (snap.currency) acc.currency = snap.currency;
           if (snap.accountType) acc.accountType = snap.accountType;
+          if (snap.canTrade != null) acc.isTradeAuthorized = Boolean(snap.canTrade);
+          if (Array.isArray(snap.permissions) && snap.permissions.length > 0) acc.permissions = snap.permissions;
           acc.lastConnectedAt = new Date();
           await acc.save();
         }

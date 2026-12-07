@@ -701,5 +701,88 @@ describe('AI Managed Trading - Risk & Execution Engine', () => {
         globalThis.WebSocket = origWs;
       }
     });
+
+    it('extracts Deriv OTP ws URL from { data: { url, otp } } and OTP-only payloads so Trade authorization is granted', async () => {
+      const adapter = new DerivBrokerAdapter();
+      const origFetch = globalThis.fetch;
+      const origWs = globalThis.WebSocket;
+      const connectedUrls = [];
+
+      globalThis.fetch = async (url) => {
+        const s = String(url);
+        if (s.endsWith('/options/accounts')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                data: [
+                  { account_id: 'OPT-DEMO-A', account_type: 'demo', currency: 'USD', balance: 10000 },
+                  { account_id: 'OPT-REAL-B', account_type: 'real', currency: 'USD', balance: 0 },
+                ],
+              }),
+          };
+        }
+        if (s.includes('/OPT-DEMO-A/otp')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                data: { otp: 'demoOtp1', url: 'wss://api.derivws.com/trading/v1/options/ws/demo?otp=demoOtp1' },
+              }),
+          };
+        }
+        if (s.includes('/OPT-REAL-B/otp')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ data: { otp: 'realOtpOnly' } }),
+          };
+        }
+        return { ok: false, status: 404, text: async () => 'not found' };
+      };
+      globalThis.WebSocket = class MockOtpWs {
+        constructor(wsUrl) {
+          connectedUrls.push(wsUrl);
+          this.wsUrl = wsUrl;
+          this.readyState = 1;
+          setTimeout(() => this.onopen?.(), 0);
+        }
+        send() {
+          const isReal = this.wsUrl.includes('/ws/real');
+          setTimeout(() => {
+            this.onmessage?.({
+              data: JSON.stringify({
+                msg_type: 'balance',
+                balance: { balance: isReal ? 0.27 : 10000, currency: 'USD' },
+              }),
+            });
+          }, 0);
+        }
+        close() {}
+      };
+      globalThis.WebSocket.OPEN = 1;
+      globalThis.WebSocket.CONNECTING = 0;
+
+      try {
+        const res = await adapter.validatePermissions({
+          accountId: 'ACCOUNT-1',
+          token: 'pat_otp_data_url_1442',
+          accountType: 'demo',
+        });
+        expect(res.success).toBe(true);
+        expect(res.canTrade).toBe(true);
+        expect(res.permissions).toContain('trade');
+        const realAcc = res.accounts.find((a) => a.accountType === 'real');
+        expect(realAcc?.canTrade).toBe(true);
+        expect(realAcc?.balance).toBe(0.27);
+        expect(connectedUrls).toContain('wss://api.derivws.com/trading/v1/options/ws/demo?otp=demoOtp1');
+        expect(connectedUrls).toContain('wss://api.derivws.com/trading/v1/options/ws/real?otp=realOtpOnly');
+      } finally {
+        globalThis.fetch = origFetch;
+        globalThis.WebSocket = origWs;
+      }
+    });
   });
 });

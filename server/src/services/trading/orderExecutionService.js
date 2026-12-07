@@ -34,8 +34,34 @@ export const executeManagedOrder = async ({
   let brokerAccount = account;
   if (!brokerAccount) {
     if (config.activeBrokerAccountId) {
-      brokerAccount = await BrokerAccount.findById(config.activeBrokerAccountId);
+      brokerAccount = await BrokerAccount.findById(config.activeBrokerAccountId).select('+encryptedToken +encryptedSecret');
     }
+  } else if (brokerAccount._id && !brokerAccount.encryptedToken && brokerAccount.broker !== 'paper') {
+    brokerAccount = (await BrokerAccount.findById(brokerAccount._id).select('+encryptedToken +encryptedSecret')) || brokerAccount;
+  }
+
+  // Self-heal permissions/balance before pre-flight if a connected Deriv account was previously cached read-only
+  if (
+    brokerAccount &&
+    brokerAccount.broker === 'deriv' &&
+    brokerAccount.connectionStatus === 'connected' &&
+    !brokerAccount.isTradeAuthorized
+  ) {
+    try {
+      const adapter = getBrokerAdapter('deriv');
+      const liveVal = await adapter.validatePermissions(brokerAccount);
+      if (liveVal?.success) {
+        brokerAccount.isTradeAuthorized = Boolean(liveVal.canTrade);
+        if (Array.isArray(liveVal.permissions) && liveVal.permissions.length > 0) {
+          brokerAccount.permissions = liveVal.permissions;
+        }
+        if (liveVal.balance != null && Number.isFinite(Number(liveVal.balance))) {
+          brokerAccount.balance = Number(liveVal.balance);
+          brokerAccount.equity = Number(liveVal.equity ?? liveVal.balance);
+        }
+        await brokerAccount.save();
+      }
+    } catch {}
   }
 
   // If no live broker account connected and mode is paper, create or resolve paper account
