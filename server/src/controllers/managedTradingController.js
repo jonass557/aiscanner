@@ -249,7 +249,34 @@ export const connectBrokerAccount = asyncHandler(async (req, res) => {
  */
 export const getBrokerAccounts = asyncHandler(async (req, res) => {
   const userId = req.user._id;
-  const accounts = await BrokerAccount.find({ userId }).sort({ createdAt: -1 }).lean();
+  const forceRefresh = req.query?.refresh === '1' || req.query?.refresh === 'true';
+  const accounts = await BrokerAccount.find({ userId })
+    .select('+encryptedToken +encryptedSecret')
+    .sort({ createdAt: -1 });
+
+  // Refresh live broker balances (Deriv / Binance) with 15s throttle to avoid rate limits
+  await Promise.all(
+    accounts.map(async (acc) => {
+      if (acc.broker === 'paper' || acc.accountType === 'paper') return;
+      if (acc.connectionStatus !== 'connected') return;
+      const ageMs = acc.lastConnectedAt ? Date.now() - new Date(acc.lastConnectedAt).getTime() : Infinity;
+      if (!forceRefresh && ageMs < 15000) return;
+      try {
+        const adapter = getBrokerAdapter(acc.broker);
+        const snap = await adapter.getAccountSnapshot(acc);
+        if (snap && snap.balance != null && Number.isFinite(Number(snap.balance))) {
+          acc.balance = Number(snap.balance);
+          acc.equity = Number(snap.equity ?? snap.balance);
+          if (snap.currency) acc.currency = snap.currency;
+          if (snap.accountType) acc.accountType = snap.accountType;
+          acc.lastConnectedAt = new Date();
+          await acc.save();
+        }
+      } catch (err) {
+        logger.warn(`Broker balance refresh skipped for ${acc.broker} (${acc.accountId}): ${err.message}`);
+      }
+    })
+  );
 
   const openPositions = await ManagedOrder.find({
     userId,
@@ -257,7 +284,8 @@ export const getBrokerAccounts = asyncHandler(async (req, res) => {
   }).lean();
 
   const enhancedAccounts = await Promise.all(
-    accounts.map(async (acc) => {
+    accounts.map(async (accDoc) => {
+      const acc = accDoc.toJSON();
       const accPositions = openPositions.filter(
         (p) => String(p.brokerAccountId) === String(acc._id)
       );
@@ -284,10 +312,11 @@ export const getBrokerAccounts = asyncHandler(async (req, res) => {
         }
       }
 
-      const balance = Number(acc.balance || 10000);
+      const balance = acc.balance != null ? Number(acc.balance) : (acc.accountType === 'paper' ? 10000 : 0);
       const equity = Number((balance + totalPnL).toFixed(2));
       return {
         ...acc,
+        balance,
         equity,
         unrealizedPnL: Number(totalPnL.toFixed(2)),
       };

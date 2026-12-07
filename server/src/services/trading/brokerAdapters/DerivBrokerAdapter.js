@@ -259,8 +259,10 @@ export class DerivBrokerAdapter extends BaseBrokerAdapter {
         ? 'real'
         : 'demo';
 
-    // Verify OTP issuance confirms live Trade/WebSocket authority
+    // Verify OTP issuance confirms live Trade/WebSocket authority AND fetch real-time balance
     let canTrade = false;
+    let liveBalance = chosen.balance != null ? Number(chosen.balance) : null;
+    let liveCurrency = chosen.currency ? String(chosen.currency).toUpperCase() : null;
     try {
       const otpRes = await this._sendDerivRest(`/options/accounts/${encodeURIComponent(resolvedAccountId)}/otp`, {
         token,
@@ -269,10 +271,24 @@ export class DerivBrokerAdapter extends BaseBrokerAdapter {
         body: {},
       });
       const wsUrl = otpRes?.websocket_url || otpRes?.data?.websocket_url;
-      if (wsUrl) canTrade = true;
+      if (wsUrl) {
+        canTrade = true;
+        try {
+          const balRes = await this._sendWsRoundTrip(wsUrl, { balance: 1 }, 6000);
+          if (balRes?.balance && balRes.balance.balance != null) {
+            const parsedBal = Number(balRes.balance.balance);
+            if (Number.isFinite(parsedBal)) liveBalance = parsedBal;
+            if (balRes.balance.currency) liveCurrency = String(balRes.balance.currency).toUpperCase();
+          }
+        } catch (balErr) {
+          logger.warn(`Deriv WS live balance lookup warning for ${resolvedAccountId}: ${balErr.message}`);
+        }
+      }
     } catch (otpErr) {
       logger.warn(`Deriv PAT OTP check warning for ${resolvedAccountId}: ${otpErr.message}`);
     }
+
+    const finalBalance = Number.isFinite(liveBalance) ? liveBalance : 0;
 
     return {
       success: true,
@@ -281,9 +297,9 @@ export class DerivBrokerAdapter extends BaseBrokerAdapter {
       permissions: canTrade ? ['read', 'trade'] : ['read'],
       accountId: resolvedAccountId,
       appId,
-      currency: String(chosen.currency || 'USD').toUpperCase(),
-      balance: Number(chosen.balance ?? 0),
-      equity: Number(chosen.balance ?? 0),
+      currency: liveCurrency || 'USD',
+      balance: finalBalance,
+      equity: finalBalance,
       accountType: resolvedType,
     };
   }

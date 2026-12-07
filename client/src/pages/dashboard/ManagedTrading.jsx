@@ -171,7 +171,6 @@ export default function ManagedTrading() {
   const [newBroker, setNewBroker] = useState('deriv');
   const [newAccountName, setNewAccountName] = useState('');
   const [newAccountId, setNewAccountId] = useState('');
-  const [newDerivAppId, setNewDerivAppId] = useState('');
   const [newToken, setNewToken] = useState('');
   const [newSecret, setNewSecret] = useState('');
   const [newAccountType, setNewAccountType] = useState('demo');
@@ -306,12 +305,12 @@ export default function ManagedTrading() {
   }, [stratCategory, pairSearchQuery]);
 
   // Load configuration, accounts, positions, and history with resilient Promise.allSettled
-  const loadData = useCallback(async (isBg = false) => {
+  const loadData = useCallback(async (isBg = false, forceBrokerRefresh = false) => {
     if (!isBg) setRefreshing(true);
     try {
       const results = await Promise.allSettled([
         managedTradingApi.getConfig(),
-        managedTradingApi.getBrokerAccounts(),
+        managedTradingApi.getBrokerAccounts(forceBrokerRefresh ? { refresh: '1' } : undefined),
         managedTradingApi.getPositions(),
         managedTradingApi.getOrders({ limit: 40 }),
         opportunityApi.list({ tab: 'active' }),
@@ -541,9 +540,14 @@ export default function ManagedTrading() {
   }, [openPositions, getLivePositionMetrics]);
 
   const liveSimulatedEquity = useMemo(() => {
-    const baseBal = Number(activeAccount?.balance || 10000);
+    const baseBal =
+      activeAccount?.balance != null
+        ? Number(activeAccount.balance)
+        : activeAccount?.accountType === 'paper'
+        ? 10000
+        : 0;
     return baseBal + totalOpenPnL;
-  }, [activeAccount?.balance, totalOpenPnL]);
+  }, [activeAccount?.balance, activeAccount?.accountType, totalOpenPnL]);
 
   // Explicit Account Selection Handler
   const handleSelectAccount = async (accId) => {
@@ -770,7 +774,6 @@ export default function ManagedTrading() {
         broker: newBroker,
         accountName: newAccountName,
         accountId: newAccountId || (newBroker === 'paper' ? 'PAPER-01' : 'ACCOUNT-1'),
-        appId: newBroker === 'deriv' ? newDerivAppId.trim() : undefined,
         token: newToken.trim(),
         secret: newSecret.trim(),
         accountType: newAccountType,
@@ -779,7 +782,6 @@ export default function ManagedTrading() {
       setAddAccountModalOpen(false);
       setNewAccountName('');
       setNewAccountId('');
-      setNewDerivAppId('');
       setNewToken('');
       setNewSecret('');
 
@@ -1947,12 +1949,12 @@ export default function ManagedTrading() {
               >
                 ● {activeAccount?.accountType === 'paper'
                   ? 'Simulation Démo'
-                  : activeAccount?.isTradeAuthorized
-                  ? 'Trading Autorisé'
-                  : 'Lecture Seule'}
+                  : activeAccount
+                  ? `${activeAccount.accountType === 'real' ? 'Réel' : 'Démo'} · ${activeAccount.isTradeAuthorized ? 'Trading Autorisé' : 'Lecture Seule'}`
+                  : 'Non connecté'}
               </span>
 
-              {/* Dynamic live simulated equity moving with active position gains/losses */}
+              {/* Dynamic live balance moving with active position gains/losses */}
               <div className="flex items-baseline gap-1.5">
                 <span className="text-sm font-black font-mono text-gray-900 dark:text-white">
                   {Number(liveSimulatedEquity).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {activeAccount?.currency || 'USD'}
@@ -1965,14 +1967,26 @@ export default function ManagedTrading() {
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setDepositModalOpen(true)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-500 dark:text-cyan-400 border border-cyan-500/30 transition shadow-sm"
-              title="Ajouter ou recharger le solde de simulation"
-            >
-              <Plus className="h-3 w-3" /> {isEn ? 'Deposit Demo' : 'Ajouter Solde Démo'}
-            </button>
+            {activeAccount?.accountType === 'paper' || activeAccount?.broker === 'paper' ? (
+              <button
+                type="button"
+                onClick={() => setDepositModalOpen(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-500 dark:text-cyan-400 border border-cyan-500/30 transition shadow-sm"
+                title="Ajouter ou recharger le solde de simulation"
+              >
+                <Plus className="h-3 w-3" /> {isEn ? 'Deposit Demo' : 'Ajouter Solde Démo'}
+              </button>
+            ) : activeAccount ? (
+              <button
+                type="button"
+                onClick={() => loadData(false, true)}
+                disabled={refreshing}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-500/10 hover:bg-slate-500/20 text-slate-600 dark:text-slate-300 border border-slate-500/30 transition"
+                title="Actualiser le solde depuis le courtier"
+              >
+                <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} /> {isEn ? 'Sync Balance' : 'Actualiser solde'}
+              </button>
+            ) : null}
           </div>
           {activeAccount?.accountType === 'paper' && (
             <div className="mt-1.5 pt-1.5 border-t border-gray-100 dark:border-gray-800 flex items-center justify-between text-[10px] text-gray-500 dark:text-gray-400 font-mono">
@@ -2693,59 +2707,38 @@ export default function ManagedTrading() {
               {newBroker !== 'paper' && (
                 <>
                   {newBroker === 'deriv' && (
-                    <>
-                      <div>
-                        <label className="block text-gray-500 mb-1">
-                          {isEn ? 'Deriv Account Mode' : 'Type de Compte Deriv'}
-                        </label>
-                        <div className="grid grid-cols-2 gap-2">
-                          <button
-                            type="button"
-                            onClick={() => setNewAccountType('demo')}
-                            className={`py-2 rounded-xl border font-bold transition ${
-                              newAccountType === 'demo'
-                                ? 'border-amber-500 bg-amber-500/15 text-amber-500'
-                                : 'border-gray-300 dark:border-gray-700 text-gray-500'
-                            }`}
-                          >
-                            Compte Démo
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setNewAccountType('real')}
-                            className={`py-2 rounded-xl border font-bold transition ${
-                              newAccountType === 'real'
-                                ? 'border-emerald-500 bg-emerald-500/15 text-emerald-500'
-                                : 'border-gray-300 dark:border-gray-700 text-gray-500'
-                            }`}
-                          >
-                            Compte Réel
-                          </button>
-                        </div>
-                        <p className="text-[10px] text-amber-600 dark:text-amber-400 mt-1 font-medium">
-                          ⚠️ Sur Deriv, sélectionnez d&apos;abord votre compte <strong>{newAccountType === 'demo' ? 'Démo' : 'Réel'}</strong> AVANT de créer votre token (idem pour l&apos;autre mode).
-                        </p>
+                    <div>
+                      <label className="block text-gray-500 mb-1">
+                        {isEn ? 'Deriv Account Mode' : 'Type de Compte Deriv'}
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setNewAccountType('demo')}
+                          className={`py-2 rounded-xl border font-bold transition ${
+                            newAccountType === 'demo'
+                              ? 'border-amber-500 bg-amber-500/15 text-amber-500'
+                              : 'border-gray-300 dark:border-gray-700 text-gray-500'
+                          }`}
+                        >
+                          Compte Démo
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setNewAccountType('real')}
+                          className={`py-2 rounded-xl border font-bold transition ${
+                            newAccountType === 'real'
+                              ? 'border-emerald-500 bg-emerald-500/15 text-emerald-500'
+                              : 'border-gray-300 dark:border-gray-700 text-gray-500'
+                          }`}
+                        >
+                          Compte Réel
+                        </button>
                       </div>
-
-                      <div>
-                        <label className="block text-gray-500 mb-1">
-                          {isEn ? 'Deriv App ID (Optional — preconfigured)' : 'Deriv App ID (Optionnel — déjà préconfiguré)'}
-                        </label>
-                        <input
-                          type="text"
-                          placeholder="Laissez vide (utilise l'App ID admin : 35abx...)"
-                          value={newDerivAppId}
-                          onChange={(e) => setNewDerivAppId(e.target.value)}
-                          className="w-full rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 font-mono dark:text-white"
-                        />
-                        <p className="text-[10px] text-gray-400 mt-1">
-                          Déjà configuré globalement par l&apos;administrateur. Laissez vide ou saisissez votre propre App ID depuis{' '}
-                          <a href="https://developers.deriv.com" target="_blank" rel="noreferrer" className="text-cyan-500 underline font-semibold">
-                            developers.deriv.com
-                          </a>.
-                        </p>
-                      </div>
-                    </>
+                      <p className="text-[10px] text-amber-600 dark:text-amber-400 mt-1 font-medium">
+                        ⚠️ Sur Deriv, sélectionnez d&apos;abord votre compte <strong>{newAccountType === 'demo' ? 'Démo' : 'Réel'}</strong> AVANT de créer votre token (idem pour l&apos;autre mode).
+                      </p>
+                    </div>
                   )}
 
                   <div>
@@ -2894,8 +2887,8 @@ export default function ManagedTrading() {
                   </div>
                   <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3">
                     <span className="flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-white font-bold text-[10px] mb-1.5">2</span>
-                    <h5 className="font-bold text-slate-200">App ID (pour pat_...)</h5>
-                    <p className="text-[11px] text-slate-400 mt-1">Sur <strong>developers.deriv.com</strong>, créez une app de type <strong>PAT</strong> pour obtenir votre <strong>Deriv App ID</strong>.</p>
+                    <h5 className="font-bold text-slate-200">Nommer le jeton</h5>
+                    <p className="text-[11px] text-slate-400 mt-1">Donnez un nom reconnaissable (ex : <code>AIscanner Bot</code>).</p>
                   </div>
                   <div className="rounded-xl border border-red-500/30 bg-red-500/5 p-3">
                     <span className="flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-white font-bold text-[10px] mb-1.5">3</span>
@@ -2905,7 +2898,7 @@ export default function ManagedTrading() {
                   <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3">
                     <span className="flex h-5 w-5 items-center justify-center rounded-full bg-red-500 text-white font-bold text-[10px] mb-1.5">4</span>
                     <h5 className="font-bold text-slate-200">Créer &amp; Coller</h5>
-                    <p className="text-[11px] text-slate-400 mt-1">Collez votre <strong>Deriv App ID</strong> et le <strong>Jeton</strong> dans AI Scanner (laissez l&apos;identifiant vide).</p>
+                    <p className="text-[11px] text-slate-400 mt-1">Copiez votre <strong>Jeton API</strong> et collez-le dans AI Managed Trading (laissez l&apos;identifiant vide).</p>
                   </div>
                 </div>
 

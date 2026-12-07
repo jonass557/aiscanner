@@ -360,6 +360,61 @@ describe('AI Managed Trading - Risk & Execution Engine', () => {
       }
     });
 
+    it('fetches live real-time Deriv balance via OTP WebSocket { balance: 1 } when REST /options/accounts omits balance', async () => {
+      const adapter = new DerivBrokerAdapter();
+      const origFetch = globalThis.fetch;
+      const origWs = globalThis.WebSocket;
+      globalThis.fetch = async (url) => {
+        if (String(url).endsWith('/options/accounts')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ data: [{ account_id: 'OPT-REAL-99', account_type: 'real', currency: 'USD' }] }),
+          };
+        }
+        if (String(url).endsWith('/otp')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ websocket_url: 'wss://api.derivws.com/trading/v1/options/ws/real?otp=live123' }),
+          };
+        }
+        return { ok: false, status: 404, text: async () => 'not found' };
+      };
+      globalThis.WebSocket = class MockWs {
+        constructor() {
+          this.readyState = 1;
+          setTimeout(() => this.onopen?.(), 0);
+        }
+        send() {
+          setTimeout(() => {
+            this.onmessage?.({
+              data: JSON.stringify({ msg_type: 'balance', balance: { balance: 428.75, currency: 'USD' } }),
+            });
+          }, 0);
+        }
+        close() {}
+      };
+      globalThis.WebSocket.OPEN = 1;
+      globalThis.WebSocket.CONNECTING = 0;
+
+      try {
+        const res = await adapter.validatePermissions({
+          accountId: 'ACCOUNT-1',
+          token: 'pat_real123456',
+          accountType: 'real',
+        });
+        expect(res.success).toBe(true);
+        expect(res.accountType).toBe('real');
+        expect(res.balance).toBe(428.75);
+        expect(res.equity).toBe(428.75);
+        expect(res.currency).toBe('USD');
+      } finally {
+        globalThis.fetch = origFetch;
+        globalThis.WebSocket = origWs;
+      }
+    });
+
     it('authenticates pat_ token cleanly via Deriv v1 REST /options/accounts and /otp', async () => {
       const adapter = new DerivBrokerAdapter();
       const origFetch = globalThis.fetch;
