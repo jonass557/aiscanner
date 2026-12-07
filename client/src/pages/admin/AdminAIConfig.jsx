@@ -62,7 +62,7 @@ const FIELD_META = {
   'payments.sebpay.baseUrl': { label: 'URL de base SebPay', hint: 'https://new.sebpay.bj/api' },
   'payments.sebpay.callbackUrl': { label: 'URL de callback SebPay' },
   'brokers.deriv.appId': {
-    label: 'Deriv App ID (AI Delegate — Jetons pat_...)',
+    label: 'Deriv App ID (AI Managed Trading — Jetons pat_...)',
     hint: 'App ID de votre application PAT créée sur developers.deriv.com (préconfiguré : 35abxETTpVErJ5gtPy1IL).',
   },
   'features.requireEmailVerification': {
@@ -450,7 +450,7 @@ export default function AdminAIConfig() {
         </div>
       </div>
 
-      {/* Carte spéciale 1b : Deriv App ID (AI Delegate & Ordres Directs) */}
+      {/* Carte spéciale 1b : Deriv App ID (AI Managed Trading & Ordres Directs) */}
       <div className="relative overflow-hidden rounded-2xl border border-rose-500/30 bg-gradient-to-br from-slate-900 via-slate-800 to-rose-950/30 p-6 shadow-xl">
         <div className="relative z-10 space-y-4">
           <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
@@ -460,7 +460,7 @@ export default function AdminAIConfig() {
               </div>
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
-                  <h2 className="text-xl font-bold text-white">Deriv API (AI Delegate — Connexion Directe)</h2>
+                  <h2 className="text-xl font-bold text-white">Deriv API (AI Managed Trading — Connexion Directe)</h2>
                   {values['brokers.deriv.appId'] ? (
                     <Badge tone="green"><CheckCircle2 className="h-3.5 w-3.5" /> App ID Actif</Badge>
                   ) : (
