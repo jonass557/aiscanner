@@ -324,6 +324,90 @@ export const connectBrokerAccount = asyncHandler(async (req, res) => {
 });
 
 /**
+ * Shared live PnL calculator for open positions (uses Deriv live contract profit when available,
+ * otherwise market quote diff). Auto-reconciles contracts already closed at broker SL/TP.
+ */
+const enrichOpenPositionMetrics = async (pos, accDoc = null) => {
+  let currentPrice = Number(pos.executionPrice || pos.requestedPrice || pos.signalPrice || 1.0);
+  let liveBrokerProfit = null;
+
+  if (accDoc && accDoc.broker === 'deriv' && pos.brokerPositionId && accDoc.connectionStatus === 'connected') {
+    try {
+      const adapter = getBrokerAdapter('deriv');
+      if (typeof adapter.getOpenContractSnapshot === 'function') {
+        const poc = await adapter.getOpenContractSnapshot(accDoc, pos.brokerPositionId);
+        if (poc) {
+          if (poc.currentSpot && poc.currentSpot > 0) currentPrice = poc.currentSpot;
+          if (poc.profit != null && Number.isFinite(Number(poc.profit))) {
+            liveBrokerProfit = Number(poc.profit);
+          }
+          if (poc.isSold) {
+            await ManagedOrder.updateOne(
+              { _id: pos._id, status: { $in: ['FILLED', 'ACCEPTED', 'SUBMITTED'] } },
+              {
+                $set: {
+                  status: 'CLOSED',
+                  closedAt: new Date(),
+                  closeReason: (liveBrokerProfit ?? 0) >= 0 ? 'take_profit' : 'stop_loss',
+                  closePrice: poc.sellPrice || currentPrice,
+                  realizedPnL: Number((liveBrokerProfit ?? 0).toFixed(2)),
+                },
+              }
+            );
+            return null;
+          }
+        }
+      }
+    } catch {}
+  }
+
+  if (liveBrokerProfit == null) {
+    try {
+      const quote = await getQuote(pos.symbol);
+      if (quote?.price && Number(quote.price) > 0) {
+        currentPrice = Number(quote.price);
+      }
+    } catch {}
+  }
+
+  const entryPrice = Number(pos.executionPrice || pos.requestedPrice || pos.signalPrice || currentPrice);
+  const volume = Number(pos.volume || 1);
+  const symUpper = String(pos.symbol || '').toUpperCase();
+  const isForex =
+    !symUpper.includes('BTC') &&
+    !symUpper.includes('ETH') &&
+    !symUpper.includes('VOLATILITY') &&
+    !symUpper.includes('BOOM') &&
+    !symUpper.includes('CRASH') &&
+    pos.market === 'forex';
+  const contractSize = isForex ? 100000 : 1;
+
+  let pnl = liveBrokerProfit != null ? liveBrokerProfit : 0;
+  let pnlPercent = 0;
+
+  if (liveBrokerProfit == null && entryPrice > 0) {
+    pnl = pos.direction === 'BUY'
+      ? (currentPrice - entryPrice) * volume * contractSize
+      : (entryPrice - currentPrice) * volume * contractSize;
+  }
+
+  if (entryPrice > 0) {
+    const refDenominator = liveBrokerProfit != null && pos.volume > 0 ? Number(pos.volume) : entryPrice;
+    pnlPercent = liveBrokerProfit != null
+      ? (pnl / Math.max(1, refDenominator)) * 100
+      : ((pos.direction === 'BUY' ? currentPrice - entryPrice : entryPrice - currentPrice) / entryPrice) * 100;
+  }
+
+  return {
+    ...pos,
+    currentPrice: Number(currentPrice.toFixed(currentPrice > 100 ? 2 : 5)),
+    unrealizedPnL: Number(pnl.toFixed(2)),
+    liveBrokerProfit,
+    pnlPercent: Number(pnlPercent.toFixed(2)),
+  };
+};
+
+/**
  * GET /api/v1/managed-trading/broker-accounts
  * Returns accounts with real-time equity & unrealized PnL computed from active positions.
  */
@@ -334,13 +418,14 @@ export const getBrokerAccounts = asyncHandler(async (req, res) => {
     .select('+encryptedToken +encryptedSecret')
     .sort({ createdAt: -1 });
 
-  // Refresh live broker balances (Deriv / Binance) with 15s throttle to avoid rate limits
+  // Refresh live broker balances (Deriv / Binance); bypass 15s throttle if forced or balance is still 0
   await Promise.all(
     accounts.map(async (acc) => {
       if (acc.broker === 'paper' || acc.accountType === 'paper') return;
       if (acc.connectionStatus !== 'connected') return;
       const ageMs = acc.lastConnectedAt ? Date.now() - new Date(acc.lastConnectedAt).getTime() : Infinity;
-      if (!forceRefresh && ageMs < 15000) return;
+      const skipThrottle = forceRefresh || Number(acc.balance || 0) === 0;
+      if (!skipThrottle && ageMs < 15000) return;
       try {
         const adapter = getBrokerAdapter(acc.broker);
         const snap = await adapter.getAccountSnapshot(acc);
@@ -372,24 +457,8 @@ export const getBrokerAccounts = asyncHandler(async (req, res) => {
 
       let totalPnL = 0;
       for (const pos of accPositions) {
-        let curPrice = pos.executionPrice || pos.requestedPrice || pos.signalPrice || 1.0;
-        try {
-          const q = await getQuote(pos.symbol);
-          if (q?.price && Number(q.price) > 0) curPrice = Number(q.price);
-        } catch (e) {}
-
-        const entryPrice = Number(pos.executionPrice || pos.requestedPrice || curPrice);
-        const volume = Number(pos.volume || 1);
-        const isForex = !pos.symbol.includes('BTC') && !pos.symbol.includes('ETH') && !pos.symbol.includes('VOLATILITY') && !pos.symbol.includes('BOOM') && !pos.symbol.includes('CRASH') && pos.market === 'forex';
-        const contractSize = isForex ? 100000 : 1;
-
-        if (entryPrice > 0) {
-          if (pos.direction === 'BUY') {
-            totalPnL += (curPrice - entryPrice) * volume * contractSize;
-          } else {
-            totalPnL += (entryPrice - curPrice) * volume * contractSize;
-          }
-        }
+        const enriched = await enrichOpenPositionMetrics(pos, accDoc);
+        if (enriched) totalPnL += Number(enriched.unrealizedPnL || 0);
       }
 
       const balance = acc.balance != null ? Number(acc.balance) : (acc.accountType === 'paper' ? 10000 : 0);
@@ -545,43 +614,21 @@ export const getPositions = asyncHandler(async (req, res) => {
     status: { $in: ['FILLED', 'ACCEPTED', 'SUBMITTED'] },
   }).populate('brokerAccountId', 'accountName broker accountType currency balance equity').lean();
 
-  const enhancedPositions = await Promise.all(
+  const accountIds = [...new Set(openPositions.map((p) => String(p.brokerAccountId?._id || p.brokerAccountId || '')).filter(Boolean))];
+  const fullAccounts = accountIds.length
+    ? await BrokerAccount.find({ _id: { $in: accountIds } }).select('+encryptedToken +encryptedSecret')
+    : [];
+  const accountMap = new Map(fullAccounts.map((a) => [String(a._id), a]));
+
+  const maybePositions = await Promise.all(
     openPositions.map(async (pos) => {
-      let currentPrice = pos.executionPrice || pos.requestedPrice || pos.signalPrice || 1.0;
-      try {
-        const quote = await getQuote(pos.symbol);
-        if (quote?.price && Number(quote.price) > 0) {
-          currentPrice = Number(quote.price);
-        }
-      } catch (err) {}
-
-      const entryPrice = Number(pos.executionPrice || pos.requestedPrice || pos.signalPrice || currentPrice);
-      const volume = Number(pos.volume || 1);
-      const isForex = !pos.symbol.includes('BTC') && !pos.symbol.includes('ETH') && !pos.symbol.includes('VOLATILITY') && !pos.symbol.includes('BOOM') && !pos.symbol.includes('CRASH') && pos.market === 'forex';
-      const contractSize = isForex ? 100000 : 1;
-
-      let pnl = 0;
-      let pnlPercent = 0;
-      if (entryPrice > 0) {
-        if (pos.direction === 'BUY') {
-          pnl = (currentPrice - entryPrice) * volume * contractSize;
-          pnlPercent = ((currentPrice - entryPrice) / entryPrice) * 100;
-        } else {
-          pnl = (entryPrice - currentPrice) * volume * contractSize;
-          pnlPercent = ((entryPrice - currentPrice) / entryPrice) * 100;
-        }
-      }
-
-      return {
-        ...pos,
-        currentPrice: Number(currentPrice.toFixed(currentPrice > 100 ? 2 : 5)),
-        unrealizedPnL: Number(pnl.toFixed(2)),
-        pnlPercent: Number(pnlPercent.toFixed(2)),
-      };
+      const accIdStr = String(pos.brokerAccountId?._id || pos.brokerAccountId || '');
+      const fullAcc = accountMap.get(accIdStr) || null;
+      return enrichOpenPositionMetrics(pos, fullAcc);
     })
   );
 
-  return sendSuccess(res, 200, { positions: enhancedPositions });
+  return sendSuccess(res, 200, { positions: maybePositions.filter(Boolean) });
 });
 
 /**
@@ -594,7 +641,7 @@ export const closePosition = asyncHandler(async (req, res) => {
     throw ApiError.notFound('Position introuvable.');
   }
 
-  const account = await BrokerAccount.findById(order.brokerAccountId);
+  const account = await BrokerAccount.findById(order.brokerAccountId).select('+encryptedToken +encryptedSecret');
   let closePrice = order.executionPrice || order.requestedPrice;
 
   try {
@@ -604,24 +651,55 @@ export const closePosition = asyncHandler(async (req, res) => {
 
   const entryPrice = Number(order.executionPrice || order.requestedPrice || closePrice);
   const volume = Number(order.volume || 1);
-  const isForex = !order.symbol.includes('BTC') && !order.symbol.includes('ETH') && !order.symbol.includes('VOLATILITY') && !order.symbol.includes('BOOM') && !order.symbol.includes('CRASH') && order.market === 'forex';
+  const symUpper = String(order.symbol || '').toUpperCase();
+  const isForex =
+    !symUpper.includes('BTC') &&
+    !symUpper.includes('ETH') &&
+    !symUpper.includes('VOLATILITY') &&
+    !symUpper.includes('BOOM') &&
+    !symUpper.includes('CRASH') &&
+    order.market === 'forex';
   const contractSize = isForex ? 100000 : 1;
-  const pnl = order.direction === 'BUY'
+  let finalPnl = order.direction === 'BUY'
     ? (closePrice - entryPrice) * volume * contractSize
     : (entryPrice - closePrice) * volume * contractSize;
 
   if (account) {
     if (account.accountType === 'paper' || account.broker === 'paper') {
-      account.balance = Math.max(0, Number(account.balance || 10000) + pnl);
+      account.balance = Math.max(0, Number((Number(account.balance || 10000) + finalPnl).toFixed(2)));
       account.equity = account.balance;
       await account.save();
     } else {
       const adapter = getBrokerAdapter(account.broker);
       try {
-        await adapter.closePosition(account, order.brokerPositionId || order.brokerOrderId);
+        const brokerClose = await adapter.closePosition(account, order.brokerPositionId || order.brokerOrderId);
+        if (brokerClose?.realizedPnL != null && Number.isFinite(Number(brokerClose.realizedPnL))) {
+          finalPnl = Number(brokerClose.realizedPnL);
+        }
+        if (brokerClose?.soldPrice != null && Number.isFinite(Number(brokerClose.soldPrice))) {
+          closePrice = Number(brokerClose.soldPrice);
+        }
+        if (brokerClose?.balanceAfter != null && Number.isFinite(Number(brokerClose.balanceAfter))) {
+          account.balance = Number(brokerClose.balanceAfter);
+        } else {
+          account.balance = Math.max(0, Number((Number(account.balance || 0) + finalPnl).toFixed(2)));
+        }
+        account.equity = account.balance;
+        await account.save();
       } catch (err) {
         logger.warn(`Could not close on broker side: ${err.message}`);
       }
+    }
+  }
+
+  if (finalPnl < 0) {
+    const config = await ManagedTradingConfig.findOne({ userId });
+    if (config) {
+      config.ensureDailyMetricsReset();
+      config.dailyMetrics.realizedLossToday = Number(
+        (Number(config.dailyMetrics.realizedLossToday || 0) + Math.abs(finalPnl)).toFixed(2)
+      );
+      await config.save();
     }
   }
 
@@ -629,12 +707,13 @@ export const closePosition = asyncHandler(async (req, res) => {
   order.closedAt = new Date();
   order.closeReason = 'manual_close';
   order.closePrice = Number(Number(closePrice).toFixed(closePrice > 100 ? 2 : 5));
-  order.realizedPnL = Number(pnl.toFixed(2));
+  order.realizedPnL = Number(finalPnl.toFixed(2));
   await order.save();
 
   return sendSuccess(res, 200, {
     order,
-    message: `Position fermée avec succès. P&L réalisé : ${pnl >= 0 ? '+' : ''}${pnl.toFixed(2)} $`,
+    account,
+    message: `Position fermée avec succès. P&L réalisé : ${finalPnl >= 0 ? '+' : ''}${finalPnl.toFixed(2)} $`,
   });
 });
 

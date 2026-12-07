@@ -391,7 +391,10 @@ export default function ManagedTrading() {
     let pnl = 0;
     let pnlPercent = 0;
 
-    if (entryPrice > 0 && curPrice > 0) {
+    if (pos.liveBrokerProfit != null && Number.isFinite(Number(pos.liveBrokerProfit))) {
+      pnl = Number(pos.liveBrokerProfit);
+      pnlPercent = Number(pos.pnlPercent) || 0;
+    } else if (entryPrice > 0 && curPrice > 0) {
       if (pos.direction === 'BUY') {
         pnl = (curPrice - entryPrice) * volume * contractSize;
         pnlPercent = ((curPrice - entryPrice) / entryPrice) * 100;
@@ -531,7 +534,22 @@ export default function ManagedTrading() {
     return brokerAccounts[0];
   }, [brokerAccounts, config?.activeBrokerAccountId]);
 
-  // Real-time calculation of total portfolio unrealized P&L and live simulated equity
+  // Real-time calculation of total portfolio unrealized P&L and live equity scoped to active account
+  const activeAccountOpenPositions = useMemo(() => {
+    if (!activeAccount?._id) return openPositions;
+    const activeId = String(activeAccount._id);
+    return openPositions.filter(
+      (p) => String(p.brokerAccountId?._id || p.brokerAccountId || '') === activeId
+    );
+  }, [openPositions, activeAccount?._id]);
+
+  const activeAccountOpenPnL = useMemo(() => {
+    return activeAccountOpenPositions.reduce((acc, p) => {
+      const m = getLivePositionMetrics(p);
+      return acc + m.pnl;
+    }, 0);
+  }, [activeAccountOpenPositions, getLivePositionMetrics]);
+
   const totalOpenPnL = useMemo(() => {
     return openPositions.reduce((acc, p) => {
       const m = getLivePositionMetrics(p);
@@ -546,8 +564,8 @@ export default function ManagedTrading() {
         : activeAccount?.accountType === 'paper'
         ? 10000
         : 0;
-    return baseBal + totalOpenPnL;
-  }, [activeAccount?.balance, activeAccount?.accountType, totalOpenPnL]);
+    return baseBal + activeAccountOpenPnL;
+  }, [activeAccount?.balance, activeAccount?.accountType, activeAccountOpenPnL]);
 
   // Explicit Account Selection Handler
   const handleSelectAccount = async (accId) => {
@@ -823,13 +841,13 @@ export default function ManagedTrading() {
     }
   };
 
-  // Close Open Position
+  // Close Open Position immediately at market price (even before SL/TP)
   const handleClosePosition = async (posId) => {
-    if (!window.confirm(isEn ? 'Close this position at market price?' : 'Fermer cette position au prix du marché ?')) return;
+    if (!window.confirm(isEn ? 'Close this position at market price?' : 'Clôturer cette position immédiatement au prix du marché ?')) return;
     try {
-      await managedTradingApi.closePosition(posId);
-      toast.success(isEn ? 'Position closed' : 'Position clôturée');
-      loadData();
+      const { data } = await managedTradingApi.closePosition(posId);
+      toast.success(data?.message || (isEn ? 'Position closed' : 'Position clôturée'));
+      await loadData(false, true);
     } catch (err) {
       toast.error(err?.response?.data?.message || 'Erreur lors de la clôture');
     }
@@ -1111,9 +1129,13 @@ export default function ManagedTrading() {
 
     // Auto-resolve activeAccount if not selected yet (pick first connected or paper)
     let targetAccount = activeAccount;
-    if (!targetAccount && accounts.length > 0) {
-      targetAccount = accounts.find((a) => a.connectionStatus === 'connected') || accounts[0];
-      setActiveAccount(targetAccount);
+    if (!targetAccount && brokerAccounts.length > 0) {
+      targetAccount = brokerAccounts.find((a) => a.connectionStatus === 'connected') || brokerAccounts[0];
+      if (targetAccount?._id) {
+        try {
+          await managedTradingApi.selectBrokerAccount(targetAccount._id);
+        } catch {}
+      }
     }
 
     if (!targetAccount) {
@@ -1961,9 +1983,9 @@ export default function ManagedTrading() {
                 <span className="text-sm font-black font-mono text-gray-900 dark:text-white">
                   {Number(liveSimulatedEquity).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {activeAccount?.currency || 'USD'}
                 </span>
-                {totalOpenPnL !== 0 && (
-                  <span className={`text-[10px] font-extrabold font-mono px-1.5 py-0.5 rounded ${totalOpenPnL >= 0 ? 'bg-emerald-500/20 text-emerald-500 dark:text-emerald-400 border border-emerald-500/30' : 'bg-rose-500/20 text-rose-500 dark:text-rose-400 border border-rose-500/30'}`}>
-                    {totalOpenPnL >= 0 ? '+' : ''}{totalOpenPnL.toFixed(2)} $
+                {activeAccountOpenPnL !== 0 && (
+                  <span className={`text-[10px] font-extrabold font-mono px-1.5 py-0.5 rounded ${activeAccountOpenPnL >= 0 ? 'bg-emerald-500/20 text-emerald-500 dark:text-emerald-400 border border-emerald-500/30' : 'bg-rose-500/20 text-rose-500 dark:text-rose-400 border border-rose-500/30'}`}>
+                    {activeAccountOpenPnL >= 0 ? '+' : ''}{activeAccountOpenPnL.toFixed(2)} $
                   </span>
                 )}
               </div>
@@ -2022,10 +2044,10 @@ export default function ManagedTrading() {
               })}
             </div>
           )}
-          {activeAccount?.accountType === 'paper' && (
+          {activeAccount && (activeAccount.accountType === 'paper' || activeAccount.accountType === 'demo' || activeAccountOpenPositions.length > 0) && (
             <div className="mt-1.5 pt-1.5 border-t border-gray-100 dark:border-gray-800 flex items-center justify-between text-[10px] text-gray-500 dark:text-gray-400 font-mono">
-              <span>Solde base: {Number(activeAccount?.balance || 10000).toLocaleString('en-US', { minimumFractionDigits: 2 })} $</span>
-              <span>Fonds propres: <strong className={totalOpenPnL >= 0 ? 'text-emerald-500 dark:text-emerald-400' : 'text-rose-500 dark:text-rose-400'}>{Number(liveSimulatedEquity).toLocaleString('en-US', { minimumFractionDigits: 2 })} $</strong></span>
+              <span>Solde base: {Number(activeAccount?.balance ?? (activeAccount?.accountType === 'paper' ? 10000 : 0)).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {activeAccount?.currency || 'USD'}</span>
+              <span>Solde en direct: <strong className={activeAccountOpenPnL >= 0 ? 'text-emerald-500 dark:text-emerald-400' : 'text-rose-500 dark:text-rose-400'}>{Number(liveSimulatedEquity).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {activeAccount?.currency || 'USD'}</strong></span>
             </div>
           )}
         </div>

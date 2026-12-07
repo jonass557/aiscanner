@@ -173,7 +173,15 @@ export const validateOrderPreFlight = async ({
   const stopLoss = Number(opportunity?.stopLoss);
   const takeProfit = opportunity?.takeProfit1 ? Number(opportunity.takeProfit1) : null;
   const direction = String(opportunity?.direction || 'BUY').toUpperCase();
-  const accountEquity = Number(account.equity || account.balance || 10000);
+  const rawEquity =
+    account.equity != null && Number(account.equity) > 0
+      ? Number(account.equity)
+      : account.balance != null
+      ? Number(account.balance)
+      : account.accountType === 'paper'
+      ? 10000
+      : 0;
+  const accountEquity = Number.isFinite(rawEquity) ? rawEquity : 0;
 
   if (!entryPrice || !stopLoss) {
     return {

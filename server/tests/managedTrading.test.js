@@ -547,5 +547,159 @@ describe('AI Managed Trading - Risk & Execution Engine', () => {
         globalThis.WebSocket = origWs;
       }
     });
+
+    it('falls back to Deriv Wallet API v1 for Real $0.27 balance and skips unrelated WS frames', async () => {
+      const adapter = new DerivBrokerAdapter();
+      const origFetch = globalThis.fetch;
+      const origWs = globalThis.WebSocket;
+      globalThis.fetch = async (url) => {
+        const s = String(url);
+        if (s.endsWith('/options/accounts')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                data: [
+                  { account_id: 'OPT-DEMO-1', account_type: 'demo', currency: 'USD', balance: 10000 },
+                  { account_id: 'OPT-REAL-1', account_type: 'real', currency: 'USD', balance: 0 },
+                ],
+              }),
+          };
+        }
+        if (s.endsWith('/otp')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ websocket_url: 'wss://api.derivws.com/trading/v1/options/ws/real?otp=w1' }),
+          };
+        }
+        if (s.includes('/wallet/v1/wallets')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                wallets: [{ wallet_id: 'CRW99', currency: 'USD', balance: '0,27', is_default: 1, status: 'active' }],
+              }),
+          };
+        }
+        return { ok: false, status: 404, text: async () => 'not found' };
+      };
+      globalThis.WebSocket = class MockFrameWs {
+        constructor() {
+          this.readyState = 1;
+          setTimeout(() => this.onopen?.(), 0);
+        }
+        send() {
+          // Emit unrelated welcome frame first, then actual balance frame
+          setTimeout(() => {
+            this.onmessage?.({ data: JSON.stringify({ msg_type: 'website_status', website_status: { site_status: 'up' } }) });
+            this.onmessage?.({ data: JSON.stringify({ msg_type: 'balance', balance: { balance: 0, currency: 'USD' } }) });
+          }, 0);
+        }
+        close() {}
+      };
+      globalThis.WebSocket.OPEN = 1;
+      globalThis.WebSocket.CONNECTING = 0;
+
+      try {
+        const res = await adapter.validatePermissions({
+          accountId: 'ACCOUNT-1',
+          token: 'pat_wallet_fallback_1',
+          accountType: 'real',
+        });
+        expect(res.success).toBe(true);
+        const realAcc = res.accounts.find((a) => a.accountType === 'real');
+        expect(realAcc?.balance).toBe(0.27);
+        expect(res.balance).toBe(0.27);
+      } finally {
+        globalThis.fetch = origFetch;
+        globalThis.WebSocket = origWs;
+      }
+    });
+
+    it('executes Deriv Multiplier order and closes open contract immediately via sell at market', async () => {
+      const adapter = new DerivBrokerAdapter();
+      const origFetch = globalThis.fetch;
+      const origWs = globalThis.WebSocket;
+      const sentPayloads = [];
+
+      globalThis.fetch = async (url) => {
+        if (String(url).endsWith('/otp')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ websocket_url: 'wss://api.derivws.com/trading/v1/options/ws/demo?otp=exec1' }),
+          };
+        }
+        return { ok: false, status: 404, text: async () => 'not found' };
+      };
+      globalThis.WebSocket = class MockExecWs {
+        constructor() {
+          this.readyState = 1;
+          setTimeout(() => this.onopen?.(), 0);
+        }
+        send(raw) {
+          const payload = JSON.parse(raw);
+          sentPayloads.push(payload);
+          setTimeout(() => {
+            if (payload.buy) {
+              this.onmessage?.({
+                data: JSON.stringify({
+                  msg_type: 'buy',
+                  buy: { contract_id: 987654321, transaction_id: 112233, entry_spot: 1.085, ask_price: 10 },
+                }),
+              });
+            } else if (payload.sell) {
+              this.onmessage?.({
+                data: JSON.stringify({
+                  msg_type: 'sell',
+                  sell: { transaction_id: 445566, sold_for: 20, profit: 10, balance_after: 10010 },
+                }),
+              });
+            }
+          }, 0);
+        }
+        close() {}
+      };
+      globalThis.WebSocket.OPEN = 1;
+      globalThis.WebSocket.CONNECTING = 0;
+
+      const demoAccount = {
+        accountId: 'OPT-DEMO-1',
+        currency: 'USD',
+        balance: 10000,
+        isTradeAuthorized: true,
+        getToken: () => 'pat_exec_demo_123',
+      };
+
+      try {
+        const execRes = await adapter.executeOrder(demoAccount, {
+          symbol: 'EURUSD',
+          direction: 'BUY',
+          volume: 0.05,
+          riskAmount: 10,
+          requestedPrice: 1.085,
+          stopLoss: 1.08,
+          takeProfit: 1.095,
+          idempotencyKey: 'key-123',
+        });
+        expect(execRes.success).toBe(true);
+        expect(execRes.brokerPositionId).toBe('987654321');
+        expect(sentPayloads[0].parameters.symbol).toBe('frxEURUSD');
+        expect(sentPayloads[0].parameters.multiplier).toBe(100);
+        expect(sentPayloads[0].parameters.amount).toBe(10);
+
+        const closeRes = await adapter.closePosition(demoAccount, '987654321');
+        expect(closeRes.success).toBe(true);
+        expect(closeRes.realizedPnL).toBe(10);
+        expect(closeRes.balanceAfter).toBe(10010);
+        expect(sentPayloads[1]).toEqual({ sell: 987654321, price: 0 });
+      } finally {
+        globalThis.fetch = origFetch;
+        globalThis.WebSocket = origWs;
+      }
+    });
   });
 });

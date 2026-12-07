@@ -165,6 +165,7 @@ export const executeManagedOrder = async ({
       market: opp.market,
       direction: opp.direction,
       volume: sizing.executableVolume,
+      riskAmount: sizing.actualLossAtSL,
       orderType: 'MARKET',
       requestedPrice: managedOrder.requestedPrice,
       stopLoss: managedOrder.stopLoss,

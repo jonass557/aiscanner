@@ -2,7 +2,8 @@ import { BaseBrokerAdapter } from './BaseBrokerAdapter.js';
 import logger from '../../../config/logger.js';
 import appConfig from '../../../config/index.js';
 
-const DERIV_API_V1_BASE = 'https://api.derivws.com/trading/v1';
+const DERIV_API_HOST = 'https://api.derivws.com';
+const DERIV_API_V1_BASE = `${DERIV_API_HOST}/trading/v1`;
 const DERIV_LEGACY_WS_ENDPOINTS = [
   'wss://ws.derivws.com/websockets/v3',
   'wss://green.derivws.com/websockets/v3',
@@ -10,17 +11,43 @@ const DERIV_LEGACY_WS_ENDPOINTS = [
 
 const DERIV_SYMBOL_MAP = {
   'Volatility 75 Index': 'R_75',
+  VOLATILITY75: 'R_75',
+  V75: 'R_75',
   'Volatility 100 Index': 'R_100',
+  VOLATILITY100: 'R_100',
+  V100: 'R_100',
   'Volatility 50 Index': 'R_50',
+  VOLATILITY50: 'R_50',
+  V50: 'R_50',
   'Volatility 25 Index': 'R_25',
+  VOLATILITY25: 'R_25',
+  V25: 'R_25',
   'Volatility 10 Index': 'R_10',
+  VOLATILITY10: 'R_10',
+  V10: 'R_10',
   'Boom 1000 Index': 'BOOM1000',
   'Crash 1000 Index': 'CRASH1000',
   'Boom 500 Index': 'BOOM500',
   'Crash 500 Index': 'CRASH500',
   'Boom 300 Index': 'BOOM300',
   'Crash 300 Index': 'CRASH300',
-  'Step Index': 'STP_1',
+  'Step Index': 'stpRNG',
+  EURUSD: 'frxEURUSD',
+  GBPUSD: 'frxGBPUSD',
+  USDJPY: 'frxUSDJPY',
+  EURJPY: 'frxEURJPY',
+  GBPJPY: 'frxGBPJPY',
+  AUDUSD: 'frxAUDUSD',
+  USDCAD: 'frxUSDCAD',
+  USDCHF: 'frxUSDCHF',
+  NZDUSD: 'frxNZDUSD',
+  XAUUSD: 'frxXAUUSD',
+  GOLD: 'frxXAUUSD',
+  BTCUSD: 'cryBTCUSD',
+  BTCUSDT: 'cryBTCUSD',
+  ETHUSD: 'cryETHUSD',
+  ETHUSDT: 'cryETHUSD',
+  LTCUSD: 'cryLTCUSD',
 };
 
 /**
@@ -65,7 +92,8 @@ export class DerivBrokerAdapter extends BaseBrokerAdapter {
       if (appId) headers['Deriv-App-ID'] = appId;
       if (body != null) headers['Content-Type'] = 'application/json';
 
-      const res = await fetch(`${DERIV_API_V1_BASE}${path}`, {
+      const targetUrl = String(path).startsWith('http') ? path : `${DERIV_API_V1_BASE}${path}`;
+      const res = await fetch(targetUrl, {
         method,
         headers,
         body: body != null ? JSON.stringify(body) : undefined,
@@ -105,8 +133,9 @@ export class DerivBrokerAdapter extends BaseBrokerAdapter {
 
   /**
    * Perform a single request/response round-trip over a Deriv WebSocket URL.
+   * When expectedMsgType is specified, ignores unrelated initial/system frames.
    */
-  async _sendWsRoundTrip(wsUrl, requestPayload, timeoutMs = 12000) {
+  async _sendWsRoundTrip(wsUrl, requestPayload, timeoutMs = 12000, expectedMsgType = null) {
     if (typeof WebSocket === 'undefined') {
       throw new Error('WebSocket natif indisponible dans cette version de Node.js (utilisez Node 22+ ou un jeton PAT).');
     }
@@ -146,16 +175,24 @@ export class DerivBrokerAdapter extends BaseBrokerAdapter {
 
       ws.onmessage = (event) => {
         if (settled) return;
-        settled = true;
-        cleanup();
         try {
           const data = JSON.parse(event.data);
           if (data.error) {
+            settled = true;
+            cleanup();
             reject(new Error(data.error.message || "Erreur retournée par l'API Deriv"));
-          } else {
-            resolve(data);
+            return;
           }
+          if (expectedMsgType && data.msg_type && data.msg_type !== expectedMsgType && !data[expectedMsgType]) {
+            // Skip unrelated initial/ping frames while waiting for target response
+            return;
+          }
+          settled = true;
+          cleanup();
+          resolve(data);
         } catch (err) {
+          settled = true;
+          cleanup();
           reject(new Error(`Réponse Deriv invalide: ${err.message}`));
         }
       };
@@ -164,6 +201,13 @@ export class DerivBrokerAdapter extends BaseBrokerAdapter {
         fail(`Connexion WebSocket Deriv impossible (${err?.message || 'réseau/Cloudflare'}).`);
       };
     });
+  }
+
+  _resolveDerivSymbol(symbol) {
+    const raw = String(symbol || '').trim();
+    if (DERIV_SYMBOL_MAP[raw]) return DERIV_SYMBOL_MAP[raw];
+    const clean = raw.replace('/', '').toUpperCase();
+    return DERIV_SYMBOL_MAP[clean] || raw;
   }
 
   /**
@@ -175,7 +219,12 @@ export class DerivBrokerAdapter extends BaseBrokerAdapter {
       return Number.isFinite(raw) ? raw : null;
     }
     if (typeof raw === 'string') {
-      const cleaned = raw.replace(/[^0-9.-]+/g, '');
+      let str = raw.trim();
+      // Support European decimal comma (e.g. "0,27") when no dot is present
+      if (str.includes(',') && !str.includes('.')) {
+        str = str.replace(',', '.');
+      }
+      const cleaned = str.replace(/[^0-9.-]+/g, '');
       if (!cleaned) return null;
       const num = Number(cleaned);
       return Number.isFinite(num) ? num : null;
@@ -191,6 +240,7 @@ export class DerivBrokerAdapter extends BaseBrokerAdapter {
         raw.cashBalance,
         raw.cash,
         raw.equity,
+        raw.converted_balance,
         raw.total?.amount,
         raw.total?.balance,
       ];
@@ -270,7 +320,7 @@ export class DerivBrokerAdapter extends BaseBrokerAdapter {
       if (wsUrl) {
         canTrade = true;
         try {
-          const balRes = await this._sendWsRoundTrip(wsUrl, { balance: 1 }, 6000);
+          const balRes = await this._sendWsRoundTrip(wsUrl, { balance: 1 }, 6000, 'balance');
           const parsedWs = this._parseWsBalancePayload(balRes, accId);
           if (parsedWs.balance != null) liveBalance = parsedWs.balance;
           if (parsedWs.currency) liveCurrency = parsedWs.currency;
@@ -298,6 +348,39 @@ export class DerivBrokerAdapter extends BaseBrokerAdapter {
       status: item.status || (item.is_disabled ? 'disabled' : 'active'),
       accountsMap,
     };
+  }
+
+  /**
+   * Optional fallback lookup against Deriv Wallet API v1 for Real accounts whose
+   * funds remain inside a unified Deriv Wallet (e.g., $0.27 USD fiat wallet).
+   */
+  async _fetchWalletBalances({ token, appId }) {
+    try {
+      const payload = await this._sendDerivRest(`${DERIV_API_HOST}/wallet/v1/wallets`, {
+        token,
+        appId,
+        method: 'GET',
+        timeoutMs: 6000,
+      });
+      const wallets = Array.isArray(payload?.wallets)
+        ? payload.wallets
+        : Array.isArray(payload?.data)
+        ? payload.data
+        : Array.isArray(payload)
+        ? payload
+        : [];
+      return wallets
+        .map((w) => ({
+          walletId: String(w.wallet_id || w.id || ''),
+          currency: w.currency ? String(w.currency).toUpperCase() : 'USD',
+          balance: this._extractNumericBalance(w.balance ?? w.converted_balance ?? w),
+          isDefault: Boolean(w.is_default),
+          status: String(w.status || 'active').toLowerCase(),
+        }))
+        .filter((w) => w.balance != null && w.status !== 'disabled');
+    } catch {
+      return [];
+    }
   }
 
   /**
@@ -406,6 +489,22 @@ export class DerivBrokerAdapter extends BaseBrokerAdapter {
     );
 
     const resolvedAccounts = inspectedRaw.map(({ accountsMap: _accountsMap, status: _status, ...clean }) => clean);
+
+    // If any Real Options account still reads 0, check Deriv unified Wallets (e.g. $0.27 in USD Wallet)
+    const zeroRealAccounts = resolvedAccounts.filter((a) => a.accountType === 'real' && Number(a.balance || 0) === 0);
+    if (zeroRealAccounts.length > 0) {
+      const wallets = await this._fetchWalletBalances({ token, appId });
+      for (const realAcc of zeroRealAccounts) {
+        const cur = String(realAcc.currency || 'USD').toUpperCase();
+        const matchingWallet =
+          wallets.find((w) => w.currency === cur && Number(w.balance || 0) > 0) ||
+          wallets.find((w) => w.isDefault && Number(w.balance || 0) > 0);
+        if (matchingWallet && Number(matchingWallet.balance) > 0) {
+          realAcc.balance = Number(matchingWallet.balance);
+          realAcc.equity = Number(matchingWallet.balance);
+        }
+      }
+    }
 
     // Pick primary account:
     // 1) Exact requested accountId (e.g. during getAccountSnapshot refresh for a saved account)
@@ -563,9 +662,9 @@ export class DerivBrokerAdapter extends BaseBrokerAdapter {
   }
 
   /**
-   * Execute trade order on Deriv (PAT v1 OTP WebSocket or Legacy v3 WebSocket).
+   * Execute an authenticated request over either PAT OTP WebSocket or Legacy v3 WebSocket.
    */
-  async executeOrder(account, orderRequest) {
+  async _sendAuthenticatedWsRequest(account, requestPayload, expectedMsgType, timeoutMs = 12000) {
     const token = String(
       typeof account.getToken === 'function' ? account.getToken() : account.token || ''
     ).trim();
@@ -573,77 +672,151 @@ export class DerivBrokerAdapter extends BaseBrokerAdapter {
       throw new Error('Token Deriv manquant');
     }
 
+    const appId = this._resolveAppId(account);
+
+    if (this._isPatToken(token)) {
+      if (!appId) {
+        throw new Error('Deriv App ID manquant pour communiquer avec Deriv via jeton PAT.');
+      }
+      const otpRes = await this._sendDerivRest(
+        `/options/accounts/${encodeURIComponent(account.accountId)}/otp`,
+        { token, appId, method: 'POST', body: {} }
+      );
+      const wsUrl = otpRes?.websocket_url || otpRes?.data?.websocket_url;
+      if (!wsUrl) {
+        throw new Error("Deriv n'a pas renvoyé d'URL WebSocket OTP pour ce compte.");
+      }
+      return this._sendWsRoundTrip(wsUrl, requestPayload, timeoutMs, expectedMsgType);
+    }
+
+    // Legacy v3 WebSocket requires authorize -> command on the SAME persistent socket
+    const wsAppId = appId || '1089';
+    if (typeof WebSocket === 'undefined') {
+      throw new Error('WebSocket natif indisponible dans cette version de Node.js.');
+    }
+
+    return new Promise((resolve, reject) => {
+      const ws = new WebSocket(`${DERIV_LEGACY_WS_ENDPOINTS[0]}?app_id=${encodeURIComponent(wsAppId)}`);
+      let authorized = false;
+      let settled = false;
+      let timer = null;
+
+      const cleanup = () => {
+        if (timer) clearTimeout(timer);
+        try {
+          if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+            ws.close();
+          }
+        } catch {}
+      };
+
+      const fail = (msg) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error(msg));
+      };
+
+      timer = setTimeout(() => {
+        fail(`Délai d'attente dépassé (${timeoutMs}ms) sur Deriv WebSocket.`);
+      }, timeoutMs);
+
+      ws.onopen = () => {
+        ws.send(JSON.stringify({ authorize: token }));
+      };
+
+      ws.onmessage = (event) => {
+        if (settled) return;
+        try {
+          const data = JSON.parse(event.data);
+          if (data.error) {
+            fail(data.error.message || "Erreur retournée par l'API Deriv");
+            return;
+          }
+          if (!authorized && (data.msg_type === 'authorize' || data.authorize)) {
+            authorized = true;
+            if (expectedMsgType === 'buy' && !data.authorize?.scopes?.includes('trade')) {
+              fail("Le token Deriv actif n'a pas la permission d'exécution (trade scope manquant).");
+              return;
+            }
+            ws.send(JSON.stringify(requestPayload));
+            return;
+          }
+          if (expectedMsgType && data.msg_type && data.msg_type !== expectedMsgType && !data[expectedMsgType]) {
+            return;
+          }
+          settled = true;
+          cleanup();
+          resolve(data);
+        } catch (err) {
+          fail(`Réponse Deriv invalide: ${err.message}`);
+        }
+      };
+
+      ws.onerror = (err) => {
+        fail(`Connexion WebSocket Deriv impossible (${err?.message || 'réseau/Cloudflare'}).`);
+      };
+    });
+  }
+
+  /**
+   * Execute trade order immediately on Deriv (PAT v1 OTP WebSocket or Legacy v3 WebSocket).
+   */
+  async executeOrder(account, orderRequest) {
     if (!account.isTradeAuthorized) {
       throw new Error(
         'Le compte Deriv connecté ne possède que les droits en LECTURE SEULE. Pour autoriser le passage d\'ordres, veuillez reconnecter un jeton avec la permission "trade".'
       );
     }
 
-    const derivSymbol = DERIV_SYMBOL_MAP[orderRequest.symbol] || orderRequest.symbol;
+    const derivSymbol = this._resolveDerivSymbol(orderRequest.symbol);
+    const rawVol = Number(orderRequest.volume || 1);
+    const rawRisk = Number(orderRequest.riskAmount || 0);
+    // Deriv Multipliers require stake >= 1 USD (Forex lot sizes like 0.01 are converted via riskAmount or min $1)
+    let stakeAmount = rawVol >= 1 ? rawVol : Math.max(1, rawRisk > 0 ? rawRisk : rawVol * 100);
+    const availBalance = Number(account.balance || 0);
+    if (availBalance >= 1 && stakeAmount > availBalance) {
+      stakeAmount = Math.max(1, Number((availBalance * 0.9).toFixed(2)));
+    }
+    stakeAmount = Number(stakeAmount.toFixed(2));
+
+    const multiplier = derivSymbol.startsWith('cry') ? 50 : 100;
+    const limitOrder = {};
+    if (orderRequest.stopLoss && orderRequest.requestedPrice) {
+      const slUsd = Math.max(0.5, Math.min(stakeAmount, Number((stakeAmount * 0.8).toFixed(2))));
+      if (slUsd >= 0.1) limitOrder.stop_loss = slUsd;
+    }
+    if (orderRequest.takeProfit && orderRequest.requestedPrice && orderRequest.stopLoss) {
+      const slDist = Math.abs(orderRequest.requestedPrice - orderRequest.stopLoss);
+      const tpDist = Math.abs(orderRequest.takeProfit - orderRequest.requestedPrice);
+      const rrRatio = slDist > 0 ? Math.max(1, tpDist / slDist) : 2;
+      const tpUsd = Number((Math.max(0.5, stakeAmount * Math.min(rrRatio, 10))).toFixed(2));
+      if (tpUsd >= 0.1) limitOrder.take_profit = tpUsd;
+    }
 
     try {
       const buyRequest = {
         buy: 1,
-        price: orderRequest.volume,
+        price: stakeAmount,
         parameters: {
-          amount: orderRequest.volume,
+          amount: stakeAmount,
           basis: 'stake',
           contract_type: orderRequest.direction === 'BUY' ? 'MULTUP' : 'MULTDOWN',
           currency: account.currency || 'USD',
           symbol: derivSymbol,
-          ...(orderRequest.stopLoss || orderRequest.takeProfit
-            ? {
-                limit_order: {
-                  ...(orderRequest.stopLoss
-                    ? { stop_loss: Math.abs(orderRequest.requestedPrice - orderRequest.stopLoss) }
-                    : {}),
-                  ...(orderRequest.takeProfit
-                    ? { take_profit: Math.abs(orderRequest.takeProfit - orderRequest.requestedPrice) }
-                    : {}),
-                },
-              }
-            : {}),
+          multiplier,
+          ...(Object.keys(limitOrder).length > 0 ? { limit_order: limitOrder } : {}),
         },
         passthrough: { idempotencyKey: orderRequest.idempotencyKey },
       };
 
-      let buyRes = null;
-      const appId = this._resolveAppId(account);
-
-      if (this._isPatToken(token)) {
-        if (!appId) {
-          throw new Error('Deriv App ID manquant pour exécuter un ordre via jeton PAT.');
-        }
-        const otpRes = await this._sendDerivRest(
-          `/options/accounts/${encodeURIComponent(account.accountId)}/otp`,
-          { token, appId, method: 'POST', body: {} }
-        );
-        const wsUrl = otpRes?.websocket_url || otpRes?.data?.websocket_url;
-        if (!wsUrl) {
-          throw new Error("Deriv n'a pas renvoyé d'URL WebSocket OTP pour ce compte.");
-        }
-        buyRes = await this._sendWsRoundTrip(wsUrl, buyRequest);
-      } else {
-        const wsAppId = appId || '1089';
-        const authRes = await this._sendWsRoundTrip(
-          `${DERIV_LEGACY_WS_ENDPOINTS[0]}?app_id=${encodeURIComponent(wsAppId)}`,
-          { authorize: token }
-        );
-        if (!authRes?.authorize?.scopes?.includes('trade')) {
-          throw new Error("Le token Deriv actif n'a pas la permission d'exécution (trade scope manquant).");
-        }
-        buyRes = await this._sendWsRoundTrip(
-          `${DERIV_LEGACY_WS_ENDPOINTS[0]}?app_id=${encodeURIComponent(wsAppId)}`,
-          buyRequest
-        );
-      }
-
+      const buyRes = await this._sendAuthenticatedWsRequest(account, buyRequest, 'buy');
       const receipt = buyRes?.buy;
       if (!receipt || !receipt.contract_id) {
         throw new Error("Réponse d'achat Deriv incomplète");
       }
 
-      const executionPrice = Number(receipt.ask_price || orderRequest.requestedPrice);
+      const executionPrice = Number(receipt.entry_spot || receipt.ask_price || orderRequest.requestedPrice);
       const slippage = Number((executionPrice - orderRequest.requestedPrice).toFixed(4));
 
       return {
@@ -657,7 +830,7 @@ export class DerivBrokerAdapter extends BaseBrokerAdapter {
         rawResponse: receipt,
       };
     } catch (err) {
-      logger.error(`Deriv execution failed for ${orderRequest.symbol}: ${err.message}`);
+      logger.error(`Deriv execution failed for ${orderRequest.symbol} (${derivSymbol}): ${err.message}`);
       return {
         success: false,
         brokerOrderId: null,
@@ -668,6 +841,67 @@ export class DerivBrokerAdapter extends BaseBrokerAdapter {
         error: err.message,
       };
     }
+  }
+
+  /**
+   * Fetch live profit / current spot of an open Deriv contract (`proposal_open_contract`).
+   */
+  async getOpenContractSnapshot(account, contractId) {
+    const numericId = Number(contractId);
+    if (!Number.isFinite(numericId) || numericId <= 0) return null;
+
+    const res = await this._sendAuthenticatedWsRequest(
+      account,
+      { proposal_open_contract: 1, contract_id: numericId },
+      'proposal_open_contract',
+      5000
+    );
+    const poc = res?.proposal_open_contract;
+    if (!poc) return null;
+
+    return {
+      contractId: String(poc.contract_id || contractId),
+      profit: this._extractNumericBalance(poc.profit) ?? 0,
+      currentSpot: poc.current_spot != null ? Number(poc.current_spot) : null,
+      entrySpot: poc.entry_tick != null ? Number(poc.entry_tick) : (poc.entry_spot != null ? Number(poc.entry_spot) : null),
+      isSold: Boolean(poc.is_sold || poc.status === 'sold'),
+      status: poc.status || 'open',
+      sellPrice: this._extractNumericBalance(poc.sell_price ?? poc.bid_price) ?? null,
+    };
+  }
+
+  /**
+   * Close an open Deriv contract immediately at current market price (`{ sell: contractId, price: 0 }`).
+   */
+  async closePosition(account, contractId) {
+    const numericId = Number(contractId);
+    if (!Number.isFinite(numericId) || numericId <= 0) {
+      throw new Error('Identifiant de contrat Deriv invalide pour la clôture.');
+    }
+
+    const res = await this._sendAuthenticatedWsRequest(
+      account,
+      { sell: numericId, price: 0 },
+      'sell',
+      10000
+    );
+    const sell = res?.sell;
+    if (!sell) {
+      throw new Error("Deriv n'a pas confirmé la clôture du contrat.");
+    }
+
+    const soldFor = this._extractNumericBalance(sell.sold_for);
+    const balanceAfter = this._extractNumericBalance(sell.balance_after);
+    const profit = this._extractNumericBalance(sell.profit);
+
+    return {
+      success: true,
+      brokerOrderId: String(sell.transaction_id || numericId),
+      soldPrice: soldFor,
+      realizedPnL: profit,
+      balanceAfter,
+      rawResponse: sell,
+    };
   }
 
   supportsBrokerSideSlTp() {
