@@ -462,5 +462,90 @@ describe('AI Managed Trading - Risk & Execution Engine', () => {
         globalThis.fetch = origFetch;
       }
     });
+
+    it('discovers BOTH Demo ($10,000) and Real ($0.27) accounts from one PAT token and preserves fractional balances', async () => {
+      const adapter = new DerivBrokerAdapter();
+      const origFetch = globalThis.fetch;
+      const origWs = globalThis.WebSocket;
+      globalThis.fetch = async (url) => {
+        const s = String(url);
+        if (s.endsWith('/options/accounts')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                data: [
+                  { account_id: 'OPT-DEMO-10', account_type: 'demo', currency: 'USD', balance: { amount: '10000.00' } },
+                  { account_id: 'OPT-REAL-20', account_type: 'real', currency: 'USD', balance: 0 },
+                ],
+              }),
+          };
+        }
+        if (s.includes('/OPT-DEMO-10/otp')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ websocket_url: 'wss://api.derivws.com/trading/v1/options/ws/demo?otp=d10' }),
+          };
+        }
+        if (s.includes('/OPT-REAL-20/otp')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify({ websocket_url: 'wss://api.derivws.com/trading/v1/options/ws/real?otp=r20' }),
+          };
+        }
+        return { ok: false, status: 404, text: async () => 'not found' };
+      };
+      globalThis.WebSocket = class MockMultiWs {
+        constructor(wsUrl) {
+          this.wsUrl = wsUrl;
+          this.readyState = 1;
+          setTimeout(() => this.onopen?.(), 0);
+        }
+        send() {
+          const isReal = this.wsUrl.includes('/ws/real');
+          setTimeout(() => {
+            this.onmessage?.({
+              data: JSON.stringify(
+                isReal
+                  ? {
+                      msg_type: 'balance',
+                      balance: {
+                        accounts: { 'OPT-REAL-20': { balance: '0.27', currency: 'USD' } },
+                        total: { amount: '0.27', currency: 'USD' },
+                      },
+                    }
+                  : { msg_type: 'balance', balance: { balance: 10000, currency: 'USD' } }
+              ),
+            });
+          }, 0);
+        }
+        close() {}
+      };
+      globalThis.WebSocket.OPEN = 1;
+      globalThis.WebSocket.CONNECTING = 0;
+
+      try {
+        const res = await adapter.validatePermissions({
+          accountId: 'ACCOUNT-1',
+          token: 'pat_dual_test_123',
+          accountType: 'real',
+        });
+        expect(res.success).toBe(true);
+        expect(res.accountId).toBe('OPT-REAL-20');
+        expect(res.balance).toBe(0.27);
+        expect(Array.isArray(res.accounts)).toBe(true);
+        expect(res.accounts).toHaveLength(2);
+        const demoAcc = res.accounts.find((a) => a.accountType === 'demo');
+        const realAcc = res.accounts.find((a) => a.accountType === 'real');
+        expect(demoAcc?.balance).toBe(10000);
+        expect(realAcc?.balance).toBe(0.27);
+      } finally {
+        globalThis.fetch = origFetch;
+        globalThis.WebSocket = origWs;
+      }
+    });
   });
 });

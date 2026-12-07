@@ -167,6 +167,140 @@ export class DerivBrokerAdapter extends BaseBrokerAdapter {
   }
 
   /**
+   * Extract a finite numeric balance from primitive, string, or nested Deriv payload objects.
+   */
+  _extractNumericBalance(raw) {
+    if (raw == null || raw === '') return null;
+    if (typeof raw === 'number') {
+      return Number.isFinite(raw) ? raw : null;
+    }
+    if (typeof raw === 'string') {
+      const cleaned = raw.replace(/[^0-9.-]+/g, '');
+      if (!cleaned) return null;
+      const num = Number(cleaned);
+      return Number.isFinite(num) ? num : null;
+    }
+    if (typeof raw === 'object') {
+      const candidates = [
+        raw.balance,
+        raw.amount,
+        raw.available_balance,
+        raw.availableBalance,
+        raw.available,
+        raw.cash_balance,
+        raw.cashBalance,
+        raw.cash,
+        raw.equity,
+        raw.total?.amount,
+        raw.total?.balance,
+      ];
+      for (const candidate of candidates) {
+        const parsed = this._extractNumericBalance(candidate);
+        if (parsed != null) return parsed;
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Parse WebSocket `{ balance: 1 }` / `{ balance: 1, account: 'all' }` payload safely.
+   */
+  _parseWsBalancePayload(balRes, preferredAccountId) {
+    const accountsMap = {};
+    const rawAccounts = balRes?.balance?.accounts;
+    if (rawAccounts && typeof rawAccounts === 'object') {
+      for (const [accKey, accInfo] of Object.entries(rawAccounts)) {
+        const parsed = this._extractNumericBalance(accInfo);
+        if (parsed != null) {
+          accountsMap[String(accKey)] = {
+            balance: parsed,
+            currency: accInfo?.currency ? String(accInfo.currency).toUpperCase() : null,
+            type: accInfo?.type || (accInfo?.demo_account ? 'demo' : null),
+          };
+        }
+      }
+    }
+
+    let balance = null;
+    let currency = balRes?.balance?.currency ? String(balRes.balance.currency).toUpperCase() : null;
+
+    if (preferredAccountId && accountsMap[String(preferredAccountId)]) {
+      balance = accountsMap[String(preferredAccountId)].balance;
+      currency = accountsMap[String(preferredAccountId)].currency || currency;
+    }
+
+    if (balance == null) {
+      balance = this._extractNumericBalance(balRes?.balance);
+    }
+
+    if (balance == null) {
+      const acctValues = Object.values(accountsMap);
+      if (acctValues.length === 1) {
+        balance = acctValues[0].balance;
+        currency = acctValues[0].currency || currency;
+      }
+    }
+
+    return { balance, currency, accountsMap };
+  }
+
+  /**
+   * Inspect a single Deriv PAT Options account: issue OTP and query live WebSocket balance.
+   */
+  async _inspectPatAccount(item, { token, appId, preferredId = null }) {
+    const accId = String(item.account_id || item.loginid || preferredId || 'DERIV-ACCOUNT');
+    const accType =
+      String(item.account_type || (item.is_virtual || item.demo_account ? 'demo' : 'real')).toLowerCase() === 'real'
+        ? 'real'
+        : 'demo';
+
+    let canTrade = false;
+    let liveBalance = this._extractNumericBalance(item);
+    let liveCurrency = item.currency ? String(item.currency).toUpperCase() : null;
+    let accountsMap = {};
+
+    try {
+      const otpRes = await this._sendDerivRest(`/options/accounts/${encodeURIComponent(accId)}/otp`, {
+        token,
+        appId,
+        method: 'POST',
+        body: {},
+      });
+      const wsUrl = otpRes?.websocket_url || otpRes?.data?.websocket_url;
+      if (wsUrl) {
+        canTrade = true;
+        try {
+          const balRes = await this._sendWsRoundTrip(wsUrl, { balance: 1 }, 6000);
+          const parsedWs = this._parseWsBalancePayload(balRes, accId);
+          if (parsedWs.balance != null) liveBalance = parsedWs.balance;
+          if (parsedWs.currency) liveCurrency = parsedWs.currency;
+          accountsMap = parsedWs.accountsMap || {};
+        } catch (balErr) {
+          logger.warn(`Deriv WS live balance lookup warning for ${accId}: ${balErr.message}`);
+        }
+      }
+    } catch (otpErr) {
+      logger.warn(`Deriv PAT OTP check warning for ${accId}: ${otpErr.message}`);
+    }
+
+    const finalBalance = Number.isFinite(liveBalance) ? liveBalance : 0;
+
+    return {
+      accountId: accId,
+      appId,
+      accountType: accType,
+      currency: liveCurrency || 'USD',
+      balance: finalBalance,
+      equity: finalBalance,
+      canRead: true,
+      canTrade,
+      permissions: canTrade ? ['read', 'trade'] : ['read'],
+      status: item.status || (item.is_disabled ? 'disabled' : 'active'),
+      accountsMap,
+    };
+  }
+
+  /**
    * Validate a modern Personal Access Token (`pat_...`) against Deriv Trading API v1.
    */
   async _validatePatToken(account, token) {
@@ -178,7 +312,7 @@ export class DerivBrokerAdapter extends BaseBrokerAdapter {
         canTrade: false,
         permissions: [],
         error:
-          "Votre jeton commence par 'pat_' et nécessite un Deriv App ID. Rendez-vous sur developers.deriv.com, créez une application de type PAT, copiez son App ID et collez-le dans le champ 'Deriv App ID' (ou configurez DERIV_APP_ID sur le serveur).",
+          "Votre jeton commence par 'pat_' et nécessite un Deriv App ID. Configurez-le dans Paramètres Administrateur > IA & Paiements (ou DERIV_APP_ID sur le serveur).",
       };
     }
 
@@ -244,63 +378,60 @@ export class DerivBrokerAdapter extends BaseBrokerAdapter {
 
     const requestedId =
       account.accountId && !['DEFAULT', 'ACCOUNT-1'].includes(account.accountId)
-        ? account.accountId
+        ? String(account.accountId)
         : null;
     const desiredType = account.accountType === 'real' ? 'real' : 'demo';
 
-    const chosen =
-      (requestedId && list.find((a) => String(a.account_id || a.loginid) === requestedId)) ||
-      list.find((a) => String(a.account_type || (a.is_virtual ? 'demo' : 'real')).toLowerCase() === desiredType) ||
-      list[0];
+    // Filter out explicitly disabled accounts only when active accounts exist
+    const activeList = list.filter((a) => !a.is_disabled && String(a.status || 'active').toLowerCase() !== 'disabled');
+    const candidateList = activeList.length > 0 ? activeList : list;
 
-    const resolvedAccountId = String(chosen.account_id || chosen.loginid || requestedId || 'DERIV-ACCOUNT');
-    const resolvedType =
-      String(chosen.account_type || (chosen.is_virtual ? 'demo' : 'real')).toLowerCase() === 'real'
-        ? 'real'
-        : 'demo';
-
-    // Verify OTP issuance confirms live Trade/WebSocket authority AND fetch real-time balance
-    let canTrade = false;
-    let liveBalance = chosen.balance != null ? Number(chosen.balance) : null;
-    let liveCurrency = chosen.currency ? String(chosen.currency).toUpperCase() : null;
-    try {
-      const otpRes = await this._sendDerivRest(`/options/accounts/${encodeURIComponent(resolvedAccountId)}/otp`, {
-        token,
-        appId,
-        method: 'POST',
-        body: {},
-      });
-      const wsUrl = otpRes?.websocket_url || otpRes?.data?.websocket_url;
-      if (wsUrl) {
-        canTrade = true;
-        try {
-          const balRes = await this._sendWsRoundTrip(wsUrl, { balance: 1 }, 6000);
-          if (balRes?.balance && balRes.balance.balance != null) {
-            const parsedBal = Number(balRes.balance.balance);
-            if (Number.isFinite(parsedBal)) liveBalance = parsedBal;
-            if (balRes.balance.currency) liveCurrency = String(balRes.balance.currency).toUpperCase();
-          }
-        } catch (balErr) {
-          logger.warn(`Deriv WS live balance lookup warning for ${resolvedAccountId}: ${balErr.message}`);
-        }
-      }
-    } catch (otpErr) {
-      logger.warn(`Deriv PAT OTP check warning for ${resolvedAccountId}: ${otpErr.message}`);
+    // Deduplicate by account_id and inspect all discovered Deriv accounts (Demo & Real)
+    const uniqueCandidates = [];
+    const seenIds = new Set();
+    for (const item of candidateList) {
+      const id = String(item.account_id || item.loginid || '');
+      if (id && seenIds.has(id)) continue;
+      if (id) seenIds.add(id);
+      uniqueCandidates.push(item);
     }
 
-    const finalBalance = Number.isFinite(liveBalance) ? liveBalance : 0;
+    // When refreshing a specific saved accountId, inspect only that account; otherwise inspect up to 6 discovered accounts
+    const requestedMatch = requestedId
+      ? uniqueCandidates.find((item) => String(item.account_id || item.loginid || '') === requestedId)
+      : null;
+    const toInspect = requestedMatch ? [requestedMatch] : uniqueCandidates.slice(0, 6);
+    const inspectedRaw = await Promise.all(
+      toInspect.map((item) => this._inspectPatAccount(item, { token, appId, preferredId: requestedId }))
+    );
+
+    const resolvedAccounts = inspectedRaw.map(({ accountsMap: _accountsMap, status: _status, ...clean }) => clean);
+
+    // Pick primary account:
+    // 1) Exact requested accountId (e.g. during getAccountSnapshot refresh for a saved account)
+    // 2) Account matching desiredType (preferring highest balance > 0 if multiple wallets exist)
+    // 3) First inspected account
+    const matchingByType = resolvedAccounts
+      .filter((a) => a.accountType === desiredType)
+      .sort((a, b) => Number(b.balance || 0) - Number(a.balance || 0));
+
+    const chosen =
+      (requestedId && resolvedAccounts.find((a) => a.accountId === requestedId)) ||
+      matchingByType[0] ||
+      resolvedAccounts[0];
 
     return {
       success: true,
-      canRead: true,
-      canTrade,
-      permissions: canTrade ? ['read', 'trade'] : ['read'],
-      accountId: resolvedAccountId,
+      canRead: chosen.canRead,
+      canTrade: chosen.canTrade,
+      permissions: chosen.permissions,
+      accountId: chosen.accountId,
       appId,
-      currency: liveCurrency || 'USD',
-      balance: finalBalance,
-      equity: finalBalance,
-      accountType: resolvedType,
+      currency: chosen.currency || 'USD',
+      balance: chosen.balance,
+      equity: chosen.equity,
+      accountType: chosen.accountType,
+      accounts: resolvedAccounts,
     };
   }
 
@@ -346,18 +477,62 @@ export class DerivBrokerAdapter extends BaseBrokerAdapter {
       }
 
       const scopes = Array.isArray(auth.scopes) ? auth.scopes : ['read'];
+      const canRead = scopes.includes('read');
+      const canTrade = scopes.includes('trade');
+      const authLoginId = String(auth.loginid || account.accountId || '');
+      const authBalance = this._extractNumericBalance(auth.balance) ?? 0;
+
+      // Also check legacy account_list & balance.accounts to expose both Demo and Real balances if accessible
+      let allBalancesMap = {};
+      if (Array.isArray(auth.account_list) && auth.account_list.length > 1) {
+        try {
+          const balRes = await this._sendWsRoundTrip(
+            `${DERIV_LEGACY_WS_ENDPOINTS[0]}?app_id=${encodeURIComponent(appId)}`,
+            { balance: 1, account: 'all' },
+            5000
+          );
+          allBalancesMap = this._parseWsBalancePayload(balRes, authLoginId).accountsMap || {};
+        } catch {}
+      }
+
+      const rawAccountList = Array.isArray(auth.account_list) && auth.account_list.length > 0
+        ? auth.account_list.filter((a) => !a.is_disabled)
+        : [{ loginid: authLoginId, currency: auth.currency, is_virtual: auth.is_virtual, balance: authBalance }];
+
+      const resolvedAccounts = rawAccountList.map((item) => {
+        const id = String(item.loginid || authLoginId);
+        const isCurrent = id === authLoginId;
+        const mapEntry = allBalancesMap[id];
+        const bal = isCurrent
+          ? authBalance
+          : mapEntry?.balance ?? this._extractNumericBalance(item.balance) ?? 0;
+        const cur = String(mapEntry?.currency || item.currency || auth.currency || 'USD').toUpperCase();
+        return {
+          accountId: id,
+          appId,
+          accountType: item.is_virtual ? 'demo' : 'real',
+          currency: cur,
+          balance: bal,
+          equity: bal,
+          canRead,
+          canTrade,
+          permissions: scopes,
+        };
+      });
+
       return {
         success: true,
-        canRead: scopes.includes('read'),
-        canTrade: scopes.includes('trade'),
+        canRead,
+        canTrade,
         permissions: scopes,
-        accountId: auth.loginid || account.accountId,
+        accountId: authLoginId,
         appId,
         currency: auth.currency || 'USD',
-        balance: Number(auth.balance || 0),
-        equity: Number(auth.balance || 0),
+        balance: authBalance,
+        equity: authBalance,
         accountType: auth.is_virtual ? 'demo' : 'real',
         email: auth.email,
+        accounts: resolvedAccounts,
       };
     } catch (err) {
       logger.warn(`Deriv validation failed for account ${account.accountId}: ${err.message}`);

@@ -176,6 +176,11 @@ export const connectBrokerAccount = asyncHandler(async (req, res) => {
     throw ApiError.badRequest('Le nom du broker et le libellé du compte sont obligatoires.');
   }
 
+  const explicitAccountId =
+    accountId && !['DEFAULT', 'ACCOUNT-1'].includes(String(accountId).trim())
+      ? String(accountId).trim()
+      : null;
+
   const adapter = getBrokerAdapter(broker);
   const resolvedAppId = String(
     appId ||
@@ -186,7 +191,7 @@ export const connectBrokerAccount = asyncHandler(async (req, res) => {
 
   // Validate credentials with the broker adapter
   const validation = await adapter.validatePermissions({
-    accountId: accountId || 'DEFAULT',
+    accountId: explicitAccountId || 'DEFAULT',
     appId: resolvedAppId,
     token: String(token || '').trim(),
     secret: String(secret || '').trim(),
@@ -199,33 +204,91 @@ export const connectBrokerAccount = asyncHandler(async (req, res) => {
     throw ApiError.badRequest(`Échec de validation auprès du courtier : ${validation.error}`);
   }
 
-  // Create or update account
-  let account = await BrokerAccount.findOne({ userId, broker, accountId: validation.accountId });
-  if (!account) {
-    account = new BrokerAccount({
-      userId,
-      broker,
-      accountId: validation.accountId,
-    });
+  // Build deduplicated list of accounts to upsert (allows single token to expose both Demo & Real)
+  const rawAccountsList =
+    !explicitAccountId && Array.isArray(validation.accounts) && validation.accounts.length > 0
+      ? validation.accounts
+      : [
+          {
+            accountId: validation.accountId,
+            appId: validation.appId,
+            accountType: validation.accountType || accountType,
+            currency: validation.currency || 'USD',
+            balance: validation.balance ?? 0,
+            equity: validation.equity ?? validation.balance ?? 0,
+            canTrade: Boolean(validation.canTrade),
+            permissions: validation.permissions || ['read'],
+          },
+        ];
+
+  const dedupedAccounts = [];
+  const seenAccountIds = new Set();
+  for (const item of rawAccountsList) {
+    const idStr = String(item.accountId || '').trim();
+    if (!idStr || seenAccountIds.has(idStr)) continue;
+    seenAccountIds.add(idStr);
+    dedupedAccounts.push(item);
   }
 
-  account.accountName = accountName;
-  account.appId = validation.appId || resolvedAppId || account.appId || '';
-  account.accountType = validation.accountType || accountType;
-  account.setToken(String(token || 'paper-sim').trim());
-  if (secret) account.setSecret(secret);
-  account.permissions = validation.permissions || ['read'];
-  account.isTradeAuthorized = Boolean(validation.canTrade);
-  account.currency = validation.currency || 'USD';
-  account.balance = validation.balance || 0;
-  account.equity = validation.equity || validation.balance || 0;
-  account.connectionStatus = 'connected';
-  account.lastConnectedAt = new Date();
-  account.lastError = '';
+  const typeCounts = dedupedAccounts.reduce((accMap, item) => {
+    const t = item.accountType === 'real' ? 'real' : item.accountType === 'paper' ? 'paper' : 'demo';
+    accMap[t] = (accMap[t] || 0) + 1;
+    return accMap;
+  }, {});
 
-  await account.save();
+  const buildAccountLabel = (item) => {
+    const baseName = String(accountName).trim();
+    if (dedupedAccounts.length <= 1) return baseName;
+    const normType = item.accountType === 'real' ? 'real' : item.accountType === 'paper' ? 'paper' : 'demo';
+    const modeTag = normType === 'real' ? 'Réel' : normType === 'paper' ? 'Simulation' : 'Démo';
+    const cleanedBase = baseName.replace(/\s*\((démo|demo|réel|real|simulation)\)\s*$/i, '').trim() || baseName;
+    const duplicateOfType = (typeCounts[normType] || 0) > 1;
+    const suffix = duplicateOfType ? `${modeTag} · ${item.currency || item.accountId}` : modeTag;
+    return `${cleanedBase} (${suffix})`;
+  };
 
-  // Set newly connected account as the active one
+  const savedAccounts = [];
+  for (const item of dedupedAccounts) {
+    let accDoc = await BrokerAccount.findOne({ userId, broker, accountId: item.accountId });
+    if (!accDoc) {
+      accDoc = new BrokerAccount({
+        userId,
+        broker,
+        accountId: item.accountId,
+      });
+    }
+
+    const numericBalance = Number.isFinite(Number(item.balance)) ? Number(item.balance) : 0;
+    const numericEquity = Number.isFinite(Number(item.equity)) ? Number(item.equity) : numericBalance;
+
+    accDoc.accountName = buildAccountLabel(item);
+    accDoc.appId = item.appId || validation.appId || resolvedAppId || accDoc.appId || '';
+    accDoc.accountType = item.accountType || validation.accountType || accountType;
+    accDoc.setToken(String(token || 'paper-sim').trim());
+    if (secret) accDoc.setSecret(secret);
+    accDoc.permissions = item.permissions || validation.permissions || ['read'];
+    accDoc.isTradeAuthorized = Boolean(item.canTrade ?? validation.canTrade);
+    accDoc.currency = item.currency || validation.currency || 'USD';
+    accDoc.balance = numericBalance;
+    accDoc.equity = numericEquity;
+    accDoc.connectionStatus = 'connected';
+    accDoc.isActive = true;
+    accDoc.lastConnectedAt = new Date();
+    accDoc.lastError = '';
+
+    await accDoc.save();
+    savedAccounts.push(accDoc);
+  }
+
+  // Pick active account: prefer exact validated primary ID or requested accountType (highest balance)
+  const account =
+    savedAccounts.find((a) => a.accountId === validation.accountId) ||
+    savedAccounts
+      .filter((a) => a.accountType === accountType)
+      .sort((a, b) => Number(b.balance || 0) - Number(a.balance || 0))[0] ||
+    savedAccounts[0];
+
+  // Set primary connected account as active
   let config = await ManagedTradingConfig.findOne({ userId });
   if (!config) {
     config = await ManagedTradingConfig.create({ userId });
@@ -233,13 +296,30 @@ export const connectBrokerAccount = asyncHandler(async (req, res) => {
   config.activeBrokerAccountId = account._id;
   await config.save();
 
-  logger.info(`Broker account connected: ${broker} (${account.accountId}) for user ${userId}`);
+  logger.info(
+    `Broker account(s) connected: ${broker} (${savedAccounts.map((a) => `${a.accountId}:${a.accountType}`).join(', ')}) for user ${userId}`
+  );
+
+  let message;
+  if (savedAccounts.length > 1) {
+    const summaryParts = savedAccounts.map(
+      (a) =>
+        `${a.accountType === 'real' ? 'Réel' : a.accountType === 'paper' ? 'Simulation' : 'Démo'} : ${Number(
+          a.balance || 0
+        ).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${a.currency || 'USD'}`
+    );
+    message = `${savedAccounts.length} comptes connectés (${summaryParts.join(' · ')}). Vous pouvez basculer entre Démo et Réel à tout moment.`;
+  } else {
+    message = account.isTradeAuthorized
+      ? 'Compte courtier connecté avec autorisations de trading confirmées.'
+      : 'Compte courtier connecté en LECTURE SEULE. Le trading est désactivé.';
+  }
+
   return sendSuccess(res, 201, {
     account,
+    accounts: savedAccounts,
     canTrade: account.isTradeAuthorized,
-    message: account.isTradeAuthorized
-      ? 'Compte courtier connecté avec autorisations de trading confirmées.'
-      : 'Compte courtier connecté en LECTURE SEULE. Le trading est désactivé.',
+    message,
   });
 });
 

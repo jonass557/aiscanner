@@ -785,11 +785,6 @@ export default function ManagedTrading() {
       setNewToken('');
       setNewSecret('');
 
-      if (data?.data?.account?._id) {
-        try {
-          await managedTradingApi.selectBrokerAccount(data.data.account._id);
-        } catch {}
-      }
       await loadData();
     } catch (err) {
       toast.error(getErrorMessage(err) || 'Échec de connexion');
@@ -1927,11 +1922,18 @@ export default function ManagedTrading() {
               onChange={(e) => handleSelectAccount(e.target.value)}
               className="mt-1 w-full rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-2 py-1 text-xs font-bold text-gray-900 dark:text-white"
             >
-              {brokerAccounts.map((a) => (
-                <option key={a._id} value={a._id}>
-                  {a.accountName} ({a.broker.toUpperCase()})
-                </option>
-              ))}
+              {brokerAccounts.map((a) => {
+                const modeTag = a.accountType === 'real' ? 'Réel' : a.accountType === 'demo' ? 'Démo' : 'Sim';
+                const balFormatted = Number(a.balance || 0).toLocaleString('en-US', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                });
+                return (
+                  <option key={a._id} value={a._id}>
+                    {a.accountName} · {modeTag} ({balFormatted} {a.currency || 'USD'})
+                  </option>
+                );
+              })}
             </select>
           ) : (
             <p className="mt-1 font-bold text-sm text-gray-900 dark:text-white truncate">
@@ -1988,6 +1990,38 @@ export default function ManagedTrading() {
               </button>
             ) : null}
           </div>
+          {brokerAccounts.length > 1 && (
+            <div className="mt-2 pt-2 border-t border-gray-100 dark:border-gray-800 flex flex-wrap gap-1.5">
+              {brokerAccounts.map((acc) => {
+                const isSelected = String(acc._id) === String(activeAccount?._id);
+                const isReal = acc.accountType === 'real';
+                const modeLabel = isReal ? (isEn ? 'Real' : 'Réel') : acc.accountType === 'paper' ? 'Sim' : (isEn ? 'Demo' : 'Démo');
+                const balLabel = Number(acc.balance || 0).toLocaleString('en-US', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                });
+                return (
+                  <button
+                    key={acc._id}
+                    type="button"
+                    onClick={() => !isSelected && handleSelectAccount(acc._id)}
+                    className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg text-[10px] font-bold font-mono border transition ${
+                      isSelected
+                        ? isReal
+                          ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-700 dark:text-emerald-300'
+                          : 'bg-amber-500/15 border-amber-500/50 text-amber-700 dark:text-amber-300'
+                        : 'bg-gray-50 dark:bg-gray-800/70 border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-400 hover:border-cyan-500/50'
+                    }`}
+                    title={`${acc.accountName} (${acc.accountId})`}
+                  >
+                    <span className={`h-1.5 w-1.5 rounded-full ${isSelected ? (isReal ? 'bg-emerald-500' : 'bg-amber-500') : 'bg-gray-400'}`} />
+                    <span>{modeLabel}:</span>
+                    <span className="font-black">{balLabel} {acc.currency || 'USD'}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
           {activeAccount?.accountType === 'paper' && (
             <div className="mt-1.5 pt-1.5 border-t border-gray-100 dark:border-gray-800 flex items-center justify-between text-[10px] text-gray-500 dark:text-gray-400 font-mono">
               <span>Solde base: {Number(activeAccount?.balance || 10000).toLocaleString('en-US', { minimumFractionDigits: 2 })} $</span>
@@ -2484,16 +2518,27 @@ export default function ManagedTrading() {
                     className="p-4 rounded-xl border border-gray-200 dark:border-gray-800 bg-gray-50/50 dark:bg-gray-850/50 flex items-start justify-between"
                   >
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-bold text-sm text-gray-900 dark:text-white">{acc.accountName}</span>
                         <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300">
                           {acc.broker}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                            acc.accountType === 'real'
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
+                              : acc.accountType === 'paper'
+                              ? 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border border-cyan-500/30'
+                              : 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30'
+                          }`}
+                        >
+                          {acc.accountType === 'real' ? 'Réel' : acc.accountType === 'paper' ? 'Simulation' : 'Démo'}
                         </span>
                       </div>
                       <p className="text-xs text-gray-400 mt-1 font-mono">ID: {acc.accountId}</p>
                       <div className="mt-1 flex items-center gap-2">
                         <span className="text-xs font-mono font-bold text-gray-900 dark:text-white">
-                          Solde : {Number(acc.balance || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} {acc.currency || 'USD'}
+                          Solde : {Number(acc.balance || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {acc.currency || 'USD'}
                         </span>
                         {(acc.accountType === 'paper' || acc.broker === 'paper') && (
                           <button
@@ -2709,7 +2754,7 @@ export default function ManagedTrading() {
                   {newBroker === 'deriv' && (
                     <div>
                       <label className="block text-gray-500 mb-1">
-                        {isEn ? 'Deriv Account Mode' : 'Type de Compte Deriv'}
+                        {isEn ? 'Default Active Mode' : 'Compte actif par défaut'}
                       </label>
                       <div className="grid grid-cols-2 gap-2">
                         <button
@@ -2735,8 +2780,8 @@ export default function ManagedTrading() {
                           Compte Réel
                         </button>
                       </div>
-                      <p className="text-[10px] text-amber-600 dark:text-amber-400 mt-1 font-medium">
-                        ⚠️ Sur Deriv, sélectionnez d&apos;abord votre compte <strong>{newAccountType === 'demo' ? 'Démo' : 'Réel'}</strong> AVANT de créer votre token (idem pour l&apos;autre mode).
+                      <p className="text-[10px] text-cyan-700 dark:text-cyan-400 mt-1.5 font-medium">
+                        ℹ️ Un seul jeton importe automatiquement vos comptes <strong>Démo et Réel</strong> (avec leurs soldes) si disponibles sur Deriv, pour basculer librement de l&apos;un à l&apos;autre.
                       </p>
                     </div>
                   )}
