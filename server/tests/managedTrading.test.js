@@ -284,12 +284,17 @@ describe('AI Managed Trading - Risk & Execution Engine', () => {
       expect(res.rawResponse.isPaperTrading).toBe(true);
     });
 
-    it('verifies that MetaTrader MT4/MT5 adapter explicitly explains gateway limitations', async () => {
+    it('verifies that MetaTrader MT4/MT5 adapter explains missing MetaApi admin token cleanly', async () => {
       const adapter = getBrokerAdapter('metaapi_mt5');
-      const val = await adapter.validatePermissions(mockAccount);
+      const val = await adapter.validatePermissions({
+        accountId: '12345678',
+        brokerServer: 'XMGlobal-MT5',
+        getToken: () => 'metaapi-managed',
+        getSecret: () => 'Pass123!',
+      });
       expect(val.success).toBe(false);
       expect(val.canTrade).toBe(false);
-      expect(val.error).toContain('MetaTrader MT4/MT5 nécessite une passerelle dédiée');
+      expect(val.error).toContain('MetaApi');
     });
 
     it('refuses trade execution on Deriv adapter when token lacks trade permission', async () => {
@@ -782,6 +787,144 @@ describe('AI Managed Trading - Risk & Execution Engine', () => {
       } finally {
         globalThis.fetch = origFetch;
         globalThis.WebSocket = origWs;
+      }
+    });
+
+    it('provisions XM/Exness MT5 account via MetaApi, reads balance, executes ORDER_TYPE_BUY & closes via POSITION_CLOSE_ID', async () => {
+      const adapter = getBrokerAdapter('metaapi_mt5');
+      const origFetch = globalThis.fetch;
+      const calls = [];
+
+      globalThis.fetch = async (url, opts) => {
+        const s = String(url);
+        calls.push({ url: s, method: opts?.method || 'GET', body: opts?.body ? JSON.parse(opts.body) : null });
+
+        if (s.endsWith('/users/current/accounts') && (opts?.method || 'GET') === 'GET') {
+          return { ok: true, status: 200, text: async () => JSON.stringify([]) };
+        }
+        if (s.endsWith('/users/current/accounts') && opts?.method === 'POST') {
+          return {
+            ok: true,
+            status: 201,
+            text: async () => JSON.stringify({ id: 'meta-uuid-xm-1', state: 'DEPLOYED' }),
+          };
+        }
+        if (s.endsWith('/users/current/accounts/meta-uuid-xm-1') && (opts?.method || 'GET') === 'GET') {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                _id: 'meta-uuid-xm-1',
+                state: 'DEPLOYED',
+                connectionStatus: 'CONNECTED',
+                region: 'london',
+              }),
+          };
+        }
+        if (s.includes('mt-client-api-v1.london.agiliumtrade.ai') && s.endsWith('/account-information')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () =>
+              JSON.stringify({
+                balance: 2500.75,
+                equity: 2512.5,
+                currency: 'USD',
+                tradeAllowed: true,
+                type: 'ACCOUNT_TRADE_MODE_DEMO',
+              }),
+          };
+        }
+        if (s.includes('mt-client-api-v1.london.agiliumtrade.ai') && s.endsWith('/trade')) {
+          const b = JSON.parse(opts.body);
+          if (b.actionType === 'ORDER_TYPE_BUY') {
+            return {
+              ok: true,
+              status: 200,
+              text: async () =>
+                JSON.stringify({
+                  numericCode: 10009,
+                  stringCode: 'TRADE_RETCODE_DONE',
+                  orderId: '778899',
+                  positionId: '778899',
+                  openPrice: 1.0852,
+                }),
+            };
+          }
+          if (b.actionType === 'POSITION_CLOSE_ID') {
+            return {
+              ok: true,
+              status: 200,
+              text: async () =>
+                JSON.stringify({
+                  numericCode: 10009,
+                  stringCode: 'TRADE_RETCODE_DONE',
+                  orderId: '778900',
+                  closePrice: 1.0865,
+                  profit: 13.0,
+                }),
+            };
+          }
+        }
+        if (s.includes('mt-client-api-v1.london.agiliumtrade.ai') && s.endsWith('/positions')) {
+          return {
+            ok: true,
+            status: 200,
+            text: async () => JSON.stringify([{ id: '778899', currentPrice: 1.086, profit: 8.0 }]),
+          };
+        }
+        return { ok: false, status: 404, text: async () => 'not found' };
+      };
+
+      try {
+        const val = await adapter.validatePermissions({
+          accountId: '90887766',
+          accountName: 'Mon Compte XM MT5',
+          brokerPlatform: 'mt5',
+          brokerServer: 'XMGlobal-MT5',
+          getToken: () => 'eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.testMetaApiTokenValue',
+          getSecret: () => 'TradingPass!23',
+        });
+        expect(val.success).toBe(true);
+        expect(val.canTrade).toBe(true);
+        expect(val.metaApiAccountId).toBe('meta-uuid-xm-1');
+        expect(val.metaApiRegion).toBe('london');
+        expect(val.balance).toBe(2500.75);
+        expect(val.accountType).toBe('demo');
+
+        const mtAccount = {
+          accountId: '90887766',
+          brokerPlatform: 'mt5',
+          brokerServer: 'XMGlobal-MT5',
+          metaApiAccountId: 'meta-uuid-xm-1',
+          metaApiRegion: 'london',
+          isTradeAuthorized: true,
+          getToken: () => 'eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.testMetaApiTokenValue',
+        };
+
+        const execRes = await adapter.executeOrder(mtAccount, {
+          symbol: 'EUR/USD',
+          direction: 'BUY',
+          volume: 0.1,
+          requestedPrice: 1.085,
+          stopLoss: 1.08,
+          takeProfit: 1.095,
+        });
+        expect(execRes.success).toBe(true);
+        expect(execRes.brokerPositionId).toBe('778899');
+        expect(execRes.executionPrice).toBe(1.0852);
+
+        const poc = await adapter.getOpenContractSnapshot(mtAccount, '778899');
+        expect(poc?.profit).toBe(8.0);
+        expect(poc?.currentSpot).toBe(1.086);
+
+        const closeRes = await adapter.closePosition(mtAccount, '778899');
+        expect(closeRes.success).toBe(true);
+        expect(closeRes.realizedPnL).toBe(13.0);
+        expect(closeRes.balanceAfter).toBe(2500.75);
+      } finally {
+        globalThis.fetch = origFetch;
       }
     });
   });

@@ -174,6 +174,8 @@ export default function ManagedTrading() {
   const [newToken, setNewToken] = useState('');
   const [newSecret, setNewSecret] = useState('');
   const [newAccountType, setNewAccountType] = useState('demo');
+  const [newMtPlatform, setNewMtPlatform] = useState('mt5');
+  const [newMtServer, setNewMtServer] = useState('');
   const [connectingAccount, setConnectingAccount] = useState(false);
 
   // Settings State Form
@@ -795,6 +797,9 @@ export default function ManagedTrading() {
         token: newToken.trim(),
         secret: newSecret.trim(),
         accountType: newAccountType,
+        ...(newBroker === 'metaapi_mt5'
+          ? { platform: newMtPlatform, server: newMtServer.trim() }
+          : {}),
       });
       toast.success(data.message || 'Compte connecté avec succès !');
       setAddAccountModalOpen(false);
@@ -802,6 +807,7 @@ export default function ManagedTrading() {
       setNewAccountId('');
       setNewToken('');
       setNewSecret('');
+      setNewMtServer('');
 
       await loadData();
     } catch (err) {
@@ -2543,7 +2549,7 @@ export default function ManagedTrading() {
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-bold text-sm text-gray-900 dark:text-white">{acc.accountName}</span>
                         <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300">
-                          {acc.broker}
+                          {acc.broker === 'metaapi_mt5' ? (acc.brokerPlatform || 'MT5').toUpperCase() : acc.broker}
                         </span>
                         <span
                           className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
@@ -2557,7 +2563,10 @@ export default function ManagedTrading() {
                           {acc.accountType === 'real' ? 'Réel' : acc.accountType === 'paper' ? 'Simulation' : 'Démo'}
                         </span>
                       </div>
-                      <p className="text-xs text-gray-400 mt-1 font-mono">ID: {acc.accountId}</p>
+                      <p className="text-xs text-gray-400 mt-1 font-mono">
+                        ID: {acc.accountId}
+                        {acc.brokerServer ? ` · Serveur: ${acc.brokerServer}` : ''}
+                      </p>
                       <div className="mt-1 flex items-center gap-2">
                         <span className="text-xs font-mono font-bold text-gray-900 dark:text-white">
                           Solde : {Number(acc.balance || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {acc.currency || 'USD'}
@@ -2739,7 +2748,7 @@ export default function ManagedTrading() {
                   <button
                     type="button"
                     onClick={() => {
-                      setGuideBrokerTab(newBroker === 'binance' ? 'binance' : 'deriv');
+                      setGuideBrokerTab(newBroker === 'binance' ? 'binance' : newBroker === 'metaapi_mt5' ? 'mt45' : 'deriv');
                       setGuideModalOpen(true);
                     }}
                     className="text-[11px] text-cyan-600 dark:text-cyan-400 font-bold hover:underline flex items-center gap-1"
@@ -2753,9 +2762,9 @@ export default function ManagedTrading() {
                   className="w-full rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 font-bold dark:text-white"
                 >
                   <option value="deriv">Deriv (Indices Synthétiques & Forex)</option>
+                  <option value="metaapi_mt5">MetaTrader MT4 / MT5 (XM, Exness, Deriv MT5, IC Markets...)</option>
                   <option value="binance">Binance (Crypto Spot & Futures)</option>
                   <option value="paper">Simulation / Paper Trading (10 000$ Virtuels)</option>
-                  <option value="metaapi_mt5" disabled>MetaTrader MT4 / MT5 (Requiert bridge dédié)</option>
                 </select>
               </div>
 
@@ -2764,14 +2773,98 @@ export default function ManagedTrading() {
                 <input
                   type="text"
                   required
-                  placeholder="ex: Mon Compte Démo Deriv"
+                  placeholder={newBroker === 'metaapi_mt5' ? 'ex: Mon Compte XM MT5' : 'ex: Mon Compte Démo Deriv'}
                   value={newAccountName}
                   onChange={(e) => setNewAccountName(e.target.value)}
                   className="w-full rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 font-medium dark:text-white"
                 />
               </div>
 
-              {newBroker !== 'paper' && (
+              {newBroker === 'metaapi_mt5' && (
+                <>
+                  <div>
+                    <label className="block text-gray-500 mb-1">Plateforme MetaTrader</label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setNewMtPlatform('mt5')}
+                        className={`py-2 rounded-xl border font-bold transition ${
+                          newMtPlatform === 'mt5'
+                            ? 'border-indigo-500 bg-indigo-500/15 text-indigo-500'
+                            : 'border-gray-300 dark:border-gray-700 text-gray-500'
+                        }`}
+                      >
+                        MetaTrader 5 (MT5)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setNewMtPlatform('mt4')}
+                        className={`py-2 rounded-xl border font-bold transition ${
+                          newMtPlatform === 'mt4'
+                            ? 'border-indigo-500 bg-indigo-500/15 text-indigo-500'
+                            : 'border-gray-300 dark:border-gray-700 text-gray-500'
+                        }`}
+                      >
+                        MetaTrader 4 (MT4)
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-gray-500 mb-1">Login ID (Numéro de compte MT4/MT5)</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="ex: 12345678"
+                      value={newAccountId}
+                      onChange={(e) => setNewAccountId(e.target.value)}
+                      className="w-full rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 font-mono dark:text-white"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-gray-500 mb-1">Mot de passe de trading MT4/MT5</label>
+                    <input
+                      type="password"
+                      required
+                      placeholder="Mot de passe de trading (pas le mot de passe investisseur)"
+                      value={newSecret}
+                      onChange={(e) => setNewSecret(e.target.value)}
+                      className="w-full rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 font-mono dark:text-white"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-gray-500 mb-1">Nom exact du Serveur Courtier</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="ex: XMGlobal-MT5 2, Exness-MT5Real14, Deriv-Demo"
+                      value={newMtServer}
+                      onChange={(e) => setNewMtServer(e.target.value)}
+                      className="w-full rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 px-3 py-2 font-mono dark:text-white"
+                    />
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {['XMGlobal-MT5', 'Exness-MT5Real', 'Exness-MT5Trial', 'Deriv-Demo', 'Deriv-Server', 'ICMarketsSC-Demo'].map((srv) => (
+                        <button
+                          key={srv}
+                          type="button"
+                          onClick={() => setNewMtServer(srv)}
+                          className="px-2 py-0.5 rounded bg-gray-100 dark:bg-gray-800 hover:bg-indigo-500/20 text-[10px] font-mono text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-700"
+                        >
+                          {srv}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <p className="text-[10px] text-indigo-600 dark:text-indigo-400 font-medium">
+                    🔒 Connexion cloud via MetaApi : le mode (Démo / Réel) et le solde sont détectés automatiquement depuis votre courtier XM, Exness, Deriv MT5, etc.
+                  </p>
+                </>
+              )}
+
+              {newBroker !== 'paper' && newBroker !== 'metaapi_mt5' && (
                 <>
                   {newBroker === 'deriv' && (
                     <div>
@@ -2903,32 +2996,76 @@ export default function ManagedTrading() {
             </div>
 
             {/* Broker Switcher */}
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <button
                 type="button"
                 onClick={() => setGuideBrokerTab('deriv')}
-                className={`flex items-center justify-center gap-2.5 p-3 rounded-2xl font-bold text-sm transition border ${
+                className={`flex items-center justify-center gap-2 p-3 rounded-2xl font-bold text-xs sm:text-sm transition border ${
                   guideBrokerTab === 'deriv'
                     ? 'border-red-500/80 bg-red-500/15 text-red-400 shadow-lg shadow-red-500/10'
                     : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-slate-700'
                 }`}
               >
                 <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-red-500/20 text-red-400 font-bold text-xs">D</span>
-                Deriv (Indices Synthétiques &amp; Forex)
+                Deriv (Options &amp; Synth.)
+              </button>
+              <button
+                type="button"
+                onClick={() => setGuideBrokerTab('mt45')}
+                className={`flex items-center justify-center gap-2 p-3 rounded-2xl font-bold text-xs sm:text-sm transition border ${
+                  guideBrokerTab === 'mt45'
+                    ? 'border-indigo-500/80 bg-indigo-500/15 text-indigo-400 shadow-lg shadow-indigo-500/10'
+                    : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-slate-700'
+                }`}
+              >
+                <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-indigo-500/20 text-indigo-400 font-bold text-[10px]">MT5</span>
+                MT4 / MT5 (XM, Exness...)
               </button>
               <button
                 type="button"
                 onClick={() => setGuideBrokerTab('binance')}
-                className={`flex items-center justify-center gap-2.5 p-3 rounded-2xl font-bold text-sm transition border ${
+                className={`flex items-center justify-center gap-2 p-3 rounded-2xl font-bold text-xs sm:text-sm transition border ${
                   guideBrokerTab === 'binance'
                     ? 'border-yellow-500/80 bg-yellow-500/15 text-yellow-400 shadow-lg shadow-yellow-500/10'
                     : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-slate-700'
                 }`}
               >
                 <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-yellow-500/20 text-yellow-400 font-bold text-xs">B</span>
-                Binance (Crypto Spot &amp; Futures)
+                Binance (Crypto)
               </button>
             </div>
+
+            {/* MT4 / MT5 GUIDE */}
+            {guideBrokerTab === 'mt45' && (
+              <div className="space-y-4 text-xs">
+                <div className="rounded-xl border border-indigo-500/40 bg-indigo-500/10 p-3 text-indigo-200 flex items-start gap-2.5">
+                  <ShieldCheck className="h-4 w-4 text-indigo-400 shrink-0 mt-0.5" />
+                  <div className="space-y-1">
+                    <p className="font-bold text-indigo-300">Compatible XM, Exness, Deriv MT5, IC Markets, FBS, OctaFX…</p>
+                    <p className="text-[11px] leading-relaxed">
+                      Utilisez votre <strong>Login</strong>, votre <strong>Mot de passe de trading</strong> (et non le mot de passe investisseur en lecture seule) ainsi que le <strong>nom exact du serveur</strong> affiché dans votre espace courtier ou votre application MetaTrader.
+                    </p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3">
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-indigo-500 text-white font-bold text-[10px] mb-1.5">1</span>
+                    <h5 className="font-bold text-slate-200">Trouver le Login ID</h5>
+                    <p className="text-[11px] text-slate-400 mt-1">Exness : <em>Mes comptes → Détails</em>. XM : email d&apos;ouverture de compte ou menu MT5. Deriv : <em>CFDs → Détails</em>.</p>
+                  </div>
+                  <div className="rounded-xl border border-slate-800 bg-slate-950/80 p-3">
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-indigo-500 text-white font-bold text-[10px] mb-1.5">2</span>
+                    <h5 className="font-bold text-slate-200">Nom exact du Serveur</h5>
+                    <p className="text-[11px] text-slate-400 mt-1">Copiez-le tel quel : ex. <code>XMGlobal-MT5 2</code>, <code>Exness-MT5Real14</code>, <code>Deriv-Demo</code>.</p>
+                  </div>
+                  <div className="rounded-xl border border-indigo-500/30 bg-indigo-500/5 p-3">
+                    <span className="flex h-5 w-5 items-center justify-center rounded-full bg-indigo-500 text-white font-bold text-[10px] mb-1.5">3</span>
+                    <h5 className="font-bold text-indigo-300">Connexion Cloud</h5>
+                    <p className="text-[11px] text-slate-400 mt-1">Votre compte est déployé dans le cloud MetaApi : exécution instantanée et suivi du solde en direct 24h/24.</p>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* DERIV GUIDE */}
             {guideBrokerTab === 'deriv' && (

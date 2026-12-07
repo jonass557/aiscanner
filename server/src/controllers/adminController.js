@@ -352,6 +352,15 @@ export const getAIConfig = asyncHandler(async (req, res) => {
           mobileMoneyEnabled: val('payments.ikeepay.mobileMoneyEnabled') !== false,
         },
       },
+      brokers: {
+        deriv: {
+          appId: val('brokers.deriv.appId') || config.brokers?.deriv?.appId || '35abxETTpVErJ5gtPy1IL',
+        },
+        metaapi: {
+          configured: Boolean(val('brokers.metaapi.token') || config.brokers?.metaapi?.token),
+          tokenPreview: mask(val('brokers.metaapi.token') || config.brokers?.metaapi?.token),
+        },
+      },
     },
   });
 });
@@ -405,6 +414,45 @@ export const updateSettings = asyncHandler(async (req, res) => {
  */
 export const testProvider = asyncHandler(async (req, res) => {
   const provider = String(req.body.provider || '').toLowerCase();
+
+  if (provider === 'metaapi') {
+    const token =
+      (typeof req.body.apiKey === 'string' && req.body.apiKey.trim()) ||
+      settingsService.getValue('brokers.metaapi.token') ||
+      config.brokers?.metaapi?.token ||
+      '';
+    if (!token.trim()) {
+      return sendSuccess(res, { data: { ok: false, message: 'Aucun token API MetaApi configuré.' } });
+    }
+    try {
+      const r = await fetch('https://mt-provisioning-api-v1.agiliumtrade.agiliumtrade.ai/users/current/accounts', {
+        method: 'GET',
+        headers: { Accept: 'application/json', 'auth-token': token.trim() },
+        signal: AbortSignal.timeout(10000),
+      });
+      if (r.ok) {
+        const list = await r.json();
+        const count = Array.isArray(list) ? list.length : 0;
+        return sendSuccess(res, {
+          data: {
+            ok: true,
+            message: `Connexion MetaApi réussie ! Token valide (${count} compte(s) MT4/MT5 provisionné(s)).`,
+          },
+        });
+      }
+      return sendSuccess(res, {
+        data: {
+          ok: false,
+          message:
+            r.status === 401 || r.status === 403
+              ? 'Token MetaApi refusé (401/403). Vérifiez que le token API est valide sur app.metaapi.cloud.'
+              : `MetaApi a retourné HTTP ${r.status}.`,
+        },
+      });
+    } catch (err) {
+      return sendSuccess(res, { data: { ok: false, message: `Erreur réseau MetaApi : ${err.message}` } });
+    }
+  }
 
   if (provider === 'ikeepay') {
     const secretKey = settingsService.getValue('payments.ikeepay.secretKey') || config.payments.ikeepay?.secretKey;

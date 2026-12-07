@@ -170,7 +170,17 @@ export const resetEmergency = asyncHandler(async (req, res) => {
  */
 export const connectBrokerAccount = asyncHandler(async (req, res) => {
   const userId = req.user._id;
-  const { broker, accountName, accountId, appId, token, secret, accountType = 'demo' } = req.body || {};
+  const {
+    broker,
+    accountName,
+    accountId,
+    appId,
+    token,
+    secret,
+    accountType = 'demo',
+    platform,
+    server,
+  } = req.body || {};
 
   if (!broker || !accountName) {
     throw ApiError.badRequest('Le nom du broker et le libellé du compte sont obligatoires.');
@@ -192,10 +202,13 @@ export const connectBrokerAccount = asyncHandler(async (req, res) => {
   // Validate credentials with the broker adapter
   const validation = await adapter.validatePermissions({
     accountId: explicitAccountId || 'DEFAULT',
+    accountName: String(accountName).trim(),
     appId: resolvedAppId,
     token: String(token || '').trim(),
     secret: String(secret || '').trim(),
     accountType,
+    brokerPlatform: String(platform || '').trim().toLowerCase(),
+    brokerServer: String(server || '').trim(),
     currency: req.body?.currency || 'USD',
     balance: req.body?.balance || 10000,
   });
@@ -263,8 +276,14 @@ export const connectBrokerAccount = asyncHandler(async (req, res) => {
 
     accDoc.accountName = buildAccountLabel(item);
     accDoc.appId = item.appId || validation.appId || resolvedAppId || accDoc.appId || '';
+    accDoc.brokerPlatform = item.brokerPlatform || validation.brokerPlatform || String(platform || '').trim().toLowerCase() || accDoc.brokerPlatform || '';
+    accDoc.brokerServer = item.brokerServer || validation.brokerServer || String(server || '').trim() || accDoc.brokerServer || '';
+    accDoc.metaApiAccountId = item.metaApiAccountId || validation.metaApiAccountId || accDoc.metaApiAccountId || '';
+    accDoc.metaApiRegion = item.metaApiRegion || validation.metaApiRegion || accDoc.metaApiRegion || '';
     accDoc.accountType = item.accountType || validation.accountType || accountType;
-    accDoc.setToken(String(token || 'paper-sim').trim());
+    accDoc.setToken(
+      String(token || (broker === 'metaapi_mt5' ? 'metaapi-managed' : 'paper-sim')).trim()
+    );
     if (secret) accDoc.setSecret(secret);
     accDoc.permissions = item.permissions || validation.permissions || ['read'];
     accDoc.isTradeAuthorized = Boolean(item.canTrade ?? validation.canTrade);
@@ -331,9 +350,14 @@ const enrichOpenPositionMetrics = async (pos, accDoc = null) => {
   let currentPrice = Number(pos.executionPrice || pos.requestedPrice || pos.signalPrice || 1.0);
   let liveBrokerProfit = null;
 
-  if (accDoc && accDoc.broker === 'deriv' && pos.brokerPositionId && accDoc.connectionStatus === 'connected') {
+  if (
+    accDoc &&
+    (accDoc.broker === 'deriv' || accDoc.broker === 'metaapi_mt5') &&
+    pos.brokerPositionId &&
+    accDoc.connectionStatus === 'connected'
+  ) {
     try {
-      const adapter = getBrokerAdapter('deriv');
+      const adapter = getBrokerAdapter(accDoc.broker);
       if (typeof adapter.getOpenContractSnapshot === 'function') {
         const poc = await adapter.getOpenContractSnapshot(accDoc, pos.brokerPositionId);
         if (poc) {

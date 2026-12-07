@@ -39,6 +39,26 @@ const brokerAccountSchema = new mongoose.Schema(
       default: '',
       trim: true,
     },
+    brokerPlatform: {
+      type: String,
+      enum: ['mt4', 'mt5', ''],
+      default: '',
+    },
+    brokerServer: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    metaApiAccountId: {
+      type: String,
+      default: '',
+      trim: true,
+    },
+    metaApiRegion: {
+      type: String,
+      default: '',
+      trim: true,
+    },
     accountType: {
       type: String,
       enum: ['demo', 'real', 'paper'],

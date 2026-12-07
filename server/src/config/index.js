@@ -191,6 +191,9 @@ const config = {
     deriv: {
       appId: process.env.DERIV_APP_ID || '35abxETTpVErJ5gtPy1IL',
     },
+    metaapi: {
+      token: process.env.METAAPI_TOKEN || '',
+    },
   },
 
   // Feature flags — toggle product behaviors without code changes.

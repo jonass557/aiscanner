@@ -1,10 +1,12 @@
 import { DerivBrokerAdapter } from './DerivBrokerAdapter.js';
 import { BinanceBrokerAdapter } from './BinanceBrokerAdapter.js';
 import { PaperTradingBrokerAdapter } from './PaperTradingBrokerAdapter.js';
+import { MetaApiMT5BrokerAdapter } from './MetaApiMT5BrokerAdapter.js';
 
 const deriv = new DerivBrokerAdapter();
 const binance = new BinanceBrokerAdapter();
 const paper = new PaperTradingBrokerAdapter();
+const metaapi = new MetaApiMT5BrokerAdapter();
 
 /**
  * Factory to retrieve the proper broker adapter instance.
@@ -24,24 +26,7 @@ export const getBrokerAdapter = (brokerName) => {
     case 'metaapi_mt5':
     case 'mt5':
     case 'mt4':
-      // Return a descriptive placeholder that explains native MT4/MT5 limitations
-      return {
-        name: 'metaapi_mt5',
-        validatePermissions: async () => ({
-          success: false,
-          canRead: false,
-          canTrade: false,
-          permissions: [],
-          error:
-            'L\'intégration directe MetaTrader MT4/MT5 nécessite une passerelle dédiée (MetaApi / EA ZeroMQ Bridge) actuellement non connectée. Utilisez le mode Simulation ou Deriv.',
-        }),
-        executeOrder: async () => {
-          throw new Error(
-            'L\'exécution directe MT4/MT5 nécessite un bridge serveur. Cette intégration n\'est pas active.'
-          );
-        },
-        supportsBrokerSideSlTp: () => true,
-      };
+      return metaapi;
     default:
       throw new Error(`Courtier / Broker inconnu ou non supporté : ${brokerName}`);
   }

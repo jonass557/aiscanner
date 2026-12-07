@@ -65,6 +65,11 @@ const FIELD_META = {
     label: 'Deriv App ID (AI Managed Trading — Jetons pat_...)',
     hint: 'App ID de votre application PAT créée sur developers.deriv.com (préconfiguré : 35abxETTpVErJ5gtPy1IL).',
   },
+  'brokers.metaapi.token': {
+    label: 'MetaApi Cloud Auth Token (MT4 / MT5 — XM, Exness, Deriv MT5, IC Markets...)',
+    hint: 'Token API généré depuis app.metaapi.cloud pour connecter automatiquement les comptes MT4/MT5 des utilisateurs.',
+    secret: true,
+  },
   'features.requireEmailVerification': {
     label: 'Vérification email obligatoire',
     hint: "Exige un code OTP par email avant de scanner. Désactivé, l'accès est immédiat.",
@@ -95,7 +100,7 @@ const CATEGORY_TITLES = {
   features: 'Fonctionnalités & Sécurité',
 };
 
-const TESTABLE = ['gemini', 'openai', 'claude', 'nvidia', 'ikeepay'];
+const TESTABLE = ['gemini', 'openai', 'claude', 'nvidia', 'ikeepay', 'metaapi'];
 
 export default function AdminAIConfig() {
   const { refreshBranding } = useTheme();
@@ -108,6 +113,7 @@ export default function AdminAIConfig() {
   const [tests, setTests] = useState({});
   const [showGeminiKey, setShowGeminiKey] = useState(false);
   const [showIkeepaySecret, setShowIkeepaySecret] = useState(false);
+  const [showMetaApiToken, setShowMetaApiToken] = useState(false);
   const [copiedWebhook, setCopiedWebhook] = useState(false);
 
   const load = async () => {
@@ -214,6 +220,8 @@ export default function AdminAIConfig() {
         const apiKeyName = 'ai.' + provider + '.apiKey';
         if (values[modelKey]) extra.model = values[modelKey];
         if (values[apiKeyName]?.trim()) extra.apiKey = values[apiKeyName].trim();
+      } else if (provider === 'metaapi') {
+        if (values['brokers.metaapi.token']?.trim()) extra.apiKey = values['brokers.metaapi.token'].trim();
       }
       const { data } = await adminApi.testProvider(provider, extra);
       setTests((t) => ({ ...t, [provider]: { loading: false, ...data.data } }));
@@ -498,6 +506,104 @@ export default function AdminAIConfig() {
             </div>
             <p className="text-xs text-slate-400">
               Préconfiguré avec <code className="text-emerald-300">35abxETTpVErJ5gtPy1IL</code>. Vous pouvez le modifier à tout moment depuis ce panneau sans redémarrer le serveur.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Carte spéciale 1c : MetaApi Cloud Bridge (MT4 / MT5 — XM, Exness, Deriv MT5, IC Markets...) */}
+      <div className="relative overflow-hidden rounded-2xl border border-indigo-500/30 bg-gradient-to-br from-slate-900 via-slate-800 to-indigo-950/30 p-6 shadow-xl">
+        <div className="relative z-10 space-y-4">
+          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+            <div className="flex items-center gap-3">
+              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-indigo-500/20 text-indigo-400 ring-1 ring-indigo-500/40 font-black text-base">
+                MT5
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="text-xl font-bold text-white">MetaApi Cloud Bridge (MT4 / MT5 — XM, Exness, Deriv MT5…)</h2>
+                  {aiConfig?.brokers?.metaapi?.configured ? (
+                    <Badge tone="green"><CheckCircle2 className="h-3.5 w-3.5" /> Token Actif</Badge>
+                  ) : (
+                    <Badge tone="yellow"><XCircle className="h-3.5 w-3.5" /> À configurer</Badge>
+                  )}
+                </div>
+                <p className="text-xs text-slate-400">
+                  Permet aux utilisateurs de connecter leurs comptes <strong>MetaTrader 4 &amp; 5</strong> (XM, Exness, Deriv MT5, IC Markets, FBS…) avec Login + Mot de passe + Serveur.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2 shrink-0">
+              <Button
+                variant="secondary"
+                size="sm"
+                loading={tests['metaapi']?.loading}
+                onClick={() => runTest('metaapi')}
+                className="border-indigo-500/40 text-indigo-300 hover:bg-indigo-500/10"
+              >
+                <PlugZap className="h-4 w-4" /> Tester MetaApi
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                loading={saving}
+                onClick={() => {
+                  const tokenVal = (values['brokers.metaapi.token'] || '').trim();
+                  if (!tokenVal) {
+                    setFlash({ tone: 'red', text: 'Collez d’abord votre token API MetaApi avant d’enregistrer.' });
+                    return;
+                  }
+                  save([{ key: 'brokers.metaapi.token', value: tokenVal }]);
+                }}
+                className="bg-indigo-600 hover:bg-indigo-500 text-white font-semibold"
+              >
+                <Save className="h-4 w-4" /> Enregistrer Token MetaApi
+              </Button>
+            </div>
+          </div>
+
+          {tests['metaapi'] && !tests['metaapi'].loading && (
+            <div
+              className={`rounded-xl p-3 text-xs ${
+                tests['metaapi'].ok
+                  ? 'border border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                  : 'border border-red-500/30 bg-red-500/10 text-red-300'
+              }`}
+            >
+              {tests['metaapi'].message}
+            </div>
+          )}
+
+          <div className="grid gap-3 md:grid-cols-2 items-end">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-300">
+                MetaApi Auth Token (<code className="text-indigo-300">app.metaapi.cloud</code>)
+                {aiConfig?.brokers?.metaapi?.tokenPreview && (
+                  <span className="ml-2 font-mono text-[11px] text-slate-400">
+                    actuel : {aiConfig.brokers.metaapi.tokenPreview}
+                  </span>
+                )}
+              </label>
+              <div className="relative">
+                <input
+                  type={showMetaApiToken ? 'text' : 'password'}
+                  value={values['brokers.metaapi.token'] ?? ''}
+                  onChange={(e) => onChange('brokers.metaapi.token', e.target.value)}
+                  placeholder={aiConfig?.brokers?.metaapi?.configured ? 'Laissez vide pour conserver le token actuel' : 'Collez votre MetaApi API Token (eyJ...)'}
+                  className="w-full rounded-xl border border-slate-700 bg-slate-900/90 px-3 py-2.5 pr-10 font-mono text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowMetaApiToken((v) => !v)}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white"
+                  title={showMetaApiToken ? 'Masquer' : 'Afficher'}
+                >
+                  {showMetaApiToken ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+            <p className="text-xs text-slate-400 leading-relaxed">
+              Créez votre compte sur <code className="text-indigo-300">app.metaapi.cloud</code> → <strong>API access → Generate token</strong>, puis collez-le ici. Tous les utilisateurs pourront ensuite connecter leurs comptes XM, Exness, Deriv MT5, etc.
             </p>
           </div>
         </div>
