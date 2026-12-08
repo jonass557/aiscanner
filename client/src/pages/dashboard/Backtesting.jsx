@@ -2732,24 +2732,27 @@ export default function Backtesting() {
         onSelectBroker={(id) => setActiveBroker(id)}
         onOpenOrderPanel={() => setActiveDrawer('order')}
         rightSlot={
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            <button
+              onClick={() => setShowDateRangeModal(true)}
+              className="flex items-center gap-1 rounded-lg border border-gray-700 bg-gray-800/80 px-1.5 sm:px-2 py-1 text-[10px] sm:text-[11px] font-bold text-gray-200 hover:border-brand-500 transition shrink-0"
+              title={isEn ? 'Backtest start date (Cut Replay)' : 'Date de début du Backtest (Cut Replay)'}
+            >
+              <Calendar className="h-3 w-3 text-brand-400 shrink-0" />
+              <span className="font-mono whitespace-nowrap">
+                <span className="hidden sm:inline">{isEn ? 'Start: ' : 'Début : '}</span>
+                {startDate}
+              </span>
+            </button>
             <button
               onClick={() => navigate('/dashboard')}
-              className="flex items-center gap-1 rounded-lg border border-indigo-500/30 bg-indigo-500/15 px-2 py-1 text-[11px] font-bold text-indigo-300 hover:bg-indigo-500/25 transition"
+              className="flex items-center gap-1 rounded-lg border border-indigo-500/30 bg-indigo-500/15 px-1.5 sm:px-2 py-1 text-[11px] font-bold text-indigo-300 hover:bg-indigo-500/25 transition shrink-0"
               title={isEn ? 'Back to Dashboard' : 'Retour au Dashboard'}
             >
               <ArrowLeft className="h-3 w-3" />
               <span className="hidden sm:inline">Dashboard</span>
             </button>
             <div className="hidden lg:flex items-center gap-1.5">
-            <button
-              onClick={() => setShowDateRangeModal(true)}
-              className="flex items-center gap-1 rounded-lg border border-gray-700 bg-gray-800/80 px-2 py-1 text-[11px] font-bold text-gray-200 hover:border-brand-500 transition"
-              title={isEn ? 'Backtest start date (Cut Replay)' : 'Date de début du Backtest (Cut Replay)'}
-            >
-              <Calendar className="h-3 w-3 text-brand-400" />
-              <span className="font-mono">{isEn ? `Start: ${startDate}` : `Début : ${startDate}`}</span>
-            </button>
             <div className="flex items-center gap-1 rounded-lg bg-gray-900/90 px-2 py-1 border border-gray-800 text-[11px]">
               <Wallet className="h-3 w-3 text-brand-400" />
               <span className="font-mono font-bold text-white">${balance.toLocaleString()}</span>

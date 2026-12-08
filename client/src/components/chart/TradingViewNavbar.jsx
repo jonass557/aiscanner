@@ -347,10 +347,13 @@ export default function TradingViewNavbar({
   return (
     <div
       ref={navRef}
-      className="relative flex items-center justify-between border-b border-[#1e2b4e] bg-[#0d1322] px-2 sm:px-3 py-1.5 gap-1.5 text-xs text-slate-200 select-none z-30"
+      className="relative shrink-0 w-full min-h-[44px] flex items-center justify-between border-b border-[#1e2b4e] bg-[#0d1322] px-2 sm:px-3 py-1.5 gap-1.5 text-xs text-slate-200 select-none z-40"
     >
       {/* LEFT + CENTER TRADINGVIEW TOOLS */}
-      <div className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto scrollbar-none min-w-0">
+      <div
+        className="flex flex-1 items-center gap-1 sm:gap-1.5 overflow-x-auto touch-pan-x min-w-0"
+        style={{ scrollbarWidth: 'none' }}
+      >
         {/* 1. PAIR PILL + SWITCH DATA ICON */}
         <div className="flex items-center rounded-full bg-[#161f38] border border-[#26355c] p-0.5 shrink-0">
           <button
