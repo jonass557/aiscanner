@@ -36,6 +36,7 @@ import {
   Trash2,
   BarChart2,
   Layers,
+  Calendar,
 } from 'lucide-react';
 import {
   DATA_PROVIDERS,
@@ -67,6 +68,8 @@ export default function TradingViewNavbar({
   onDeleteAlert,
   isReplayActive = false,
   onToggleReplay,
+  startDate = '',
+  onOpenStartDate,
   canUndo = false,
   canRedo = false,
   onUndo,
@@ -241,6 +244,7 @@ export default function TradingViewNavbar({
     localStorage.setItem('tv_indicator_templates', JSON.stringify(next));
     setTemplateName('');
     toast.success(`Template "${name}" enregistré`);
+    setOpenMenu(null);
   };
 
   const handleQuickAlert = (text) => {
@@ -347,7 +351,9 @@ export default function TradingViewNavbar({
   return (
     <div
       ref={navRef}
-      className="relative shrink-0 w-full min-h-[44px] flex items-center justify-between border-b border-[#1e2b4e] bg-[#0d1322] px-2 sm:px-3 py-1.5 gap-1.5 text-xs text-slate-200 select-none z-40"
+      className={`relative shrink-0 w-full min-h-[44px] flex items-center justify-between border-b border-[#1e2b4e] bg-[#0d1322] px-2 sm:px-3 py-1.5 gap-1.5 text-xs text-slate-200 select-none ${
+        openMenu || analysisModal ? 'z-[120]' : 'z-40'
+      }`}
     >
       {/* LEFT + CENTER TRADINGVIEW TOOLS */}
       <div
@@ -463,21 +469,37 @@ export default function TradingViewNavbar({
           )}
         </button>
 
-        {/* 7. REPLAY BUTTON (UNIQUEMENT SUR BACKTESTING) */}
+        {/* 7. REPLAY & START DATE BUTTONS (UNIQUEMENT SUR BACKTESTING) */}
         {isBacktesting && (
-          <button
-            type="button"
-            onClick={onToggleReplay}
-            className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-semibold shrink-0 transition ${
-              isReplayActive
-                ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/30'
-                : 'text-slate-200 hover:bg-[#161f38] hover:text-white'
-            }`}
-            title="Bar Replay (Couper / Rejouer le marché)"
-          >
-            <Rewind className="h-3.5 w-3.5" />
-            <span>Replay</span>
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={onToggleReplay}
+              className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-semibold shrink-0 transition ${
+                isReplayActive
+                  ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/30'
+                  : 'text-slate-200 hover:bg-[#161f38] hover:text-white'
+              }`}
+              title="Bar Replay (Couper / Rejouer le marché)"
+            >
+              <Rewind className="h-3.5 w-3.5" />
+              <span>Replay</span>
+            </button>
+            {onOpenStartDate && (
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenMenu(null);
+                  onOpenStartDate();
+                }}
+                className="flex items-center gap-1 rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-2 py-1 font-semibold text-cyan-300 hover:bg-cyan-500/20 shrink-0 transition"
+                title="Date de début du Backtest (Couper automatiquement)"
+              >
+                <Calendar className="h-3.5 w-3.5 shrink-0" />
+                <span>{startDate ? `Date (${startDate})` : 'Date début'}</span>
+              </button>
+            )}
+          </>
         )}
 
         {/* 8. UNDO / REDO ARROWS (UNIQUEMENT SUR BACKTESTING) */}
@@ -598,11 +620,11 @@ export default function TradingViewNavbar({
       {/* 1. SYMBOL SEARCH MODAL (PROVIDERS) */}
       {openMenu === 'symbol' && (
         <div
-          className="fixed inset-0 z-[110] flex items-start justify-center bg-black/70 backdrop-blur-sm pt-14 p-3"
+          className="fixed inset-0 z-[130] flex items-start justify-center bg-black/70 backdrop-blur-sm pt-12 sm:pt-14 p-2 sm:p-3"
           onClick={() => setOpenMenu(null)}
         >
           <div
-            className="w-full max-w-2xl rounded-xl border border-[#26355c] bg-[#0f1629] text-slate-100 shadow-2xl overflow-hidden"
+            className="w-full max-w-2xl max-h-[85dvh] flex flex-col rounded-xl border border-[#26355c] bg-[#0f1629] text-slate-100 shadow-2xl overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center gap-3 border-b border-[#1e2b4e] px-4 py-3">
@@ -664,7 +686,7 @@ export default function TradingViewNavbar({
             </div>
 
             {/* Category Pairs + Optional Provider List */}
-            <div className="max-h-[400px] overflow-y-auto divide-y divide-[#1a2442]">
+            <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-[#1a2442]">
               <div className="px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider text-cyan-300 bg-[#0b1120] flex items-center justify-between">
                 <span>{CATEGORY_DISPLAY_LABELS[symCategory] || symCategory}</span>
                 <span className="text-slate-400">{filteredCatalog.length} symbole(s)</span>
@@ -760,7 +782,7 @@ export default function TradingViewNavbar({
 
       {/* 2. SWITCH DATA (CHART, TECHNICALS, SEASONALS, NEWS, COMMUNITY) */}
       {openMenu === 'switchData' && (
-        <div className="absolute left-3 top-full mt-1 w-52 rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl z-50">
+        <div className="fixed inset-x-2 top-12 w-auto max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto sm:absolute sm:inset-x-auto sm:left-3 sm:top-full sm:mt-1 sm:w-52 rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl z-[130]">
           <button
             type="button"
             onClick={() => {
@@ -806,11 +828,11 @@ export default function TradingViewNavbar({
       {/* 3. COMPARE / ADD SYMBOL (+) MODAL */}
       {openMenu === 'compare' && (
         <div
-          className="fixed inset-0 z-[110] flex items-start justify-center bg-black/70 backdrop-blur-sm pt-14 p-3"
+          className="fixed inset-0 z-[130] flex items-start justify-center bg-black/70 backdrop-blur-sm pt-12 sm:pt-14 p-2 sm:p-3"
           onClick={() => setOpenMenu(null)}
         >
           <div
-            className="w-full max-w-xl rounded-xl border border-[#26355c] bg-[#0f1629] text-slate-100 shadow-2xl overflow-hidden"
+            className="w-full max-w-xl max-h-[85dvh] flex flex-col rounded-xl border border-[#26355c] bg-[#0f1629] text-slate-100 shadow-2xl overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center gap-3 border-b border-[#1e2b4e] px-4 py-3">
@@ -834,7 +856,7 @@ export default function TradingViewNavbar({
             <div className="px-4 py-2 text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#0b1120]">
               RECENT SYMBOLS
             </div>
-            <div className="max-h-[360px] overflow-y-auto divide-y divide-[#1a2442]">
+            <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-[#1a2442]">
               {TV_RECENT_SYMBOLS.filter(
                 (s) =>
                   !compareQuery.trim() ||
@@ -878,7 +900,7 @@ export default function TradingViewNavbar({
 
       {/* 4. TIMEFRAME DROPDOWN */}
       {openMenu === 'timeframe' && (
-        <div className="absolute left-36 top-full mt-1 w-56 max-h-[420px] overflow-y-auto rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl z-50">
+        <div className="fixed inset-x-2 top-12 w-auto max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto sm:absolute sm:inset-x-auto sm:left-36 sm:top-full sm:mt-1 sm:w-56 sm:max-h-[420px] rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl z-[130]">
           <button
             type="button"
             onClick={() => setShowCustomTfInput((v) => !v)}
@@ -963,7 +985,7 @@ export default function TradingViewNavbar({
 
       {/* 5. CHART TYPE (CANDLES) DROPDOWN */}
       {openMenu === 'chartType' && (
-        <div className="absolute left-48 top-full mt-1 w-56 max-h-[420px] overflow-y-auto rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl z-50">
+        <div className="fixed inset-x-2 top-12 w-auto max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto sm:absolute sm:inset-x-auto sm:left-48 sm:top-full sm:mt-1 sm:w-56 sm:max-h-[420px] rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl z-[130]">
           {TV_CHART_TYPES.map((ct, idx) => {
             const prevGroup = idx > 0 ? TV_CHART_TYPES[idx - 1].group : ct.group;
             const active = chartType === ct.id;
@@ -993,7 +1015,7 @@ export default function TradingViewNavbar({
 
       {/* 6. INDICATORS & TEMPLATES DROPDOWN */}
       {openMenu === 'indicators' && (
-        <div className="absolute left-56 top-full mt-1 w-80 rounded-xl border border-[#26355c] bg-[#0f1629] p-3 shadow-2xl z-50">
+        <div className="fixed inset-x-2 top-12 w-auto max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto sm:absolute sm:inset-x-auto sm:left-56 sm:top-full sm:mt-1 sm:w-80 rounded-xl border border-[#26355c] bg-[#0f1629] p-3 shadow-2xl z-[130]">
           {/* Segmented Tabs: Indicators | Templates */}
           <div className="grid grid-cols-2 rounded-lg bg-[#0b1120] p-1 mb-3 border border-[#1e2b4e]">
             <button
@@ -1028,7 +1050,7 @@ export default function TradingViewNavbar({
                   className="w-full bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none"
                 />
               </div>
-              <div className="max-h-64 overflow-y-auto space-y-1">
+              <div className="max-h-[50dvh] sm:max-h-64 overflow-y-auto space-y-1">
                 <div className="px-1 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                   FAVORITE INDICATORS
                 </div>
@@ -1042,7 +1064,10 @@ export default function TradingViewNavbar({
                     <button
                       key={ind.id}
                       type="button"
-                      onClick={() => onToggleIndicator?.(ind.id)}
+                      onClick={() => {
+                        onToggleIndicator?.(ind.id);
+                        setOpenMenu(null);
+                      }}
                       className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs transition ${
                         isOn
                           ? 'bg-indigo-600/25 text-indigo-300 border border-indigo-500/40 font-semibold'
@@ -1118,7 +1143,7 @@ export default function TradingViewNavbar({
 
       {/* 7. ALERT POPOVER (AI ALERTS BETA + CREATE MANUALLY) */}
       {openMenu === 'alert' && (
-        <div className="absolute left-64 top-full mt-1 w-80 rounded-xl border border-[#26355c] bg-[#0f1629] p-3.5 shadow-2xl z-50 space-y-3">
+        <div className="fixed inset-x-2 top-12 w-auto max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto sm:absolute sm:inset-x-auto sm:left-64 sm:top-full sm:mt-1 sm:w-80 rounded-xl border border-[#26355c] bg-[#0f1629] p-3.5 shadow-2xl z-[130] space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <span className="text-xs font-bold text-white">AI alerts</span>
@@ -1239,7 +1264,7 @@ export default function TradingViewNavbar({
 
       {/* 8. LAYOUT DROPDOWN (ANONYME) */}
       {openMenu === 'layout' && (
-        <div className="absolute right-40 top-full mt-1 w-64 rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl z-50 text-xs">
+        <div className="fixed inset-x-2 top-12 w-auto max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto sm:absolute sm:inset-x-auto sm:right-40 sm:top-full sm:mt-1 sm:w-64 rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl z-[130] text-xs">
           <button
             type="button"
             onClick={() => {
@@ -1257,7 +1282,10 @@ export default function TradingViewNavbar({
             <span>Autosave</span>
             <button
               type="button"
-              onClick={() => setAutosave((v) => !v)}
+              onClick={() => {
+                setAutosave((v) => !v);
+                setOpenMenu(null);
+              }}
               className={`h-4 w-8 rounded-full p-0.5 transition ${
                 autosave ? 'bg-emerald-500' : 'bg-slate-700'
               }`}
@@ -1280,6 +1308,7 @@ export default function TradingViewNavbar({
                   navigator.clipboard?.writeText(window.location.href);
                   toast.success('Lien du layout copié');
                 }
+                setOpenMenu(null);
               }}
               className={`h-4 w-8 rounded-full p-0.5 transition ${
                 shareLayout ? 'bg-emerald-500' : 'bg-slate-700'
@@ -1415,11 +1444,11 @@ export default function TradingViewNavbar({
       {/* 9. QUICK SEARCH MODAL */}
       {openMenu === 'quickSearch' && (
         <div
-          className="fixed inset-0 z-[110] flex items-start justify-center bg-black/70 backdrop-blur-sm pt-16 p-3"
+          className="fixed inset-0 z-[130] flex items-start justify-center bg-black/70 backdrop-blur-sm pt-12 sm:pt-16 p-2 sm:p-3"
           onClick={() => setOpenMenu(null)}
         >
           <div
-            className="w-full max-w-lg rounded-xl border border-[#26355c] bg-[#0f1629] shadow-2xl overflow-hidden"
+            className="w-full max-w-lg max-h-[85dvh] flex flex-col rounded-xl border border-[#26355c] bg-[#0f1629] shadow-2xl overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center gap-3 border-b border-[#1e2b4e] px-4 py-3">
@@ -1486,11 +1515,11 @@ export default function TradingViewNavbar({
       {/* 11. SHARE IDEA MODAL */}
       {openMenu === 'shareIdea' && (
         <div
-          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/70 backdrop-blur-sm p-3"
+          className="fixed inset-0 z-[130] flex items-center justify-center bg-black/70 backdrop-blur-sm p-2 sm:p-3"
           onClick={() => setOpenMenu(null)}
         >
           <div
-            className="w-full max-w-md rounded-xl border border-[#26355c] bg-[#0f1629] p-5 shadow-2xl space-y-4"
+            className="w-full max-w-md max-h-[85dvh] overflow-y-auto rounded-xl border border-[#26355c] bg-[#0f1629] p-4 sm:p-5 shadow-2xl space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
@@ -1560,11 +1589,11 @@ export default function TradingViewNavbar({
       {/* 12. TRADE WITH YOUR BROKERS MODAL */}
       {openMenu === 'trade' && (
         <div
-          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/70 backdrop-blur-sm p-3"
+          className="fixed inset-0 z-[130] flex items-center justify-center bg-black/70 backdrop-blur-sm p-2 sm:p-3"
           onClick={() => setOpenMenu(null)}
         >
           <div
-            className="w-full max-w-lg rounded-xl border border-[#26355c] bg-[#0f1629] p-5 shadow-2xl space-y-4"
+            className="w-full max-w-lg max-h-[85dvh] flex flex-col rounded-xl border border-[#26355c] bg-[#0f1629] p-4 sm:p-5 shadow-2xl space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
@@ -1627,11 +1656,11 @@ export default function TradingViewNavbar({
       {/* 13. ANALYSIS MODAL (TECHNICALS / SEASONALS / NEWS / COMMUNITY) */}
       {analysisModal && (
         <div
-          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/70 backdrop-blur-sm p-3"
+          className="fixed inset-0 z-[130] flex items-center justify-center bg-black/70 backdrop-blur-sm p-2 sm:p-3"
           onClick={() => setAnalysisModal(null)}
         >
           <div
-            className="w-full max-w-lg rounded-xl border border-[#26355c] bg-[#0f1629] p-5 shadow-2xl space-y-4"
+            className="w-full max-w-lg max-h-[85dvh] overflow-y-auto rounded-xl border border-[#26355c] bg-[#0f1629] p-4 sm:p-5 shadow-2xl space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-[#1e2b4e] pb-3">
