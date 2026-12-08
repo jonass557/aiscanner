@@ -278,7 +278,7 @@ export default function ChartVision() {
         const snap = await marketApi.snapshot(selectedPair.symbol, selectedTf, 1500);
         const rawBars = snap.data?.data?.market?.candles || snap.data?.data?.candles;
         if (Array.isArray(rawBars) && rawBars.length > 25) {
-          finalCandles = sanitizeCandles(rawBars, selectedPair.base);
+          finalCandles = sanitizeCandles(rawBars, selectedPair.base, activeCategory, selectedTf);
           real = Boolean(snap.data?.data?.market?.isRealData);
         }
       } catch (e) {

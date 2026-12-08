@@ -764,19 +764,26 @@ export default function Backtesting() {
     return Math.round((balance + floatingPnl) * 100) / 100;
   }, [balance, floatingPnl]);
 
+  const fetchRequestIdRef = useRef(0);
+
   // Load candle data from server or clean continuous generator with timeframe persistence
   const fetchCandles = useCallback(
     async (preserveCurrentTime = false) => {
+      const reqId = ++fetchRequestIdRef.current;
       setLoading(true);
       setIsPlaying(false);
       try {
         const curTimestamp = allCandlesRef.current[replayIndexRef.current - 1]?.time || null;
         const snap = await marketApi.snapshot(selectedPair.symbol, timeframe, candleLimit);
+        if (reqId !== fetchRequestIdRef.current) return;
         const rawBars = snap.data?.data?.market?.candles || snap.data?.data?.candles || [];
-        const sorted =
+        let sorted =
           rawBars.length > 0
-            ? sanitizeCandles(rawBars, selectedPair.base)
-            : generateRealisticCandles(selectedPair.base, timeframe, 5000);
+            ? sanitizeCandles(rawBars, selectedPair.base, selectedPair.category, timeframe)
+            : [];
+        if (sorted.length === 0) {
+          sorted = generateRealisticCandles(selectedPair.base, timeframe, 5000);
+        }
 
         if (sorted.length > 0) {
           let newIdx = sorted.length;
@@ -918,7 +925,7 @@ export default function Backtesting() {
         const raw = data?.data?.market?.candles || data?.data?.candles || [];
         const sorted =
           raw.length > 0
-            ? sanitizeCandles(raw, selectedPair.base)
+            ? sanitizeCandles(raw, selectedPair.base, selectedPair.category, timeframe)
             : generateRealisticCandles(selectedPair.base, timeframe, 15000, historyStartSec, nowSec);
         if (!applyStartCutData(sorted)) {
           const continuous = generateRealisticCandles(selectedPair.base, timeframe, 15000, historyStartSec, nowSec);
@@ -2770,7 +2777,7 @@ export default function Backtesting() {
       />
 
       {/* 2. MAIN WORKSPACE: TradingView Left Sidebar + Central Chart Canvas + Side Drawers */}
-      <div className="flex flex-1 relative overflow-hidden">
+      <div className="flex flex-1 min-h-0 relative overflow-hidden">
         <TradingViewLeftSidebar
           activeTool={activeDrawingTool}
           cursorMode={cursorMode}

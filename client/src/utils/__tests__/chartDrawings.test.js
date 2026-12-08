@@ -5,7 +5,7 @@ import {
   getStretchCursor,
 } from '../drawingTextLayout.jsx';
 import { MULTI_POINT_PATTERNS, isMultiPointPatternTool } from '../../components/chart/SharedAdvancedDrawings.jsx';
-import { generateRealisticCandles } from '../candleSanitizer.js';
+import { generateRealisticCandles, sanitizeCandles } from '../candleSanitizer.js';
 
 describe('simulatePositionExecution', () => {
   const baseCandles = [
@@ -178,5 +178,32 @@ describe('MULTI_POINT_PATTERNS (Elliott & Harmonics)', () => {
     expect(MULTI_POINT_PATTERNS.xabcd.maxPoints).toBe(5);
     expect(MULTI_POINT_PATTERNS.xabcd.labels).toEqual(['X', 'A', 'B', 'C', 'D']);
     expect(isMultiPointPatternTool('trendline')).toBe(false);
+  });
+});
+
+describe('sanitizeCandles (authentic OHLC & weekend closure filter)', () => {
+  it('strips weekend forex bars while preserving authentic doji shapes and 24/7 crypto bars', () => {
+    const fridayActive = '2026-12-04T15:00:00.000Z';
+    const fridayPostClose = '2026-12-04T23:00:00.000Z';
+    const saturdayClosed = '2026-12-05T14:00:00.000Z';
+    const sundayClosed = '2026-12-06T12:00:00.000Z';
+    const mondayDoji = '2026-12-07T08:00:00.000Z';
+
+    const raw = [
+      { time: fridayActive, open: 1.081, high: 1.0825, low: 1.0805, close: 1.082, volume: 0 },
+      { time: fridayPostClose, open: 1.08029, high: 1.08568, low: 1.07997, close: 1.08336, volume: 0 },
+      { time: saturdayClosed, open: 1.08274, high: 1.08344, low: 1.08267, close: 1.08272, volume: 0 },
+      { time: sundayClosed, open: 1.08311, high: 1.08339, low: 1.08253, close: 1.083, volume: 0 },
+      // Real Monday doji must keep its small authentic body rather than fabricating a 50% block
+      { time: mondayDoji, open: 1.084, high: 1.0855, low: 1.083, close: 1.08402, volume: 0 },
+    ];
+
+    const forexClean = sanitizeCandles(raw, 1.085, 'forex', 'H1');
+    expect(forexClean).toHaveLength(2);
+    expect(forexClean[1].open).toBe(1.084);
+    expect(forexClean[1].close).toBe(1.08402);
+
+    const cryptoClean = sanitizeCandles(raw, 1.085, 'crypto', 'H1');
+    expect(cryptoClean).toHaveLength(5);
   });
 });

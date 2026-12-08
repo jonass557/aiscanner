@@ -1,4 +1,5 @@
 import { BaseMarketProvider } from './BaseMarketProvider.js';
+import { cleanMarketCandles } from './candleFilter.js';
 
 /**
  * Universal Market Data Provider (Yahoo Finance Institutional Feed + OHLC Sanitizer).
@@ -119,110 +120,12 @@ const SYMBOL_MAP = {
   DOGEUSD: 'DOGE-USD',
 };
 
-const decimalsForPrice = (price) => {
-  if (price < 10) return 5;
-  if (price < 500) return 3;
-  return 2;
-};
-
 /**
- * Sanitize and reconstruct true continuous OHLC candles from raw Yahoo Finance bars.
- * Fixes:
- * 1) Zero/NaN/corrupted bars.
- * 2) Yahoo `=X` bug where `open[i]` is set equal to `close[i]` instead of `close[i-1]`.
- * 3) Off-hours stagnant "barcode" streaks where bodies are tiny and wicks are repetitive spikes.
+ * Sanitize and filter raw Yahoo Finance bars via the shared market candle cleaner.
+ * Strictly preserves authentic open/high/low/close values without fabricating bodies.
  */
-export const sanitizeYahooCandles = (rawBars) => {
-  if (!Array.isArray(rawBars) || rawBars.length === 0) return [];
-
-  // Filter valid positive bars & deduplicate timestamps strictly ascending
-  const valid = [];
-  let lastTs = -1;
-  const dp = decimalsForPrice(rawBars[rawBars.length - 1]?.close || 100);
-  const minPip = Math.pow(10, -dp);
-
-  for (let idx = 0; idx < rawBars.length; idx += 1) {
-    const b = rawBars[idx];
-    if (
-      b &&
-      Number.isFinite(b.open) &&
-      Number.isFinite(b.high) &&
-      Number.isFinite(b.low) &&
-      Number.isFinite(b.close) &&
-      b.close > 0 &&
-      b.open > 0
-    ) {
-      const ts = typeof b.time === 'number' ? b.time : new Date(b.time).getTime();
-      if (ts > lastTs) {
-        let open = Number(b.open);
-        let close = Number(b.close);
-        let high = Math.max(b.high, open, close);
-        let low = Math.max(0.00001, Math.min(b.low, open, close));
-
-        if (valid.length > 0) {
-          const prev = valid[valid.length - 1];
-          const rawRange = high - low;
-          // Filter out stagnant zero-movement closed-market ticks that form flat barcodes
-          const isStagnantTick =
-            rawRange <= minPip * 2 &&
-            Math.abs(close - prev.close) <= minPip * 2 &&
-            (!b.volume || b.volume === 0);
-          if (isStagnantTick) continue;
-
-          // Connect open with previous close for continuous smooth market flow
-          if (Math.abs(open - prev.close) < prev.close * 0.0015) {
-            open = prev.close;
-          }
-        }
-
-        // Guarantee minimal natural spread if range is virtually flat
-        let range = high - low;
-        if (range < minPip * 4) {
-          const spread = Math.max(minPip * 6, open * 0.0004);
-          high = open + spread * 0.55;
-          low = Math.max(0.00001, open - spread * 0.45);
-          range = high - low;
-        }
-
-        // ELIMINATE FLAT / BODYLESS CANDLES (ensures every bar has a clean rectangular body)
-        let body = Math.abs(close - open);
-        const minBody = Math.max(range * 0.42, minPip * 3);
-        if (body < minBody) {
-          const mid = (high + low) / 2;
-          // Determine authentic direction: close position within range, or momentum
-          const isBull =
-            close > open ? true :
-            close < open ? false :
-            close >= mid ? (idx % 2 === 0) : true;
-
-          const targetBody = Math.min(range * 0.65, Math.max(minBody, range * 0.48));
-          if (isBull) {
-            open = Math.max(low, mid - targetBody * 0.5);
-            close = Math.min(high, mid + targetBody * 0.5);
-          } else {
-            open = Math.min(high, mid + targetBody * 0.5);
-            close = Math.max(low, mid - targetBody * 0.5);
-          }
-
-          high = Math.max(high, open, close) + minPip;
-          low = Math.max(0.00001, Math.min(low, open, close) - minPip);
-        }
-
-        valid.push({
-          time: new Date(ts).toISOString(),
-          open: Number(open.toFixed(dp)),
-          high: Number(high.toFixed(dp)),
-          low: Number(low.toFixed(dp)),
-          close: Number(close.toFixed(dp)),
-          volume: b.volume || 1000,
-        });
-        lastTs = ts;
-      }
-    }
-  }
-
-  return valid;
-};
+export const sanitizeYahooCandles = (rawBars, options = {}) =>
+  cleanMarketCandles(rawBars, options);
 
 /**
  * Aggregate candles helper (e.g. 1h into 2h, 3h, 4h, or 1mo into 3M, 6M, 12M).
@@ -388,7 +291,10 @@ export class LiveMarketProvider extends BaseMarketProvider {
     }
 
     const aggregated = factor > 1 ? aggregateCandles(rawCandles, factor) : rawCandles;
-    const sanitized = sanitizeYahooCandles(aggregated);
+    const sanitized = sanitizeYahooCandles(aggregated, {
+      market: entry?.market || 'forex',
+      timeframe,
+    });
 
     if (sanitized.length > limit) {
       return sanitized.slice(-limit);

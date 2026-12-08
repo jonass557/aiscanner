@@ -1,4 +1,5 @@
 import { BaseMarketProvider } from './BaseMarketProvider.js';
+import { cleanMarketCandles } from './candleFilter.js';
 
 /**
  * TwelveData provider — forex, indices, commodities (and crypto as a backup).
@@ -9,7 +10,30 @@ import { BaseMarketProvider } from './BaseMarketProvider.js';
  */
 
 const INTERVAL_MAP = {
-  M5: '5min', M15: '15min', M30: '30min', H1: '1h', H4: '4h', D1: '1day',
+  M1: '1min',
+  '1m': '1min',
+  M2: '1min',
+  M3: '1min',
+  M5: '5min',
+  '5m': '5min',
+  M15: '15min',
+  '15m': '15min',
+  M30: '30min',
+  '30m': '30min',
+  M45: '45min',
+  '45m': '45min',
+  H1: '1h',
+  '1h': '1h',
+  H2: '2h',
+  '2h': '2h',
+  H4: '4h',
+  '4h': '4h',
+  D1: '1day',
+  '1d': '1day',
+  W1: '1week',
+  '1w': '1week',
+  MN: '1month',
+  '1M': '1month',
 };
 
 // App symbol → TwelveData symbol (forex uses slashes; indices use their tickers).
@@ -75,13 +99,14 @@ export class TwelveDataProvider extends BaseMarketProvider {
   }
 
   async getCandles(entry, timeframe = 'H1', limit = 120) {
-    const interval = INTERVAL_MAP[timeframe] || '1h';
+    const tfKey = String(timeframe || 'H1').trim();
+    const interval = INTERVAL_MAP[tfKey] || INTERVAL_MAP[tfKey.toUpperCase()] || '1h';
     const data = await this._fetch(
       `/time_series?symbol=${encodeURIComponent(this._map(entry))}&interval=${interval}&outputsize=${Math.min(5000, limit)}`
     );
     // values are newest → oldest; reverse to oldest → newest for consistency.
     const values = Array.isArray(data.values) ? [...data.values].reverse() : [];
-    return values.map((v) => ({
+    const mapped = values.map((v) => ({
       time: new Date(v.datetime).toISOString(),
       open: Number(v.open),
       high: Number(v.high),
@@ -89,5 +114,6 @@ export class TwelveDataProvider extends BaseMarketProvider {
       close: Number(v.close),
       volume: v.volume ? Number(v.volume) : 0,
     }));
+    return cleanMarketCandles(mapped, { market: entry?.market || 'forex', timeframe });
   }
 }

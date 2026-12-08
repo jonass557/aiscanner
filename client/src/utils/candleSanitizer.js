@@ -32,11 +32,37 @@ export const normalizeTf = (tf) => {
   return clean;
 };
 
+const MARKET_24_7 = new Set(['crypto', 'synthetic']);
+
+const isWeekendClosedBar = (tSec, market, timeframe = 'H1') => {
+  if (!market) return false;
+  const m = String(market).toLowerCase();
+  if (MARKET_24_7.has(m)) return false;
+
+  const tf = normalizeTf(timeframe);
+  if (['W1', 'MN', '3M', '6M', '12M'].includes(tf)) return false;
+
+  const d = new Date(tSec * 1000);
+  const day = d.getUTCDay();
+  const hour = d.getUTCHours();
+
+  if (day === 6) return true;
+  if (day === 0 && hour < 21) return true;
+  if (tf !== 'D1' && day === 5 && hour >= 22) return true;
+  return false;
+};
+
 /**
  * Clean, deduplicate, and validate institutional OHLC candles.
- * Strictly preserves real authentic broker/market prices.
+ * Strictly preserves real authentic broker/market prices without fabricating bodies,
+ * while removing weekend off-market indicative ticks and stagnant dead bars.
  */
-export const sanitizeCandles = (rawCandles = [], fallbackBase = 1.085) => {
+export const sanitizeCandles = (
+  rawCandles = [],
+  fallbackBase = 1.085,
+  market = null,
+  timeframe = 'H1'
+) => {
   if (!Array.isArray(rawCandles) || rawCandles.length === 0) return [];
 
   const nowSec = Math.floor(Date.now() / 1000);
@@ -73,6 +99,8 @@ export const sanitizeCandles = (rawCandles = [], fallbackBase = 1.085) => {
       tSec = nowSec - (rawCandles.length - i) * 3600;
     }
 
+    if (isWeekendClosedBar(tSec, market, timeframe)) continue;
+
     parsed.push({
       time: tSec,
       open,
@@ -97,70 +125,30 @@ export const sanitizeCandles = (rawCandles = [], fallbackBase = 1.085) => {
   const dp = getDecimals(unique[unique.length - 1]?.close || fallbackBase);
   const minPip = Math.pow(10, -dp);
 
-  // Filter out duplicate dead ticks (market closed / weekend frozen ticks) where price has virtually no movement and volume === 0
+  // Filter out duplicate dead/frozen ticks (weekend or holiday flat quotes with 0 movement)
   const activeBars = [];
   for (let i = 0; i < unique.length; i++) {
     const b = unique[i];
-    if (activeBars.length > 0) {
+    if (activeBars.length > 0 && (!b.volume || b.volume === 0)) {
       const prev = activeBars[activeBars.length - 1];
       const range = b.high - b.low;
+      const body = Math.abs(b.close - b.open);
+      const closeDiff = Math.abs(b.close - prev.close);
       const isDeadTick =
-        range <= minPip * 2 &&
-        Math.abs(b.close - prev.close) <= minPip * 2 &&
-        (!b.volume || b.volume === 0);
-      if (isDeadTick) continue; // skip weekend frozen ticks that form flat barcodes
+        (range <= minPip * 2 && closeDiff <= minPip * 2) ||
+        (body <= minPip && closeDiff <= minPip && Math.abs(b.open - prev.close) <= minPip);
+      if (isDeadTick) continue;
     }
     activeBars.push(b);
   }
 
   const barsToMap = activeBars.length > 0 ? activeBars : unique;
 
-  return barsToMap.map((b, idx) => {
-    let open = Number(b.open);
-    let close = Number(b.close);
-    let high = Math.max(b.high, open, close);
-    let low = Math.max(0.00001, Math.min(b.low, open, close));
-
-    // Connect open with previous close for continuous smooth market flow if drift is within standard spread
-    if (idx > 0) {
-      const prevClose = Number(barsToMap[idx - 1].close);
-      if (Math.abs(open - prevClose) < prevClose * 0.0015) {
-        open = prevClose;
-      }
-    }
-
-    // Guarantee minimal natural spread if range is virtually flat
-    let range = high - low;
-    if (range < minPip * 4) {
-      const spread = Math.max(minPip * 6, open * 0.0004);
-      high = open + spread * 0.55;
-      low = Math.max(0.00001, open - spread * 0.45);
-      range = high - low;
-    }
-
-    // ELIMINATE FLAT / BODYLESS CANDLES (ensures every bar has a clean rectangular body)
-    let body = Math.abs(close - open);
-    const minBody = Math.max(range * 0.42, minPip * 3);
-    if (body < minBody) {
-      const mid = (high + low) / 2;
-      // Determine authentic direction: close position within range, or momentum
-      const isBull =
-        close > open ? true :
-        close < open ? false :
-        close >= mid ? (idx % 2 === 0) : true;
-
-      const targetBody = Math.min(range * 0.65, Math.max(minBody, range * 0.48));
-      if (isBull) {
-        open = Math.max(low, mid - targetBody * 0.5);
-        close = Math.min(high, mid + targetBody * 0.5);
-      } else {
-        open = Math.min(high, mid + targetBody * 0.5);
-        close = Math.max(low, mid - targetBody * 0.5);
-      }
-
-      high = Math.max(high, open, close) + minPip;
-      low = Math.max(0.00001, Math.min(low, open, close) - minPip);
-    }
+  return barsToMap.map((b) => {
+    const open = Number(b.open);
+    const close = Number(b.close);
+    const high = Math.max(Number(b.high), open, close);
+    const low = Math.max(0.00001, Math.min(Number(b.low), open, close));
 
     return {
       time: b.time,
@@ -168,7 +156,7 @@ export const sanitizeCandles = (rawCandles = [], fallbackBase = 1.085) => {
       high: Number(high.toFixed(dp)),
       low: Number(low.toFixed(dp)),
       close: Number(close.toFixed(dp)),
-      volume: b.volume || 1000,
+      volume: b.volume || 0,
     };
   });
 };
