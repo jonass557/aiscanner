@@ -13,7 +13,7 @@ const cleanBaseUrl = rawBase.replace(/\/api\/v1\/?$/, '').replace(/\/+$/, '');
 
 const api = axios.create({
   baseURL: '/api/v1',
-  timeout: 90000,
+  timeout: 120000,
 });
 
 const TOKEN_KEY = 'acs_access_token';
@@ -111,10 +111,11 @@ api.interceptors.response.use(
       }
     }
 
-    // Auto-retry once on transient network drop or cold start (502/503/504)
-    if (!original._netRetried && (!error.response || [502, 503, 504].includes(status))) {
-      original._netRetried = true;
-      await new Promise((r) => setTimeout(r, 1500));
+    // Auto-retry up to 2 times on transient network drop or gateway error (502/503/504)
+    const retryCount = original._netRetryCount || 0;
+    if (retryCount < 2 && (!error.response || [502, 503, 504].includes(status))) {
+      original._netRetryCount = retryCount + 1;
+      await new Promise((r) => setTimeout(r, retryCount === 0 ? 1200 : 2500));
       return api(original);
     }
 
@@ -125,24 +126,27 @@ api.interceptors.response.use(
 /** Normalizes an axios error into a human-readable message. */
 export const getErrorMessage = (error) => {
   if (error.code === 'ECONNABORTED' || error.message?.toLowerCase().includes('timeout')) {
-    return "Délai d'attente dépassé (timeout). Le serveur backend prend plus de temps que prévu à répondre ou le réseau est saturé. Veuillez réessayer.";
+    return "Délai d'attente dépassé. L'analyse prend un peu plus de temps que prévu : veuillez réessayer.";
   }
-
-  const isVercelOrRemote =
-    typeof window !== 'undefined' && !['localhost', '127.0.0.1'].includes(window.location.hostname);
 
   if (
     typeof error.response?.data === 'string' &&
     error.response.data.toLowerCase().includes('<!doctype html>')
   ) {
-    return "Le serveur frontend a renvoyé une page HTML au lieu de l'API. Vérifiez que le redéploiement Vercel est terminé.";
+    return "Le serveur a renvoyé une page HTML au lieu de la réponse API. Rechargez la page puis réessayez.";
+  }
+
+  if (error.response?.status === 413) {
+    return "L'image envoyée est trop volumineuse pour le serveur. Essayez avec une capture plus légère.";
   }
 
   if (!error.response && error.message === 'Network Error') {
-    if (isVercelOrRemote) {
-      return "Impossible de joindre le serveur backend (Render). Si le serveur était en veille (offre gratuite Render), patientez 30 à 40 secondes et réessayez.";
+    const isLocal =
+      typeof window !== 'undefined' && ['localhost', '127.0.0.1'].includes(window.location.hostname);
+    if (isLocal) {
+      return 'Impossible de joindre le serveur backend local. Vérifiez qu’il est bien démarré sur le port 5000.';
     }
-    return 'Impossible de joindre le serveur backend. Vérifiez que le serveur est bien démarré sur le port 5000 (npm run dev dans le dossier server).';
+    return "Connexion au serveur momentanément interrompue ou image trop lourde. Vérifiez votre connexion internet et réessayez.";
   }
   return error.response?.data?.message || error.message || 'Une erreur est survenue. Veuillez réessayer.';
 };

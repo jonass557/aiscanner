@@ -78,26 +78,26 @@ const analysisToText = (analysis, snapshot, lang = 'fr') => {
       tp.takeProfit1
         ? (isEn
             ? `• **Potential Targets Once Validated:** TP1: \`${tp.takeProfit1}\`${tp.takeProfit2 ? ` | TP2: \`${tp.takeProfit2}\`` : ''}`
-            : `• **Objectifs cibles une fois validé :** TP1: \`${tp.takeProfit1}\`${tp.takeProfit2 ? ` | TP2: \`${tp.takeProfit2}\`` : ''}`)
+            : `• **Objectifs cibles après validation :** TP1 : \`${tp.takeProfit1}\`${tp.takeProfit2 ? ` | TP2 : \`${tp.takeProfit2}\`` : ''}`)
         : null
     );
   } else if (analysis.decision === 'NO_TRADE') {
     lines.push(
       isEn
         ? '• **No exploitable high-probability setup identified on this timeframe.**'
-        : '• **Aucun setup exploitable à haute probabilité identifié sur cette unité de temps.**',
+        : '• **Aucune configuration exploitable à haute probabilité n’a été identifiée sur cette unité de temps.**',
       rep.summary ? `• ${rep.summary}` : null
     );
   } else {
     lines.push(
       `• **${isEn ? 'Favored Direction' : 'Sens privilégié'} :** ${decisionBadge}`,
-      `• **${isEn ? 'Entry Level' : 'Niveau d\'Entrée'} :** \`${tp.entry}\``,
+      `• **${isEn ? 'Entry Level' : 'Niveau d’Entrée'} :** \`${tp.entry}\``,
       `• **Stop Loss :** \`${tp.stopLoss}\``,
       `• **Take Profit 1 :** \`${tp.takeProfit1}\``,
       tp.takeProfit2 ? `• **Take Profit 2 :** \`${tp.takeProfit2}\`` : null,
       tp.takeProfit3 ? `• **Take Profit 3 :** \`${tp.takeProfit3}\`` : null,
       `• **${isEn ? 'Risk / Reward Ratio' : 'Ratio Risque / Rendement'} :** \`${tp.riskRewardRatio || '1:3'}\``,
-      `• **${isEn ? 'Estimated Probability' : 'Probabilité estimée'} :** ${tp.estimatedProbability || analysis.confidenceScore}%`,
+      `• **${isEn ? 'Estimated Probability' : 'Probabilité estimée'} :** ${tp.estimatedProbability || analysis.confidenceScore} %`,
       tp.tradeType ? `• **${isEn ? 'Trade Horizon' : 'Horizon'} :** ${String(tp.tradeType).toUpperCase()}` : null,
       tp.estimatedDuration ? `• **${isEn ? 'Estimated Duration' : 'Durée estimée'} :** ${tp.estimatedDuration}` : null
     );

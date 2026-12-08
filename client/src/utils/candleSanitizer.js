@@ -461,10 +461,11 @@ export const computeStrategicOverlay = ({
     );
     const rrLabel = computeCleanRR(entry, sl, tp2);
     if (isOrderAlreadyHit(entry, sl, tp1)) {
-      entry = null;
-      sl = null;
-      tp1 = null;
-      tp2 = null;
+      entry = fmt(last.close);
+      sl = fmt(isBullish ? Math.min(supportZone.bottom - range * 0.04, entry - range * 0.14) : Math.max(resistanceZone.top + range * 0.04, entry + range * 0.14));
+      const fallbackRisk = Math.max(Math.abs(entry - sl), range * 0.08);
+      tp1 = fmt(isBullish ? entry + fallbackRisk * Math.min(targetRR, 2.5) : entry - fallbackRisk * Math.min(targetRR, 2.5));
+      tp2 = fmt(isBullish ? entry + fallbackRisk * targetRR : entry - fallbackRisk * targetRR);
     }
 
     return {
@@ -555,10 +556,11 @@ export const computeStrategicOverlay = ({
     let tp2 = fmt(tradePlan?.takeProfit2 || tp1);
     const rrLabel = computeCleanRR(entry, sl, tp2);
     if (isOrderAlreadyHit(entry, sl, tp1)) {
-      entry = null;
-      sl = null;
-      tp1 = null;
-      tp2 = null;
+      entry = fmt(last.close);
+      sl = fmt(isBullish ? Math.min(demandZone.bottom - range * 0.04, entry - range * 0.14) : Math.max(supplyZone.top + range * 0.04, entry + range * 0.14));
+      const fallbackRisk = Math.max(Math.abs(entry - sl), range * 0.08);
+      tp1 = fmt(isBullish ? entry + fallbackRisk * Math.min(targetRR, 2.5) : entry - fallbackRisk * Math.min(targetRR, 2.5));
+      tp2 = fmt(isBullish ? entry + fallbackRisk * targetRR : entry - fallbackRisk * targetRR);
     }
 
     return {
@@ -670,16 +672,18 @@ export const computeStrategicOverlay = ({
         tp2 = freshTp2;
         risk = Math.max(Math.abs(entry - sl), range * 0.05);
       } else {
-        entry = null;
-        sl = null;
-        tp1 = null;
-        tp2 = null;
+        entry = fmt(last.close);
+        sl = fmt(isBullish ? Math.min(demandZone.bottom - range * 0.03, entry - range * 0.14) : Math.max(supplyZone.top + range * 0.03, entry + range * 0.14));
+        risk = Math.max(Math.abs(entry - sl), range * 0.08);
+        tp1 = fmt(isBullish ? entry + risk * Math.min(targetRR, 2.5) : entry - risk * Math.min(targetRR, 2.5));
+        tp2 = fmt(isBullish ? entry + risk * targetRR : entry - risk * targetRR);
       }
     } else {
-      entry = null;
-      sl = null;
-      tp1 = null;
-      tp2 = null;
+      entry = fmt(last.close);
+      sl = fmt(isBullish ? Math.min(demandZone.bottom - range * 0.03, entry - range * 0.14) : Math.max(supplyZone.top + range * 0.03, entry + range * 0.14));
+      risk = Math.max(Math.abs(entry - sl), range * 0.08);
+      tp1 = fmt(isBullish ? entry + risk * Math.min(targetRR, 2.5) : entry - risk * Math.min(targetRR, 2.5));
+      tp2 = fmt(isBullish ? entry + risk * targetRR : entry - risk * targetRR);
     }
   }
 

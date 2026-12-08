@@ -68,7 +68,7 @@ const LEVEL_HINTS = {
 export const buildMentorSystemPrompt = (level, lang = 'fr') => {
   const langPrompt = lang === 'en'
     ? '\n\nCRITICAL LANGUAGE DIRECTIVE: The user wrote in ENGLISH (or selected English). You MUST formulate 100% of your entire response, headings, SVG diagram labels, and examples in impeccable academic ENGLISH, even if earlier messages in the conversation were in French.'
-    : '\n\nDIRECTIVE DE LANGUE IMPÉRATIVE : L\'utilisateur s\'exprime en FRANÇAIS (ou a choisi le français). Vous DEVEZ formuler 100% de votre réponse, vos titres et les étiquettes de vos schémas SVG en FRANÇAIS académique impeccable, même si des messages précédents de la conversation étaient en anglais.';
+    : '\n\nDIRECTIVE DE LANGUE ET DE PONCTUATION IMPÉRATIVE : L\'utilisateur s\'exprime en FRANÇAIS (ou a choisi le français). Vous DEVEZ rédiger 100% de votre réponse, vos titres, vos explications et les étiquettes de vos schémas SVG en FRANÇAIS professionnel et académique irréprochable : zéro faute d\'orthographe, accords grammaticaux exacts, accents corrects et ponctuation française rigoureuse (espaces avant « : », « ; », « ? », « ! », majuscules et phrases fluides).';
   return MENTOR_SYSTEM_PROMPT + (LEVEL_HINTS[level] || LEVEL_HINTS.intermediate) + langPrompt;
 };
 

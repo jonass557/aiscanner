@@ -19,7 +19,7 @@ export const scanApi = {
   scan: (formData, onUploadProgress) =>
     api.post('/scan', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
-      timeout: 90000,
+      timeout: 150000,
       onUploadProgress,
     }),
 };
@@ -34,13 +34,13 @@ export const multiTimeframeApi = {
   scan: (formData, onUploadProgress) =>
     api.post('/multi-timeframe-scan', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
-      timeout: 90000,
+      timeout: 150000,
       onUploadProgress,
     }),
   list: (params) => api.get('/multi-timeframe-analyses', { params }),
   get: (id) => api.get(`/multi-timeframe-analyses/${id}`),
   remove: (id) => api.delete(`/multi-timeframe-analyses/${id}`),
-  askChat: (id, question) => api.post(`/multi-timeframe-analyses/${id}/chat`, { question }, { timeout: 90000 }),
+  askChat: (id, question) => api.post(`/multi-timeframe-analyses/${id}/chat`, { question }, { timeout: 150000 }),
   getChat: (id) => api.get(`/multi-timeframe-analyses/${id}/chat`),
 };
 
@@ -48,15 +48,15 @@ export const opportunityApi = {
   list: (params) => api.get('/opportunities', { params }),
   meta: () => api.get('/opportunities/meta'),
   get: (id) => api.get(`/opportunities/${id}`),
-  scan: (payload) => api.post('/opportunities/scan', payload, { timeout: 90000 }),
+  scan: (payload) => api.post('/opportunities/scan', payload, { timeout: 150000 }),
 };
 
 export const mentorApi = {
   conversations: () => api.get('/mentor/conversations'),
   createConversation: (payload) => api.post('/mentor/conversations', payload),
   getConversation: (id) => api.get(`/mentor/conversations/${id}`),
-  sendMessage: (id, payload) => api.post(`/mentor/conversations/${id}/message`, payload, { timeout: 90000 }),
-  submitExercise: (id, payload) => api.post(`/mentor/conversations/${id}/exercise/submit`, payload, { timeout: 90000 }),
+  sendMessage: (id, payload) => api.post(`/mentor/conversations/${id}/message`, payload, { timeout: 150000 }),
+  submitExercise: (id, payload) => api.post(`/mentor/conversations/${id}/exercise/submit`, payload, { timeout: 150000 }),
   selectLesson: (id, payload) => api.post(`/mentor/conversations/${id}/lesson/select`, payload),
   deleteConversation: (id) => api.delete(`/mentor/conversations/${id}`),
 };
@@ -68,8 +68,8 @@ export const tradeValidatorApi = {
       '/trade-validator',
       data,
       data instanceof FormData
-        ? { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 90000 }
-        : { timeout: 90000 }
+        ? { headers: { 'Content-Type': 'multipart/form-data' }, timeout: 150000 }
+        : { timeout: 150000 }
     ),
   list: (params) => api.get('/trade-validations', { params }),
   get: (id) => api.get(`/trade-validations/${id}`),
@@ -83,7 +83,7 @@ export const economicNewsApi = {
 };
 
 export const voiceApi = {
-  command: (payload) => api.post('/voice/command', payload, { timeout: 90000 }),
+  command: (payload) => api.post('/voice/command', payload, { timeout: 150000 }),
   conversations: (params) => api.get('/voice/conversations', { params }),
   getConversation: (id) => api.get(`/voice/conversations/${id}`),
   deleteConversation: (id) => api.delete(`/voice/conversations/${id}`),
@@ -93,7 +93,7 @@ export const assistantApi = {
   conversations: (params) => api.get('/assistant/conversations', { params }),
   createConversation: (payload) => api.post('/assistant/conversations', payload),
   getConversation: (id) => api.get(`/assistant/conversations/${id}`),
-  sendMessage: (id, payload) => api.post(`/assistant/conversations/${id}/message`, payload, { timeout: 90000 }),
+  sendMessage: (id, payload) => api.post(`/assistant/conversations/${id}/message`, payload, { timeout: 150000 }),
   deleteConversation: (id) => api.delete(`/assistant/conversations/${id}`),
 };
 
@@ -116,7 +116,7 @@ export const analysisApi = {
   feedback: (id, payload) => api.post(`/analyses/${id}/feedback`, payload),
   exportPdf: (id) => api.get(`/analyses/${id}/export/pdf`, { responseType: 'blob' }),
   exportCsv: (params) => api.get('/analyses/export/csv', { params, responseType: 'blob' }),
-  askChat: (id, question) => api.post(`/analyses/${id}/chat`, { question }, { timeout: 90000 }),
+  askChat: (id, question) => api.post(`/analyses/${id}/chat`, { question }, { timeout: 150000 }),
   getChat: (id) => api.get(`/analyses/${id}/chat`),
 };
 

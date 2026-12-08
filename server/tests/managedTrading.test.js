@@ -927,5 +927,70 @@ describe('AI Managed Trading - Risk & Execution Engine', () => {
         globalThis.fetch = origFetch;
       }
     });
+
+    it('falls back cleanly to built-in RFC 6455 WebSocket client when globalThis.WebSocket is undefined (Node < 22)', async () => {
+      const http = await import('node:http');
+      const cryptoMod = await import('node:crypto');
+      const adapter = new DerivBrokerAdapter();
+      const origWs = globalThis.WebSocket;
+      globalThis.WebSocket = undefined;
+
+      const activeSockets = new Set();
+      const server = http.createServer();
+      server.on('upgrade', (req, socket) => {
+        activeSockets.add(socket);
+        socket.on('close', () => activeSockets.delete(socket));
+        socket.on('error', () => {});
+        const key = req.headers['sec-websocket-key'];
+        const accept = cryptoMod
+          .createHash('sha1')
+          .update(`${key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+          .digest('base64');
+        socket.write(
+          [
+            'HTTP/1.1 101 Switching Protocols',
+            'Upgrade: websocket',
+            'Connection: Upgrade',
+            `Sec-WebSocket-Accept: ${accept}`,
+            '',
+            '',
+          ].join('\r\n')
+        );
+        socket.on('data', (buf) => {
+          if (buf.length < 6) return;
+          const reply = Buffer.from(
+            JSON.stringify({ msg_type: 'buy', buy: { contract_id: 555777, entry_spot: 1.0875 } }),
+            'utf8'
+          );
+          const hdr = Buffer.alloc(2);
+          hdr[0] = 0x81;
+          hdr[1] = reply.length;
+          socket.write(Buffer.concat([hdr, reply]));
+        });
+      });
+
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const { port } = server.address();
+
+      try {
+        const res = await adapter._sendWsRoundTrip(
+          `ws://127.0.0.1:${port}/ws`,
+          { buy: 1, price: 10 },
+          4000,
+          'buy'
+        );
+        expect(res?.msg_type).toBe('buy');
+        expect(res?.buy?.contract_id).toBe(555777);
+      } finally {
+        globalThis.WebSocket = origWs;
+        for (const s of activeSockets) {
+          try {
+            s.destroy();
+          } catch {}
+        }
+        if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+        server.close();
+      }
+    });
   });
 });

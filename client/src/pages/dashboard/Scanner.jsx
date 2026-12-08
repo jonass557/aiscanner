@@ -34,6 +34,48 @@ const BUILTIN_STRATEGIES = [
   },
 ];
 
+const compressImageIfNeeded = (file) =>
+  new Promise((resolve) => {
+    if (!file || file.size <= 900 * 1024) {
+      resolve(file);
+      return;
+    }
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      try {
+        const maxDim = 1600;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob(
+          (blob) => {
+            URL.revokeObjectURL(url);
+            if (!blob || blob.size >= file.size) {
+              resolve(file);
+            } else {
+              const outName = (file.name || 'chart.jpg').replace(/\.[^.]+$/, '.jpg');
+              resolve(new File([blob], outName, { type: 'image/jpeg' }));
+            }
+          },
+          'image/jpeg',
+          0.88
+        );
+      } catch {
+        URL.revokeObjectURL(url);
+        resolve(file);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      resolve(file);
+    };
+    img.src = url;
+  });
+
 /** The AI Scanner: upload (drag/drop/paste/select), preview, scan, show result. */
 export default function Scanner() {
   const { user, refreshUser, requireEmailVerification } = useAuth();
@@ -136,15 +178,16 @@ export default function Scanner() {
       return;
     }
     setScanning(true);
-    const form = new FormData();
-    form.append('image', file);
-    if (customStrategy.trim()) {
-      form.append('strategy', customStrategy.trim());
-    }
-    if (saveStrategy) {
-      form.append('saveStrategy', 'true');
-    }
     try {
+      const uploadFile = await compressImageIfNeeded(file);
+      const form = new FormData();
+      form.append('image', uploadFile);
+      if (customStrategy.trim()) {
+        form.append('strategy', customStrategy.trim());
+      }
+      if (saveStrategy) {
+        form.append('saveStrategy', 'true');
+      }
       const { data } = await scanApi.scan(form);
       const analysisData = {
         ...data.data.analysis,

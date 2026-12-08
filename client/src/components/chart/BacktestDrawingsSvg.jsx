@@ -66,6 +66,7 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
   TEXT_TOOL_TYPES,
 }) {
   const [, setViewportTick] = useState(0);
+  const isPlacingTool = Boolean(activeDrawingTool && activeDrawingTool !== 'none');
   const svgRef = useRef(null);
   const dragProxyRef = useRef(null);
   const proxyLineRef = useRef(null);
@@ -295,7 +296,9 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
 
   useEffect(() => {
     if (commitDragRef) commitDragRef.current = commitDragCoords;
-    return () => {
+  
+
+  return () => {
       if (commitDragRef) commitDragRef.current = null;
     };
   }, [commitDragRef, commitDragCoords]);
@@ -686,12 +689,16 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
 
   useEffect(() => {
     if (beginDragRef) beginDragRef.current = beginDragSession;
-    return () => {
+  
+
+  return () => {
       if (beginDragRef) beginDragRef.current = null;
       activeCleanupDragRef.current?.();
       activeCleanupDragRef.current = null;
     };
   }, [beginDragRef, beginDragSession]);
+
+
 
   return (
     <svg
@@ -737,11 +744,13 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
               const tCol = d.textColor || d.color || '#f8fafc';
               const dragHandlers = makeDragProps(d, 'text');
 
-              return (
+            
+
+  return (
                 <g
                   key={d.id}
                   data-drawing-id={d.id}
-                  className="pointer-events-auto cursor-pointer"
+                  className={isPlacingTool ? 'pointer-events-none' : 'pointer-events-auto cursor-pointer'} pointerEvents={isPlacingTool ? 'none' : undefined}
                   onPointerDown={(e) => {
                     didDragTextRef.current = false;
                     dragHandlers.onPointerDown?.(e);
@@ -820,8 +829,10 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
               const labelText = d.text ? `${d.text} (${formatPrice(d.price)})` : formatPrice(d.price);
               const badgeW = Math.max(75, labelText.length * 7 + 14);
 
-              return (
-                <g key={d.id} data-drawing-id={d.id} className="pointer-events-auto cursor-pointer" onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}>
+            
+
+  return (
+                <g key={d.id} data-drawing-id={d.id} className={isPlacingTool ? 'pointer-events-none' : 'pointer-events-auto cursor-pointer'} pointerEvents={isPlacingTool ? 'none' : undefined} onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}>
                   <LineCutoutMask layout={hTextLayout} />
                   <line
                     x1={0}
@@ -857,8 +868,10 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
             if (d.type === 'vertical') {
               const x = chartInstanceRef.current?.timeScale().timeToCoordinate(toUnixSec(d.time) || d.time);
               if (x == null) return null;
-              return (
-                <g key={d.id} data-drawing-id={d.id} className="pointer-events-auto cursor-pointer" onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}>
+            
+
+  return (
+                <g key={d.id} data-drawing-id={d.id} className={isPlacingTool ? 'pointer-events-none' : 'pointer-events-auto cursor-pointer'} pointerEvents={isPlacingTool ? 'none' : undefined} onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}>
                   <line x1={x} y1={0} x2={x} y2="100%" stroke={d.color || '#3b82f6'} strokeWidth={d.lineWidth || 2} strokeDasharray={d.lineStyle === 'dashed' ? '6,6' : d.lineStyle === 'dotted' ? '2,4' : 'none'} />
                   <line x1={x} y1={0} x2={x} y2="100%" stroke="transparent" strokeWidth={20} cursor="ew-resize" {...makeDragProps(d, 'vertical')} />
                   {d.text && (
@@ -913,8 +926,10 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
                 maskId: `bt-line-mask-${d.id}`,
               });
               const resizeCursor = getStretchCursor(p1, p2);
-              return (
-                <g key={d.id} data-drawing-id={d.id} opacity={d.lineOpacity ?? 1} className="pointer-events-auto cursor-pointer" onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}>
+            
+
+  return (
+                <g key={d.id} data-drawing-id={d.id} opacity={d.lineOpacity ?? 1} className={isPlacingTool ? 'pointer-events-none' : 'pointer-events-auto cursor-pointer'} pointerEvents={isPlacingTool ? 'none' : undefined} onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}>
                   <LineCutoutMask layout={textLayout} />
                   {(d.lineEndRight === 'arrow' || d.lineEndLeft === 'arrow') && (
                     <defs>
@@ -981,8 +996,10 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
                 maskId: `bt-ray-mask-${d.id}`,
               });
               const resizeCursor = getStretchCursor(p1, p2);
-              return (
-                <g key={d.id} data-drawing-id={d.id} className="pointer-events-auto cursor-pointer" onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}>
+            
+
+  return (
+                <g key={d.id} data-drawing-id={d.id} className={isPlacingTool ? 'pointer-events-none' : 'pointer-events-auto cursor-pointer'} pointerEvents={isPlacingTool ? 'none' : undefined} onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}>
                   <LineCutoutMask layout={rayLayout} />
                   <line x1={p1.x} y1={p1.y} x2={extX} y2={extY} stroke={d.color || '#3b82f6'} strokeWidth={d.lineWidth || 2} strokeDasharray={d.lineStyle === 'dashed' ? '6,6' : d.lineStyle === 'dotted' ? '2,4' : 'none'} mask={rayLayout?.hasCutout ? `url(#${rayLayout.maskId})` : undefined} />
                   <line x1={p1.x} y1={p1.y} x2={extX} y2={extY} stroke="transparent" strokeWidth={22} cursor="move" {...makeDragProps(d, 'body')} />
@@ -1031,8 +1048,10 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
                 { cx: (p1.x + p2.x) / 2, cy: ry, handle: 'top', cursor: 'ns-resize' },
                 { cx: (p1.x + p2.x) / 2, cy: ry + rh, handle: 'bottom', cursor: 'ns-resize' },
               ];
-              return (
-                <g key={d.id} data-drawing-id={d.id} opacity={d.lineOpacity ?? 1} className="pointer-events-auto cursor-pointer" onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}>
+            
+
+  return (
+                <g key={d.id} data-drawing-id={d.id} opacity={d.lineOpacity ?? 1} className={isPlacingTool ? 'pointer-events-none' : 'pointer-events-auto cursor-pointer'} pointerEvents={isPlacingTool ? 'none' : undefined} onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}>
                   <rect x={rx} y={ry} width={rw} height={rh} fill={showBg ? bgCol : 'transparent'} fillOpacity={showBg ? (d.fillOpacity ?? 0.2) : 0} stroke={strokeCol} strokeWidth={d.lineWidth ?? 1} strokeDasharray={dash} cursor="move" {...makeDragProps(d, 'body')} />
                   {/* Wide 14px invisible border hit strips for effortless edge grabbing */}
                   <line x1={rx} y1={ry} x2={rx + rw} y2={ry} stroke="transparent" strokeWidth={14} cursor="ns-resize" {...makeDragProps(d, 'top')} />
@@ -1091,8 +1110,10 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
               const labelX = d.labelsHAlign === 'Center' ? (minX + maxX) / 2 : d.labelsHAlign === 'Left' ? minX - 8 : maxX + 8;
               const resizeCursor = getStretchCursor(p1, p2);
 
-              return (
-                <g key={d.id} data-drawing-id={d.id} opacity={fibOpacity} className="pointer-events-auto cursor-pointer" onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}>
+            
+
+  return (
+                <g key={d.id} data-drawing-id={d.id} opacity={fibOpacity} className={isPlacingTool ? 'pointer-events-none' : 'pointer-events-auto cursor-pointer'} pointerEvents={isPlacingTool ? 'none' : undefined} onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}>
                   <rect x={minX} y={topY} width={Math.max(20, maxX - minX)} height={Math.max(20, botY - topY)} fill={showBg ? (d.fillColor || d.color || '#2962ff') : 'transparent'} fillOpacity={showBg ? (d.fillOpacity ?? 0.12) : 0} cursor="move" {...makeDragProps(d, 'body')} />
                   {(d.showTrendLine ?? true) && (
                     <line x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} stroke={d.useCustomColor && d.color ? d.color : (d.trendLineColor || '#787b86')} strokeWidth={1.5} strokeDasharray={trendDash} cursor="move" {...makeDragProps(d, 'body')} />
@@ -1104,7 +1125,9 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
                     const col = getFibColor(lvl);
                     const lvlText = d.levelsMode === 'Percent' ? `${(lvl * 100).toFixed(1)}%` : `${lvl}`;
                     const labelStr = (d.showLevels ?? true) && (d.showPrices ?? true) ? `${lvlText} (${formatPrice(lvlPrice)})` : (d.showLevels ?? true) ? lvlText : (d.showPrices ?? true) ? `${formatPrice(lvlPrice)}` : '';
-                    return (
+                  
+
+  return (
                       <g key={lvl}>
                         <line x1={minX} y1={lvlY} x2={maxX} y2={lvlY} stroke={col} strokeWidth={d.lineWidth || 1.75} strokeDasharray={fibDash} cursor="move" {...makeDragProps(d, 'body')} />
                         {labelStr && (
@@ -1141,8 +1164,10 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
               const y = Math.min(p1.y, p2.y);
               const w = Math.max(1, Math.abs(p2.x - p1.x));
               const h = Math.max(1, Math.abs(p2.y - p1.y));
-              return (
-                <g key={d.id} data-drawing-id={d.id} className="pointer-events-auto cursor-pointer" onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}>
+            
+
+  return (
+                <g key={d.id} data-drawing-id={d.id} className={isPlacingTool ? 'pointer-events-none' : 'pointer-events-auto cursor-pointer'} pointerEvents={isPlacingTool ? 'none' : undefined} onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}>
                   <rect x={x} y={y} width={w} height={h} fill="#3b82f6" fillOpacity={0.08} stroke={d.color || '#3b82f6'} strokeWidth={d.lineWidth || 1.5} cursor="move" {...makeDragProps(d, 'body')} />
                   <line x1={x} y1={y + h * 0.25} x2={x + w} y2={y + h * 0.25} stroke={d.color || '#3b82f6'} strokeWidth={1} strokeDasharray="2,2" opacity={0.6} />
                   <line x1={x} y1={y + h * 0.5} x2={x + w} y2={y + h * 0.5} stroke={d.color || '#3b82f6'} strokeWidth={1} strokeDasharray="2,2" opacity={0.8} />
@@ -1170,8 +1195,10 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
               if (!p1 || !p2) return null;
               const offY = 40;
               const resizeCursor = getStretchCursor(p1, p2);
-              return (
-                <g key={d.id} data-drawing-id={d.id} className="pointer-events-auto cursor-pointer" onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}>
+            
+
+  return (
+                <g key={d.id} data-drawing-id={d.id} className={isPlacingTool ? 'pointer-events-none' : 'pointer-events-auto cursor-pointer'} pointerEvents={isPlacingTool ? 'none' : undefined} onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}>
                   <line x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y} stroke={d.color || '#3b82f6'} strokeWidth={2} cursor="move" {...makeDragProps(d, 'body')} />
                   <line x1={p1.x} y1={p1.y - offY} x2={p2.x} y2={p2.y - offY} stroke={d.color || '#3b82f6'} strokeWidth={1.5} strokeDasharray="4,4" />
                   <line x1={p1.x} y1={p1.y - offY * 1.618} x2={p2.x} y2={p2.y - offY * 1.618} stroke={d.color || '#3b82f6'} strokeWidth={1} strokeDasharray="3,3" />
@@ -1274,8 +1301,10 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
                 { cx: endX, cy: botY, handle: 'br', cursor: 'nwse-resize', color: isLong ? '#ef4444' : '#10b981' },
               ];
 
-              return (
-                <g key={d.id} data-drawing-id={d.id} className="pointer-events-auto cursor-pointer" onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}>
+            
+
+  return (
+                <g key={d.id} data-drawing-id={d.id} className={isPlacingTool ? 'pointer-events-none' : 'pointer-events-auto cursor-pointer'} pointerEvents={isPlacingTool ? 'none' : undefined} onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }}>
                   <rect x={startX} y={Math.min(tpY, slY)} width={boxW} height={Math.abs(slY - tpY)} fill="transparent" cursor="move" {...makeDragProps(d, 'body')} />
                   {/* Unreached base Target & Stop zones (lighter opacity) */}
                   <rect x={startX} y={targetTopY} width={boxW} height={targetH} fill={tpCol} fillOpacity={baseTpOp} stroke={tpCol} strokeWidth={Math.max(1, lineW)} cursor="move" {...makeDragProps(d, 'body')} />
@@ -1368,14 +1397,18 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
             });
             if (advNode) {
               const isMultiPts = Boolean(MULTI_POINT_PATTERNS[d.type]) && Array.isArray(d.points) && d.points.length >= 2;
-              return (
+            
+
+  return (
                 <g key={d.id} data-drawing-id={d.id}>
                   {advNode}
                   {isSelected && isMultiPts ? (
                     d.points.map((rawPt, ptIdx) => {
                       const sc = getCoords(rawPt.time, rawPt.price);
                       if (!sc) return null;
-                      return (
+                    
+
+  return (
                         <g key={ptIdx}>
                           <circle cx={sc.x} cy={sc.y} r={16} fill="transparent" cursor="move" {...makeDragProps(d, `pt_${ptIdx}`)} />
                           <circle cx={sc.x} cy={sc.y} r={5.5} fill="#ffffff" stroke="#2962ff" strokeWidth={2} pointerEvents="none" />
@@ -1418,8 +1451,10 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
                 fontSize: d.fontSize || 16,
                 maskId: `bt-gen-mask-${d.id}`,
               });
-              return (
-                <g key={d.id} data-drawing-id={d.id} className="pointer-events-auto cursor-pointer" onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }} {...makeDragProps(d, 'body')}>
+            
+
+  return (
+                <g key={d.id} data-drawing-id={d.id} className={isPlacingTool ? 'pointer-events-none' : 'pointer-events-auto cursor-pointer'} pointerEvents={isPlacingTool ? 'none' : undefined} onClick={(e) => { e.stopPropagation(); setSelectedDrawingId(d.id); }} {...makeDragProps(d, 'body')}>
                   <LineCutoutMask layout={genLayout} />
                   {hasArr && (
                     <defs>
@@ -1478,7 +1513,9 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
       {lockVerticalCursor && lockedCursorTime != null && (() => {
         const vc = getCoords(lockedCursorTime, currentPrice || selectedPair.base);
         if (!vc) return null;
-        return (
+      
+
+  return (
           <line x1={vc.x} y1={0} x2={vc.x} y2="100%" stroke="#3b82f6" strokeWidth={1.25} strokeDasharray="4,4" className="pointer-events-none" />
         );
       })()}

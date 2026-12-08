@@ -87,7 +87,7 @@ export const buildAssistantAnalysisPrompt = ({ snapshot, preferences = {}, strat
   const targetLang = (preferences.language || 'fr') === 'en' ? 'en' : 'fr';
   const langRule = targetLang === 'en'
     ? 'CRITICAL LANGUAGE RULE: Write EVERY descriptive string value inside the JSON (marketStructure, momentum, volatility, note, waitReason, summary, validationReasons, confluences, risks, weaknesses, missingElements, reasoning) strictly in clear professional ENGLISH.'
-    : 'RÈGLE DE LANGUE IMPÉRATIVE : Rédigez CHAQUE valeur textuelle descriptive du JSON (marketStructure, momentum, volatility, note, waitReason, summary, validationReasons, confluences, risks, weaknesses, missingElements, reasoning) STRICTEMENT EN FRANÇAIS (aucune phrase en anglais).';
+    : 'RÈGLE DE LANGUE ET DE QUALITÉ RÉDACTIONNELLE IMPÉRATIVE : Rédigez CHAQUE valeur textuelle descriptive du JSON (marketStructure, momentum, volatility, note, waitReason, summary, validationReasons, confluences, risks, weaknesses, missingElements, reasoning) STRICTEMENT EN FRANÇAIS PROFESSIONNEL IRRÉPROCHABLE : orthographe parfaite, accords grammaticaux exacts, accents justes, ponctuation française rigoureuse (espaces avant `:`, `;`, `?`, `!`, majuscules en début de phrase, phrases complètes et fluides) et aucune phrase ni tournure anglaise.';
 
   return `TARGET_LANGUAGE: ${targetLang}
 Analyze ${snapshot.symbol} on the ${snapshot.timeframe} timeframe.

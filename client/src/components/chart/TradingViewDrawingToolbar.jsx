@@ -149,6 +149,7 @@ export default function TradingViewDrawingToolbar({
   const [showAlertModal, setShowAlertModal] = useState(false);
   const [settingsTab, setSettingsTab] = useState('style'); // 'style' | 'coordinates' | 'visibility' | 'inputs'
   const [draft, setDraft] = useState(null);
+  const [coordsEdited, setCoordsEdited] = useState(false);
   const [moreSubmenu, setMoreSubmenu] = useState(null); // 'order' | 'intervals'
 
   // Drawing Templates (persisted in localStorage)
@@ -330,6 +331,7 @@ export default function TradingViewDrawingToolbar({
       fontSize: drawing.fontSize || (isRectangle || isTextTool ? 14 : isLineTool ? 18 : 12),
       fibLogScale: drawing.fibLogScale ?? false,
     })));
+    setCoordsEdited(false);
     setSettingsTab(isPosition ? 'inputs' : isTextTool ? 'text' : 'style');
     setShowSettingsModal(true);
     setOpenMenu(null);
@@ -2536,7 +2538,10 @@ export default function TradingViewDrawingToolbar({
                           type="number"
                           step="any"
                           value={draft.price ?? ''}
-                          onChange={(e) => setDraft({ ...draft, price: parseFloat(e.target.value) || 0 })}
+                          onChange={(e) => {
+                            setCoordsEdited(true);
+                            setDraft({ ...draft, price: parseFloat(e.target.value) || 0 });
+                          }}
                           className="flex-1 rounded-lg border border-slate-700 bg-[#0b1120] px-3 py-1.5 text-white font-mono"
                         />
                         <input
@@ -2545,6 +2550,7 @@ export default function TradingViewDrawingToolbar({
                           value={draft.idx1 ?? draft.barIndex ?? ''}
                           placeholder="bar"
                           onChange={(e) => {
+                            setCoordsEdited(true);
                             const v = parseInt(e.target.value, 10) || 0;
                             setDraft({ ...draft, idx1: v, barIndex: v });
                           }}
@@ -2557,7 +2563,10 @@ export default function TradingViewDrawingToolbar({
                           type="number"
                           step="any"
                           value={draft.price2 ?? ''}
-                          onChange={(e) => setDraft({ ...draft, price2: parseFloat(e.target.value) || 0 })}
+                          onChange={(e) => {
+                            setCoordsEdited(true);
+                            setDraft({ ...draft, price2: parseFloat(e.target.value) || 0 });
+                          }}
                           className="flex-1 rounded-lg border border-slate-700 bg-[#0b1120] px-3 py-1.5 text-white font-mono"
                         />
                         <input
@@ -2566,6 +2575,7 @@ export default function TradingViewDrawingToolbar({
                           value={draft.idx2 ?? draft.barIndex2 ?? ''}
                           placeholder="bar"
                           onChange={(e) => {
+                            setCoordsEdited(true);
                             const v = parseInt(e.target.value, 10) || 0;
                             setDraft({ ...draft, idx2: v, barIndex2: v });
                           }}
@@ -2717,7 +2727,25 @@ export default function TradingViewDrawingToolbar({
                 <button
                   type="button"
                   onClick={() => {
-                    onUpdateDrawing(drawing.id, draft);
+                    const cleanPatch = { ...draft };
+                    if (!coordsEdited) {
+                      delete cleanPatch.idx1;
+                      delete cleanPatch.idx2;
+                      delete cleanPatch.barIndex;
+                      delete cleanPatch.barIndex2;
+                      delete cleanPatch.time;
+                      delete cleanPatch.time2;
+                      if (!isPosition) {
+                        delete cleanPatch.price;
+                        delete cleanPatch.price2;
+                        delete cleanPatch.entry;
+                        delete cleanPatch.tp;
+                        delete cleanPatch.sl;
+                      }
+                    } else {
+                      cleanPatch._coordsEdited = true;
+                    }
+                    onUpdateDrawing(drawing.id, cleanPatch);
                     toast.success('Paramètres de l’outil appliqués');
                     setShowSettingsModal(false);
                   }}

@@ -2630,16 +2630,37 @@ export default function Backtesting() {
         symbolLabel={selectedPair.label}
         provider={activeProvider}
         onSelectSymbol={(sym, prov) => {
-          const found = ALL_PAIRS.find((p) => p.symbol === sym);
+          const aliasMap = {
+            SPX: 'SPX500',
+            NDQ: 'NAS100',
+            DJI: 'US30',
+            DEU40: 'GER40',
+            UKX: 'UK100',
+            NI225: 'JPN225',
+            VOL75: 'Volatility 75 Index',
+          };
+          const normSym = aliasMap[sym] || sym;
+          const found = ALL_PAIRS.find((p) => p.symbol === normSym || p.symbol === sym);
           if (found) {
             setSelectedCategory(found.category);
             setSelectedPair(found);
           } else {
+            const guessCat =
+              /XAU|XAG|OIL|GAS|COPPER/i.test(normSym)
+                ? 'commodities'
+                : /BTC|ETH|SOL|XRP|BNB|ADA|DOGE|AVAX|DOT|LINK/i.test(normSym)
+                ? 'crypto'
+                : /VOLATILITY|BOOM|CRASH|STEP/i.test(normSym)
+                ? 'synthetics'
+                : /US30|NAS100|SPX|GER40|UK100|FRA40|JPN225/i.test(normSym)
+                ? 'indices'
+                : 'forex';
+            setSelectedCategory(guessCat);
             setSelectedPair({
-              symbol: sym,
-              category: 'forex',
-              subgroup: 'Custom',
-              label: sym,
+              symbol: normSym,
+              category: guessCat,
+              subgroup: 'Marché',
+              label: normSym,
               base: currentPrice || 1.0,
             });
           }
@@ -3060,10 +3081,30 @@ export default function Backtesting() {
                       price: selectedDrawing.price ?? selectedDrawing.entry,
                       idx1:
                         selectedDrawing.idx1 ??
-                        Math.max(0, visibleCandles.findIndex((c) => c.time === selectedDrawing.time)),
+                        Math.max(
+                          0,
+                          visibleCandles.reduce(
+                            (bestIdx, c, idx, arr) =>
+                              Math.abs(c.time - (selectedDrawing.time ?? c.time)) <
+                              Math.abs(arr[bestIdx].time - (selectedDrawing.time ?? arr[bestIdx].time))
+                                ? idx
+                                : bestIdx,
+                            0
+                          )
+                        ),
                       idx2:
                         selectedDrawing.idx2 ??
-                        Math.max(0, visibleCandles.findIndex((c) => c.time === selectedDrawing.time2)),
+                        Math.max(
+                          0,
+                          visibleCandles.reduce(
+                            (bestIdx, c, idx, arr) =>
+                              Math.abs(c.time - (selectedDrawing.time2 ?? selectedDrawing.time ?? c.time)) <
+                              Math.abs(arr[bestIdx].time - (selectedDrawing.time2 ?? selectedDrawing.time ?? arr[bestIdx].time))
+                                ? idx
+                                : bestIdx,
+                            0
+                          )
+                        ),
                     }
                   : {
                       ...draftToolConfig,
@@ -3093,10 +3134,18 @@ export default function Backtesting() {
                   setDraftToolConfig((prev) => ({ ...prev, ...patch }));
                 } else {
                   const enriched = { ...patch };
-                  if (patch.entry != null && patch.price == null) enriched.price = patch.entry;
-                  if (patch.price != null && patch.entry == null) enriched.entry = patch.price;
-                  if (patch.anchored === true) {
-                    const existing = drawings.find((x) => x.id === id);
+                  const isCoordEdit = Boolean(enriched._coordsEdited);
+                  delete enriched._coordsEdited;
+
+                  const existing = drawings.find((x) => x.id === id);
+                  const isPosTool = existing && ['long_position', 'short_position', 'long', 'short'].includes(existing.type);
+
+                  if (isPosTool) {
+                    if (enriched.entry != null && enriched.price == null) enriched.price = enriched.entry;
+                    if (enriched.price != null && enriched.entry == null) enriched.entry = enriched.price;
+                  }
+
+                  if (enriched.anchored === true) {
                     if (existing && (existing.screenX == null || existing.screenY == null)) {
                       const pt = getCoords(existing.time, existing.price);
                       if (pt) {
@@ -3105,11 +3154,11 @@ export default function Backtesting() {
                       }
                     }
                   }
-                  if (patch.idx1 != null && visibleCandles[patch.idx1]) {
-                    enriched.time = visibleCandles[patch.idx1].time;
+                  if (isCoordEdit && enriched.idx1 != null && visibleCandles[enriched.idx1]) {
+                    enriched.time = visibleCandles[enriched.idx1].time;
                   }
-                  if (patch.idx2 != null && visibleCandles[patch.idx2]) {
-                    enriched.time2 = visibleCandles[patch.idx2].time;
+                  if (isCoordEdit && enriched.idx2 != null && visibleCandles[enriched.idx2]) {
+                    enriched.time2 = visibleCandles[enriched.idx2].time;
                   }
                   updateDrawingProperty(id, enriched);
                 }

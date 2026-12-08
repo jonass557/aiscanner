@@ -450,43 +450,42 @@ export default function ChartVision() {
     clearChartLines();
 
     if (autoTrace && analysis) {
-      const hasSinglePosition = Boolean(analysis.entry && analysis.sl && analysis.tp1);
-      // Only draw Supply/Demand/Mid/Liquidity horizontal price lines when no active single position is shown
-      if (!hasSinglePosition && analysis.supplyZone) {
+      // 1. Supply Zone bounds (shown cleanly alongside Entry/SL/TP)
+      if (analysis.supplyZone) {
         const lineSupplyTop = seriesRef.current.createPriceLine({
           price: analysis.supplyZone.top,
           color: '#ef4444',
-          lineWidth: 2,
-          lineStyle: LineStyle.Solid,
+          lineWidth: 1.5,
+          lineStyle: LineStyle.Dashed,
           axisLabelVisible: true,
           title: `SUPPLY OB TOP (${analysis.supplyZone.top})`,
         });
         const lineSupplyBtm = seriesRef.current.createPriceLine({
           price: analysis.supplyZone.bottom,
-          color: 'rgba(239, 68, 68, 0.75)',
-          lineWidth: 1.5,
-          lineStyle: LineStyle.Dashed,
-          axisLabelVisible: true,
+          color: 'rgba(239, 68, 68, 0.65)',
+          lineWidth: 1,
+          lineStyle: LineStyle.Dotted,
+          axisLabelVisible: false,
           title: `SUPPLY OB BOTTOM`,
         });
         linesRef.current.push(lineSupplyTop, lineSupplyBtm);
       }
 
       // 2. Demand Zone bounds
-      if (!hasSinglePosition && analysis.demandZone) {
+      if (analysis.demandZone) {
         const lineDemandTop = seriesRef.current.createPriceLine({
           price: analysis.demandZone.top,
-          color: 'rgba(16, 185, 129, 0.75)',
-          lineWidth: 1.5,
-          lineStyle: LineStyle.Dashed,
-          axisLabelVisible: true,
+          color: 'rgba(16, 185, 129, 0.65)',
+          lineWidth: 1,
+          lineStyle: LineStyle.Dotted,
+          axisLabelVisible: false,
           title: `DEMAND OB TOP`,
         });
         const lineDemandBtm = seriesRef.current.createPriceLine({
           price: analysis.demandZone.bottom,
           color: '#10b981',
-          lineWidth: 2,
-          lineStyle: LineStyle.Solid,
+          lineWidth: 1.5,
+          lineStyle: LineStyle.Dashed,
           axisLabelVisible: true,
           title: `DEMAND OB BOTTOM (${analysis.demandZone.bottom})`,
         });
@@ -494,35 +493,35 @@ export default function ChartVision() {
       }
 
       // 3. Mid Zone / FVG / Pivot Retest
-      if (!hasSinglePosition && analysis.midZone) {
+      if (analysis.midZone) {
         const lineMid = seriesRef.current.createPriceLine({
           price: (analysis.midZone.top + analysis.midZone.bottom) / 2,
           color: analysis.midZone.color || '#8b5cf6',
-          lineWidth: 1.5,
+          lineWidth: 1,
           lineStyle: LineStyle.LargeDashed,
-          axisLabelVisible: true,
-          title: analysis.midZone.shortLabel || 'ZONE INTERMÉDIAIRE',
+          axisLabelVisible: false,
+          title: analysis.midZone.shortLabel || 'FVG / ZONE',
         });
         linesRef.current.push(lineMid);
       }
 
       // 4. Liquidity Pools (BSL / SSL or EQH / EQL)
-      if (!hasSinglePosition && Array.isArray(analysis.liquidityPools)) {
+      if (Array.isArray(analysis.liquidityPools)) {
         analysis.liquidityPools.forEach((liq) => {
           const isBsl = liq.type.includes('BSL') || liq.type.includes('EQH') || liq.type.includes('HIGH');
           const lineLiq = seriesRef.current.createPriceLine({
             price: liq.price,
             color: isBsl ? '#38bdf8' : '#f59e0b',
-            lineWidth: 2,
+            lineWidth: 1.5,
             lineStyle: LineStyle.Dotted,
-            axisLabelVisible: true,
-            title: `LIQUIDITÉ ${liq.type} (${liq.price})`,
+            axisLabelVisible: false,
+            title: `LIQUIDITÉ ${liq.type}`,
           });
           linesRef.current.push(lineLiq);
         });
       }
 
-      // 5. Strategic Trade Plan Setup (Entry, SL, TP1, TP2)
+      // 5. Strategic Trade Plan Setup (Entry, SL, TP1, TP2) — ALWAYS displayed on signal chart
       if (analysis.entry) {
         const lineEntry = seriesRef.current.createPriceLine({
           price: analysis.entry,
@@ -559,12 +558,12 @@ export default function ChartVision() {
         linesRef.current.push(lineTp1);
       }
 
-      if (analysis.tp2) {
+      if (analysis.tp2 && analysis.tp2 !== analysis.tp1) {
         const lineTp2 = seriesRef.current.createPriceLine({
           price: analysis.tp2,
           color: '#059669',
           lineWidth: 2,
-          lineStyle: LineStyle.Solid,
+          lineStyle: LineStyle.Dashed,
           axisLabelVisible: true,
           title: `TAKE PROFIT 2 (${analysis.tp2})`,
         });

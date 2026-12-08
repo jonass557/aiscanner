@@ -1,3 +1,6 @@
+import tls from 'node:tls';
+import net from 'node:net';
+import crypto from 'node:crypto';
 import { BaseBrokerAdapter } from './BaseBrokerAdapter.js';
 import logger from '../../../config/logger.js';
 import appConfig from '../../../config/index.js';
@@ -132,23 +135,208 @@ export class DerivBrokerAdapter extends BaseBrokerAdapter {
   }
 
   /**
+   * Zero-dependency RFC 6455 WebSocket client fallback for Node.js < 22 (e.g. cPanel Node 18/20)
+   * where global `WebSocket` is unavailable. Uses native `WebSocket` when present.
+   */
+  _createWsClient(wsUrl) {
+    if (typeof globalThis.WebSocket !== 'undefined') {
+      return new globalThis.WebSocket(wsUrl);
+    }
+
+    const parsed = new URL(wsUrl);
+    const isSecure = parsed.protocol === 'wss:';
+    const port = Number(parsed.port || (isSecure ? 443 : 80));
+    const host = parsed.hostname;
+    const pathAndQuery = `${parsed.pathname || '/'}${parsed.search || ''}`;
+    const wsKey = crypto.randomBytes(16).toString('base64');
+
+    const client = {
+      readyState: 0, // CONNECTING
+      onopen: null,
+      onmessage: null,
+      onerror: null,
+      send: () => {},
+      close: () => {},
+    };
+
+    const encodeFrame = (opcode, payloadBuf) => {
+      const len = payloadBuf.length;
+      const mask = crypto.randomBytes(4);
+      let header;
+      if (len < 126) {
+        header = Buffer.alloc(6);
+        header[0] = 0x80 | opcode;
+        header[1] = 0x80 | len;
+        mask.copy(header, 2);
+      } else if (len < 65536) {
+        header = Buffer.alloc(8);
+        header[0] = 0x80 | opcode;
+        header[1] = 0x80 | 126;
+        header.writeUInt16BE(len, 2);
+        mask.copy(header, 4);
+      } else {
+        header = Buffer.alloc(14);
+        header[0] = 0x80 | opcode;
+        header[1] = 0x80 | 127;
+        header.writeBigUInt64BE(BigInt(len), 2);
+        mask.copy(header, 10);
+      }
+      const masked = Buffer.allocUnsafe(len);
+      for (let i = 0; i < len; i++) {
+        masked[i] = payloadBuf[i] ^ mask[i & 3];
+      }
+      return Buffer.concat([header, masked]);
+    };
+
+    const socket = isSecure
+      ? tls.connect({ host, port, servername: host })
+      : net.connect({ host, port });
+
+    let upgraded = false;
+    let buffer = Buffer.alloc(0);
+    let fragChunks = [];
+
+    client.send = (text) => {
+      if (client.readyState !== 1) return;
+      const payload = Buffer.from(String(text), 'utf8');
+      socket.write(encodeFrame(0x1, payload));
+    };
+
+    client.close = () => {
+      if (client.readyState >= 2) return;
+      client.readyState = 2;
+      try {
+        if (upgraded && !socket.destroyed) {
+          socket.write(encodeFrame(0x8, Buffer.alloc(0)));
+        }
+      } catch {}
+      client.readyState = 3;
+      try {
+        socket.end();
+        const t = setTimeout(() => {
+          try {
+            if (!socket.destroyed) socket.destroy();
+          } catch {}
+        }, 150);
+        if (typeof t.unref === 'function') t.unref();
+      } catch {}
+    };
+
+    socket.once('connect', () => {
+      const hostHeader = parsed.port ? `${host}:${port}` : host;
+      const req = [
+        `GET ${pathAndQuery} HTTP/1.1`,
+        `Host: ${hostHeader}`,
+        'Upgrade: websocket',
+        'Connection: Upgrade',
+        `Sec-WebSocket-Key: ${wsKey}`,
+        'Sec-WebSocket-Version: 13',
+        'Origin: https://app.deriv.com',
+        'User-Agent: AIScanner/1.0',
+        '',
+        '',
+      ].join('\r\n');
+      socket.write(req);
+    });
+
+    socket.on('data', (chunk) => {
+      buffer = Buffer.concat([buffer, chunk]);
+
+      if (!upgraded) {
+        const hdrEnd = buffer.indexOf('\r\n\r\n');
+        if (hdrEnd === -1) return;
+        const head = buffer.subarray(0, hdrEnd).toString('latin1');
+        buffer = buffer.subarray(hdrEnd + 4);
+        if (!/^HTTP\/1\.[01]\s+101\b/i.test(head)) {
+          client.readyState = 3;
+          socket.destroy();
+          client.onerror?.(new Error(`Handshake WebSocket refusé (${head.split('\r\n')[0]})`));
+          return;
+        }
+        upgraded = true;
+        client.readyState = 1;
+        client.onopen?.();
+      }
+
+      while (buffer.length >= 2) {
+        const b0 = buffer[0];
+        const b1 = buffer[1];
+        const fin = (b0 & 0x80) !== 0;
+        const opcode = b0 & 0x0f;
+        const isMasked = (b1 & 0x80) !== 0;
+        let payloadLen = b1 & 0x7f;
+        let offset = 2;
+
+        if (payloadLen === 126) {
+          if (buffer.length < 4) return;
+          payloadLen = buffer.readUInt16BE(2);
+          offset = 4;
+        } else if (payloadLen === 127) {
+          if (buffer.length < 10) return;
+          const bigLen = buffer.readBigUInt64BE(2);
+          payloadLen = Number(bigLen);
+          offset = 10;
+        }
+
+        const maskBytes = isMasked ? 4 : 0;
+        if (buffer.length < offset + maskBytes + payloadLen) return;
+
+        let payload = buffer.subarray(offset + maskBytes, offset + maskBytes + payloadLen);
+        if (isMasked) {
+          const m = buffer.subarray(offset, offset + 4);
+          const unmasked = Buffer.allocUnsafe(payloadLen);
+          for (let i = 0; i < payloadLen; i++) unmasked[i] = payload[i] ^ m[i & 3];
+          payload = unmasked;
+        }
+        buffer = buffer.subarray(offset + maskBytes + payloadLen);
+
+        if (opcode === 0x8) {
+          client.close();
+          return;
+        }
+        if (opcode === 0x9) {
+          try {
+            socket.write(encodeFrame(0xA, payload));
+          } catch {}
+          continue;
+        }
+        if (opcode === 0xA) continue;
+
+        if (opcode === 0x1 || opcode === 0x2 || opcode === 0x0) {
+          fragChunks.push(Buffer.from(payload));
+          if (fin) {
+            const full = Buffer.concat(fragChunks);
+            fragChunks = [];
+            client.onmessage?.({ data: full.toString('utf8') });
+          }
+        }
+      }
+    });
+
+    socket.on('error', (err) => {
+      if (client.readyState < 3) {
+        client.readyState = 3;
+        client.onerror?.(err);
+      }
+    });
+
+    return client;
+  }
+
+  /**
    * Perform a single request/response round-trip over a Deriv WebSocket URL.
    * When expectedMsgType is specified, ignores unrelated initial/system frames.
    */
   async _sendWsRoundTrip(wsUrl, requestPayload, timeoutMs = 12000, expectedMsgType = null) {
-    if (typeof WebSocket === 'undefined') {
-      throw new Error('WebSocket natif indisponible dans cette version de Node.js (utilisez Node 22+ ou un jeton PAT).');
-    }
-
     return new Promise((resolve, reject) => {
-      const ws = new WebSocket(wsUrl);
+      const ws = this._createWsClient(wsUrl);
       let timer = null;
       let settled = false;
 
       const cleanup = () => {
         if (timer) clearTimeout(timer);
         try {
-          if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+          if (ws.readyState === 1 || ws.readyState === 0) {
             ws.close();
           }
         } catch {}
@@ -710,12 +898,9 @@ export class DerivBrokerAdapter extends BaseBrokerAdapter {
 
     // Legacy v3 WebSocket requires authorize -> command on the SAME persistent socket
     const wsAppId = appId || '1089';
-    if (typeof WebSocket === 'undefined') {
-      throw new Error('WebSocket natif indisponible dans cette version de Node.js.');
-    }
 
     return new Promise((resolve, reject) => {
-      const ws = new WebSocket(`${DERIV_LEGACY_WS_ENDPOINTS[0]}?app_id=${encodeURIComponent(wsAppId)}`);
+      const ws = this._createWsClient(`${DERIV_LEGACY_WS_ENDPOINTS[0]}?app_id=${encodeURIComponent(wsAppId)}`);
       let authorized = false;
       let settled = false;
       let timer = null;
@@ -723,7 +908,7 @@ export class DerivBrokerAdapter extends BaseBrokerAdapter {
       const cleanup = () => {
         if (timer) clearTimeout(timer);
         try {
-          if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+          if (ws.readyState === 1 || ws.readyState === 0) {
             ws.close();
           }
         } catch {}

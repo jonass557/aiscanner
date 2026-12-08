@@ -331,6 +331,19 @@ export default function TradingViewNavbar({
     return { buy, neutral, sell, verdict, rsi, ema20: avg20 };
   }, [candles, currentPrice]);
 
+  const showProviderSection =
+    symCategory === 'All' ||
+    (symQuery.trim().length > 0 && symQuery.trim().toUpperCase() === cleanSymbol);
+
+  const CATEGORY_DISPLAY_LABELS = {
+    All: 'Toutes les Paires & Marchés',
+    Forex: 'Paires Forex (Majeures, Mineures & Exotiques)',
+    Index: 'Indices Boursiers Mondiaux',
+    Commodity: 'Métaux & Matières Premières',
+    Crypto: 'Crypto-Monnaies',
+    Synthetic: 'Indices Synthétiques (Deriv)',
+  };
+
   return (
     <div
       ref={navRef}
@@ -647,83 +660,96 @@ export default function TradingViewNavbar({
               </select>
             </div>
 
-            {/* Same Pair across Providers + Catalog */}
-            <div className="max-h-[380px] overflow-y-auto divide-y divide-[#1a2442]">
-              <div className="px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#0b1120]">
-                Fournisseurs disponibles pour {symQuery.trim().toUpperCase() || cleanSymbol}
+            {/* Category Pairs + Optional Provider List */}
+            <div className="max-h-[400px] overflow-y-auto divide-y divide-[#1a2442]">
+              <div className="px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider text-cyan-300 bg-[#0b1120] flex items-center justify-between">
+                <span>{CATEGORY_DISPLAY_LABELS[symCategory] || symCategory}</span>
+                <span className="text-slate-400">{filteredCatalog.length} symbole(s)</span>
               </div>
-              {providerRows.map((row) => (
-                <button
-                  key={`${row.symbol}-${row.provider}`}
-                  type="button"
-                  onClick={() => {
-                    onSelectSymbol?.(row.symbol, row.provider);
-                    setOpenMenu(null);
-                  }}
-                  className="flex w-full items-center justify-between px-4 py-2.5 hover:bg-[#182342] transition text-left"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span
-                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[10px] font-black text-white"
-                      style={{ backgroundColor: row.color }}
-                    >
-                      {row.symbol.slice(0, 3)}
-                    </span>
-                    <div className="min-w-0">
-                      <div className="text-xs font-bold text-blue-400">{row.symbol}</div>
-                      <div className="text-[11px] text-slate-400 truncate">{row.description}</div>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className="text-xs text-slate-300 font-medium">{row.providerName}</span>
-                    {row.badge && (
-                      <span className="rounded-full bg-slate-800 border border-slate-700 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                        {row.badge}
+              {filteredCatalog.length === 0 ? (
+                <div className="px-4 py-6 text-center text-xs text-slate-400">
+                  Aucun symbole trouvé pour cette recherche dans « {symCategory} ».
+                </div>
+              ) : (
+                filteredCatalog.map((item) => (
+                  <button
+                    key={`${item.symbol}-cat`}
+                    type="button"
+                    onClick={() => {
+                      onSelectSymbol?.(item.symbol, item.provider);
+                      setOpenMenu(null);
+                    }}
+                    className={`flex w-full items-center justify-between px-4 py-2.5 hover:bg-[#182342] transition text-left ${
+                      item.symbol.toUpperCase() === cleanSymbol ? 'bg-[#162244]/70' : ''
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[9px] font-black text-white"
+                        style={{ backgroundColor: item.badgeColor }}
+                      >
+                        {item.badgeText || item.symbol.slice(0, 3)}
                       </span>
-                    )}
-                    <span
-                      className="flex h-6 w-6 items-center justify-center rounded-full text-[9px] font-black text-white"
-                      style={{ backgroundColor: row.color }}
-                    >
-                      {row.short.slice(0, 2)}
-                    </span>
-                  </div>
-                </button>
-              ))}
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-bold text-blue-400 truncate">{item.symbol}</span>
+                          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-semibold text-slate-400 shrink-0">
+                            {item.category}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-400 truncate">{item.name}</div>
+                      </div>
+                    </div>
+                    <span className="text-xs text-slate-400 shrink-0 ml-2">{item.provider}</span>
+                  </button>
+                ))
+              )}
 
-              <div className="px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#0b1120]">
-                Autres Paires &amp; Marchés
-              </div>
-              {filteredCatalog.map((item) => (
-                <button
-                  key={`${item.symbol}-cat`}
-                  type="button"
-                  onClick={() => {
-                    onSelectSymbol?.(item.symbol, item.provider);
-                    setOpenMenu(null);
-                  }}
-                  className="flex w-full items-center justify-between px-4 py-2.5 hover:bg-[#182342] transition text-left"
-                >
-                  <div className="flex items-center gap-3">
-                    <span
-                      className="flex h-7 w-7 items-center justify-center rounded-full text-[10px] font-black text-white"
-                      style={{ backgroundColor: item.badgeColor }}
+              {showProviderSection && (
+                <>
+                  <div className="px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 bg-[#0b1120]">
+                    Fournisseurs disponibles pour {symQuery.trim().toUpperCase() || cleanSymbol}
+                  </div>
+                  {providerRows.map((row) => (
+                    <button
+                      key={`${row.symbol}-${row.provider}`}
+                      type="button"
+                      onClick={() => {
+                        onSelectSymbol?.(row.symbol, row.provider);
+                        setOpenMenu(null);
+                      }}
+                      className="flex w-full items-center justify-between px-4 py-2.5 hover:bg-[#182342] transition text-left"
                     >
-                      {item.badgeText || item.symbol.slice(0, 3)}
-                    </span>
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-bold text-blue-400">{item.symbol}</span>
-                        <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-semibold text-slate-400">
-                          {item.category}
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[10px] font-black text-white"
+                          style={{ backgroundColor: row.color }}
+                        >
+                          {row.symbol.slice(0, 3)}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-blue-400">{row.symbol}</div>
+                          <div className="text-[11px] text-slate-400 truncate">{row.description}</div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-xs text-slate-300 font-medium">{row.providerName}</span>
+                        {row.badge && (
+                          <span className="rounded-full bg-slate-800 border border-slate-700 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                            {row.badge}
+                          </span>
+                        )}
+                        <span
+                          className="flex h-6 w-6 items-center justify-center rounded-full text-[9px] font-black text-white"
+                          style={{ backgroundColor: row.color }}
+                        >
+                          {row.short.slice(0, 2)}
                         </span>
                       </div>
-                      <div className="text-[11px] text-slate-400">{item.name}</div>
-                    </div>
-                  </div>
-                  <span className="text-xs text-slate-400">{item.provider}</span>
-                </button>
-              ))}
+                    </button>
+                  ))}
+                </>
+              )}
             </div>
           </div>
         </div>
