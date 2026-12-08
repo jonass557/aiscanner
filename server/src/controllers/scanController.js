@@ -73,6 +73,23 @@ export const scanChart = asyncHandler(async (req, res) => {
     status: 'pending',
   });
 
+  // Asynchronous mode (?async=1): reply immediately (202) and run the long AI +
+  // market pipeline in the background. The client polls GET /analyses/:id until
+  // status is 'completed' or 'failed'. This keeps every HTTP request short so a
+  // reverse proxy (cPanel / LiteSpeed / Passenger) can never cut a long-lived
+  // connection, which the browser would otherwise report as "Network Error".
+  const wantsAsync = ['1', 'true'].includes(String(req.query.async || '').toLowerCase());
+  if (wantsAsync) {
+    runScanJob({ user, analysis, url, publicId, effectiveStrategy }).catch((err) =>
+      logger.error(`Background scan crashed for user ${user._id}: ${err.message}`)
+    );
+    return sendSuccess(res, {
+      statusCode: 202,
+      message: 'Scan started.',
+      data: { analysis: { _id: analysis._id, status: 'pending' } },
+    });
+  }
+
   try {
     // 3. Run the Computer-Vision pipeline (Engine 1→2→3→4 + overlay). This also
     //    connects to the live market feed for the perceived symbol + timeframe.
@@ -138,3 +155,41 @@ export const scanChart = asyncHandler(async (req, res) => {
     throw ApiError.internal('Chart analysis failed. Please try again. You have not been charged a scan.');
   }
 });
+
+
+/**
+ * Background worker for async scans. Mirrors the synchronous flow: the credit
+ * is consumed only on success and a failed run is recorded on the Analysis so
+ * the polling client can show the error without charging the user.
+ */
+const runScanJob = async ({ user, analysis, url, publicId, effectiveStrategy }) => {
+  try {
+    const { analysis: result, meta } = await runPipeline({
+      imageUrl: url,
+      customStrategy: effectiveStrategy,
+    });
+
+    Object.assign(analysis, result, meta, { customStrategy: effectiveStrategy, status: 'completed' });
+    await analysis.save();
+    await user.useScan();
+
+    await logScan('scan_completed', {
+      message: `Scan completed: ${result.symbol} ${result.decision}`,
+      userId: user._id,
+      metadata: { analysisId: analysis._id, provider: meta.aiProvider, decision: result.decision },
+    });
+  } catch (err) {
+    analysis.status = 'failed';
+    analysis.error = err.message;
+    await analysis.save().catch(() => {});
+    await deleteImage(publicId).catch(() => {});
+
+    logger.error(`Scan failed for user ${user._id}: ${err.message}`);
+    await logScan('scan_failed', {
+      message: err.message,
+      userId: user._id,
+      metadata: { analysisId: analysis._id },
+      level: 'error',
+    }).catch(() => {});
+  }
+};

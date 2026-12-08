@@ -4,7 +4,7 @@ import { UploadCloud, Image as ImageIcon, X, ScanLine, Clipboard } from 'lucide-
 import Button from '../../components/ui/Button.jsx';
 import AnalysisResult from '../../components/analysis/AnalysisResult.jsx';
 import EmailVerification from '../../components/auth/EmailVerification.jsx';
-import { scanApi, analysisApi, strategyApi, downloadBlob } from '../../services/endpoints.js';
+import { scanApi, analysisApi, marketApi, strategyApi, downloadBlob } from '../../services/endpoints.js';
 import { getErrorMessage } from '../../services/api.js';
 import { useAuth } from '../../context/AuthContext.jsx';
 
@@ -188,13 +188,35 @@ export default function Scanner() {
       if (saveStrategy) {
         form.append('saveStrategy', 'true');
       }
-      const { data } = await scanApi.scan(form);
-      const analysisData = {
-        ...data.data.analysis,
-        customStrategy: customStrategy.trim() || data.data.analysis.customStrategy,
+      const { data } = await scanApi.scanAsync(form);
+      const started = data?.data?.analysis;
+      let analysisData;
+      let marketData = null;
+
+      if (started && started.status && started.status !== 'pending' && started.symbol) {
+        // Server answered synchronously (older backend): result is already here.
+        analysisData = started;
+        marketData = data.data.market || null;
+      } else {
+        // Background job: poll the analysis until it is completed or failed.
+        const finished = await waitForAnalysis(started?._id);
+        analysisData = finished;
+        if (finished?.symbol && finished.symbol !== 'Unknown') {
+          try {
+            const snap = await marketApi.snapshot(finished.symbol, finished.timeframe, 150);
+            marketData = snap.data?.data?.market || null;
+          } catch {
+            marketData = null;
+          }
+        }
+      }
+
+      analysisData = {
+        ...analysisData,
+        customStrategy: customStrategy.trim() || analysisData.customStrategy,
       };
       setResult(analysisData);
-      setMarket(data.data.market || null);
+      setMarket(marketData);
       await refreshUser();
       toast.success('Analyse IA terminée avec succès !');
     } catch (err) {
@@ -202,6 +224,35 @@ export default function Scanner() {
     } finally {
       setScanning(false);
     }
+  };
+
+  /** Polls GET /analyses/:id (short requests) until the background scan ends. */
+  const waitForAnalysis = async (id) => {
+    if (!id) throw new Error('Réponse du serveur invalide : identifiant d’analyse manquant.');
+    const deadline = Date.now() + 5 * 60 * 1000;
+    let delay = 2000;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, delay));
+      delay = Math.min(delay + 500, 4000);
+      let res;
+      try {
+        res = await analysisApi.get(id);
+      } catch (e) {
+        // Transient network hiccup while the server is busy: keep polling.
+        if (!e.response) continue;
+        throw e;
+      }
+      const a = res.data?.data?.analysis;
+      if (a?.status === 'completed') return a;
+      if (a?.status === 'failed') {
+        throw new Error(
+          'L’analyse du graphique a échoué. Veuillez réessayer : aucun scan n’a été décompté.'
+        );
+      }
+    }
+    throw new Error(
+      'L’analyse prend plus de temps que prévu. Consultez votre historique dans quelques instants.'
+    );
   };
 
   const exportPdf = async () => {

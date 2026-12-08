@@ -82,6 +82,34 @@ describe('Scan API', () => {
     expect(res.body.meta.total).toBe(1);
   });
 
+  it('async mode answers 202 immediately then completes in the background', async () => {
+    const token = await registerVerified();
+    const res = await request(app)
+      .post('/api/v1/scan?async=1')
+      .set('Authorization', `Bearer ${token}`)
+      .attach('image', PNG_1x1, { filename: 'chart.png', contentType: 'image/png' });
+
+    expect(res.status).toBe(202);
+    const { analysis: started } = res.body.data;
+    expect(started._id).toBeTruthy();
+    expect(started.status).toBe('pending');
+
+    // Poll the analysis like the client does until the background job ends.
+    let final;
+    for (let i = 0; i < 60; i += 1) {
+      await new Promise((r) => setTimeout(r, 250));
+      const poll = await request(app)
+        .get(`/api/v1/analyses/${started._id}`)
+        .set('Authorization', `Bearer ${token}`);
+      final = poll.body.data.analysis;
+      if (final.status !== 'pending') break;
+    }
+    expect(final.status).toBe('completed');
+    expect(['BUY', 'SELL']).toContain(final.decision);
+
+    const user = await User.findOne({ email: 'scanner@example.com' });
+    expect(user.subscription.scansUsed).toBe(1);
+  });
   it('blocks scanning when no credits remain', async () => {
     const token = await registerVerified();
     // Exhaust the free plan (5 scans) by setting usage to the limit.

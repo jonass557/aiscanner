@@ -16,6 +16,15 @@ export const authApi = {
 };
 
 export const scanApi = {
+  // Async mode: the server answers 202 right after the upload and runs the AI
+  // pipeline in the background; the client then polls analysisApi.get(id).
+  scanAsync: (formData, onUploadProgress) =>
+    api.post('/scan', formData, {
+      params: { async: 1 },
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 90000,
+      onUploadProgress,
+    }),
   scan: (formData, onUploadProgress) =>
     api.post('/scan', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },

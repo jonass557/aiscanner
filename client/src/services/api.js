@@ -111,9 +111,13 @@ api.interceptors.response.use(
       }
     }
 
-    // Auto-retry up to 2 times on transient network drop or gateway error (502/503/504)
+    // Auto-retry up to 2 times on transient network drop or gateway error (502/503/504).
+    // Only for idempotent requests: re-sending a POST (scan/upload/order) could
+    // duplicate an analysis or a trade, so those are never replayed automatically.
+    const method = String(original.method || 'get').toLowerCase();
+    const isIdempotent = ['get', 'head', 'options'].includes(method);
     const retryCount = original._netRetryCount || 0;
-    if (retryCount < 2 && (!error.response || [502, 503, 504].includes(status))) {
+    if (isIdempotent && retryCount < 2 && (!error.response || [502, 503, 504].includes(status))) {
       original._netRetryCount = retryCount + 1;
       await new Promise((r) => setTimeout(r, retryCount === 0 ? 1200 : 2500));
       return api(original);
@@ -146,7 +150,7 @@ export const getErrorMessage = (error) => {
     if (isLocal) {
       return 'Impossible de joindre le serveur backend local. Vérifiez qu’il est bien démarré sur le port 5000.';
     }
-    return "Connexion au serveur momentanément interrompue ou image trop lourde. Vérifiez votre connexion internet et réessayez.";
+    return "Connexion au serveur momentanément interrompue. Vérifiez votre connexion internet, puis réessayez. Si le problème persiste avec une capture d’écran volumineuse, utilisez une image plus légère.";
   }
   return error.response?.data?.message || error.message || 'Une erreur est survenue. Veuillez réessayer.';
 };
