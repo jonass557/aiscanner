@@ -595,8 +595,6 @@ export default function Backtesting() {
   const [brushPoints, setBrushPoints] = useState([]);
   const [laserPos, setLaserPos] = useState(null);
   const [showToolSettings, setShowToolSettings] = useState(false);
-  const [toolbarPos, setToolbarPos] = useState(null); // { x, y } when dragged by mouse or finger
-  const [toolbarDrag, setToolbarDrag] = useState(null);
   const [drawings, setDrawings] = useState(() => {
     try {
       const saved = localStorage.getItem('backtest_drawings');
@@ -2612,35 +2610,7 @@ export default function Backtesting() {
 
   // Drawing drag listeners & 1:1 pointer tracking now live inside memoized BacktestDrawingsSvg
   // so stretching never re-renders the entire Backtesting view.
-
-  // Draggable floating tool toolbar (Mouse + Touch)
-  useEffect(() => {
-    if (!toolbarDrag) return;
-    const onMove = (e) => {
-      if (!chartContainerRef.current) return;
-      const rect = chartContainerRef.current.getBoundingClientRect();
-      const clientX = e.touches ? e.touches[0].clientX : (e.clientX ?? 0);
-      const clientY = e.touches ? e.touches[0].clientY : (e.clientY ?? 0);
-      const nextX = Math.max(8, Math.min(rect.width - 240, toolbarDrag.origX + (clientX - toolbarDrag.startX)));
-      const nextY = Math.max(8, Math.min(rect.height - 56, toolbarDrag.origY + (clientY - toolbarDrag.startY)));
-      setToolbarPos({ x: nextX, y: nextY });
-    };
-    const onUp = () => setToolbarDrag(null);
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-    window.addEventListener('touchmove', onMove, { passive: false });
-    window.addEventListener('touchend', onUp);
-    return () => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-      window.removeEventListener('touchmove', onMove);
-      window.removeEventListener('touchend', onUp);
-    };
-  }, [toolbarDrag]);
+  // Toolbar dragging is handled self-contained inside TradingViewDrawingToolbar.
 
   return (
     <div
@@ -3150,21 +3120,7 @@ export default function Backtesting() {
               activeToolName={selectedToolMeta?.nameFr || activeDrawingTool}
               symbol={selectedPair.symbol}
               timeframe={timeframe}
-              positionStyle={
-                toolbarPos
-                  ? { left: `${toolbarPos.x}px`, top: `${toolbarPos.y}px` }
-                  : { top: '52px', left: '50%', transform: 'translateX(-50%)' }
-              }
-              onStartDrag={(e) => {
-                e.stopPropagation();
-                if (!chartContainerRef.current) return;
-                const rect = chartContainerRef.current.getBoundingClientRect();
-                const cx = e.touches ? e.touches[0].clientX : e.clientX;
-                const cy = e.touches ? e.touches[0].clientY : e.clientY;
-                const curX = toolbarPos ? toolbarPos.x : Math.max(8, rect.width / 2 - 180);
-                const curY = toolbarPos ? toolbarPos.y : 52;
-                setToolbarDrag({ startX: cx, startY: cy, origX: curX, origY: curY });
-              }}
+              positionStyle={{ top: '52px', left: '50%', transform: 'translateX(-50%)' }}
               onUpdateDrawing={(id, patch) => {
                 if (id === '__draft__') {
                   setDraftToolConfig((prev) => ({ ...prev, ...patch }));

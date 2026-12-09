@@ -15,10 +15,10 @@ export default function DetailedReport({ report }) {
 
   return (
     <div className="card p-6">
-      <h3 className="font-semibold">Detailed Report</h3>
+      <h3 className="font-semibold text-white">Detailed Report</h3>
 
       {report.summary && (
-        <p className="mt-3 rounded-xl bg-brand-50 p-4 text-sm leading-relaxed text-gray-700 dark:bg-brand-950/30 dark:text-gray-300">
+        <p className="mt-3 rounded-xl border border-[#26355c] bg-[#131c3a] p-4 text-sm leading-relaxed text-slate-200">
           {report.summary}
         </p>
       )}
@@ -26,12 +26,12 @@ export default function DetailedReport({ report }) {
       {/* Step-by-step reasoning chain (Explanation engine). */}
       {Array.isArray(report.reasoning) && report.reasoning.length > 0 && (
         <div className="mt-5">
-          <p className="mb-2 flex items-center gap-2 text-sm font-semibold">
-            <ListOrdered className="h-4 w-4 text-brand-500" /> Raisonnement étape par étape
+          <p className="mb-2 flex items-center gap-2 text-sm font-semibold text-slate-100">
+            <ListOrdered className="h-4 w-4 text-brand-400" /> Raisonnement étape par étape
           </p>
-          <ol className="space-y-2 border-l-2 border-brand-100 pl-4 dark:border-brand-900">
+          <ol className="space-y-2 border-l-2 border-brand-500/40 pl-4">
             {report.reasoning.map((step, i) => (
-              <li key={i} className="text-sm leading-relaxed text-gray-600 dark:text-gray-400">
+              <li key={i} className="text-sm leading-relaxed text-slate-300">
                 {step}
               </li>
             ))}
@@ -45,10 +45,10 @@ export default function DetailedReport({ report }) {
           if (!items || items.length === 0) return null;
           return (
             <div key={s.key}>
-              <p className="mb-2 text-sm font-semibold">{s.label}</p>
+              <p className="mb-2 text-sm font-semibold text-slate-100">{s.label}</p>
               <ul className="space-y-1.5">
                 {items.map((item, i) => (
-                  <li key={i} className="flex items-start gap-2 text-sm text-gray-600 dark:text-gray-400">
+                  <li key={i} className="flex items-start gap-2 text-sm text-slate-300">
                     <s.icon className={`mt-0.5 h-4 w-4 shrink-0 ${s.color}`} />
                     <span>{item}</span>
                   </li>

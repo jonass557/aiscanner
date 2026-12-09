@@ -168,6 +168,16 @@ export default function TradingViewDrawingToolbar({
   const [alertMessage, setAlertMessage] = useState('');
 
   const barRef = useRef(null);
+  const dragRef = useRef(null);
+  const suppressClickRef = useRef(false);
+  const [dragPos, setDragPos] = useState(() => {
+    try {
+      const saved = JSON.parse(sessionStorage.getItem('tv_drawing_toolbar_pos') || 'null');
+      return saved && Number.isFinite(saved.x) && Number.isFinite(saved.y) ? saved : null;
+    } catch {
+      return null;
+    }
+  });
 
   useEffect(() => {
     const handleOutside = (e) => {
@@ -177,8 +187,120 @@ export default function TradingViewDrawingToolbar({
       }
     };
     document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside, { passive: true });
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+    };
   }, []);
+
+  // Keep saved toolbar position clamped inside its chart container across resizes / device rotation
+  useEffect(() => {
+    if (!dragPos || !barRef.current) return;
+    const clampToParent = () => {
+      const bar = barRef.current;
+      const parent = bar?.offsetParent;
+      if (!bar || !parent) return;
+      const pRect = parent.getBoundingClientRect();
+      const bRect = bar.getBoundingClientRect();
+      const maxX = Math.max(4, pRect.width - bRect.width - 4);
+      const maxY = Math.max(4, pRect.height - bRect.height - 4);
+      const nx = Math.max(4, Math.min(maxX, dragPos.x));
+      const ny = Math.max(4, Math.min(maxY, dragPos.y));
+      if (nx !== dragPos.x || ny !== dragPos.y) {
+        setDragPos({ x: nx, y: ny });
+      }
+    };
+    clampToParent();
+    window.addEventListener('resize', clampToParent);
+    return () => window.removeEventListener('resize', clampToParent);
+  }, [dragPos]);
+
+  useEffect(() => {
+    const getXY = (ev) =>
+      ev.touches && ev.touches[0]
+        ? { x: ev.touches[0].clientX, y: ev.touches[0].clientY }
+        : { x: ev.clientX ?? 0, y: ev.clientY ?? 0 };
+
+    const onMove = (ev) => {
+      const st = dragRef.current;
+      if (!st || !barRef.current) return;
+      const { x, y } = getXY(ev);
+      const dx = x - st.startX;
+      const dy = y - st.startY;
+      if (!st.active) {
+        if (Math.hypot(dx, dy) < st.threshold) return;
+        st.active = true;
+        suppressClickRef.current = true;
+        setOpenMenu(null);
+      }
+      if (ev.cancelable) ev.preventDefault();
+      const maxX = Math.max(4, st.parentW - st.barW - 4);
+      const maxY = Math.max(4, st.parentH - st.barH - 4);
+      const next = {
+        x: Math.round(Math.max(4, Math.min(maxX, st.origX + dx))),
+        y: Math.round(Math.max(4, Math.min(maxY, st.origY + dy))),
+      };
+      setDragPos(next);
+      try {
+        sessionStorage.setItem('tv_drawing_toolbar_pos', JSON.stringify(next));
+      } catch (_err) {
+        // ignore storage quota / private mode errors
+      }
+    };
+
+    const onEnd = () => {
+      if (dragRef.current) {
+        dragRef.current = null;
+        setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 80);
+      }
+    };
+
+    window.addEventListener('pointermove', onMove, { passive: false });
+    window.addEventListener('touchmove', onMove, { passive: false });
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
+    window.addEventListener('touchend', onEnd);
+    window.addEventListener('touchcancel', onEnd);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('touchmove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
+      window.removeEventListener('touchend', onEnd);
+      window.removeEventListener('touchcancel', onEnd);
+    };
+  }, []);
+
+  const handleBarPointerDown = (e) => {
+    if (e.button === 2) return;
+    if (e.target.closest('input, select, textarea, [data-toolbar-popover]')) return;
+    e.stopPropagation();
+    const bar = barRef.current;
+    const parent = bar?.offsetParent;
+    if (!bar || !parent) return;
+    const pRect = parent.getBoundingClientRect();
+    const bRect = bar.getBoundingClientRect();
+    const isGrip = Boolean(e.target.closest('[data-drag-grip]'));
+    if (isGrip && e.cancelable) e.preventDefault();
+    const cx = e.touches && e.touches[0] ? e.touches[0].clientX : (e.clientX ?? 0);
+    const cy = e.touches && e.touches[0] ? e.touches[0].clientY : (e.clientY ?? 0);
+    dragRef.current = {
+      active: isGrip,
+      threshold: isGrip ? 0 : 7,
+      startX: cx,
+      startY: cy,
+      origX: bRect.left - pRect.left,
+      origY: bRect.top - pRect.top,
+      parentW: pRect.width,
+      parentH: pRect.height,
+      barW: bRect.width,
+      barH: bRect.height,
+    };
+    if (isGrip) onStartDrag?.(e);
+  };
 
   if (!drawing) return null;
 
@@ -478,7 +600,8 @@ export default function TradingViewDrawingToolbar({
 
   const renderColorPalette = (currentColor, currentOpacityPct, onPickColor, onChangeOpacity) => (
     <div
-      className="absolute left-0 top-full mt-1.5 w-64 rounded-xl border border-[#26355c] bg-[#0f1629] p-3 shadow-2xl z-[90] space-y-2.5"
+      data-toolbar-popover
+      className="fixed inset-x-2 top-14 w-auto max-w-[calc(100vw-1rem)] sm:inset-x-auto sm:absolute sm:left-0 sm:top-full sm:mt-1.5 sm:w-64 rounded-xl border border-[#26355c] bg-[#0f1629] p-3 shadow-2xl z-[120] space-y-2.5"
       onClick={(e) => e.stopPropagation()}
     >
       <div className="space-y-1">
@@ -538,17 +661,27 @@ export default function TradingViewDrawingToolbar({
     <>
       <div
         ref={barRef}
-        style={positionStyle}
-        className="absolute z-30 flex items-center gap-0.5 rounded-xl border border-[#26355c] bg-[#0f1629]/95 px-1.5 py-1 shadow-2xl backdrop-blur-md text-xs text-slate-200 select-none"
+        style={dragPos ? { left: `${dragPos.x}px`, top: `${dragPos.y}px` } : positionStyle}
+        className="absolute z-40 flex flex-wrap sm:flex-nowrap max-w-[calc(100%-8px)] items-center gap-0.5 rounded-xl border border-[#26355c] bg-[#0f1629]/95 px-1.5 py-1 shadow-2xl backdrop-blur-md text-xs text-slate-200 select-none touch-none"
+        onPointerDown={handleBarPointerDown}
+        onTouchStart={(e) => {
+          e.stopPropagation();
+          if (!dragRef.current) handleBarPointerDown(e);
+        }}
+        onClickCapture={(e) => {
+          if (suppressClickRef.current) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        }}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Drag Grip */}
         <button
           type="button"
-          onPointerDown={onStartDrag}
-          onTouchStart={onStartDrag}
-          className="flex h-7 w-5 items-center justify-center rounded text-slate-400 hover:bg-[#182342] hover:text-white cursor-grab active:cursor-grabbing touch-none"
-          title="Déplacer la barre"
+          data-drag-grip
+          className="flex h-8 w-7 items-center justify-center rounded-lg text-slate-300 bg-[#161f38]/80 hover:bg-[#1f2b4d] hover:text-white cursor-grab active:cursor-grabbing touch-none shrink-0"
+          title="Glisser pour déplacer la barre d'outils"
         >
           ⋮⋮
         </button>
