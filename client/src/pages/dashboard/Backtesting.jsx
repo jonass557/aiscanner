@@ -76,11 +76,30 @@ import TradingViewRightSidebar from '../../components/chart/TradingViewRightSide
 import TradingViewDrawingToolbar from '../../components/chart/TradingViewDrawingToolbar.jsx';
 import TradingViewContextMenu, { ChartTableViewModal, ChartObjectTreeModal } from '../../components/chart/TradingViewContextMenu.jsx';
 import TradingViewSettingsModal from '../../components/chart/TradingViewSettingsModal.jsx';
-import { DEFAULT_TV_SETTINGS } from '../../components/chart/tradingViewConstants.js';
+import { DEFAULT_TV_SETTINGS, TV_RECENT_SYMBOLS } from '../../components/chart/tradingViewConstants.js';
 import { ADVANCED_1PT_TOOLS, ADVANCED_LINE_TYPES, MULTI_POINT_PATTERNS } from '../../components/chart/SharedAdvancedDrawings.jsx';
 import BacktestDrawingsSvg from '../../components/chart/BacktestDrawingsSvg.jsx';
 
 const INITIAL_CAPITAL = 10000;
+
+const LINE_LIKE_CHART_TYPES = new Set([
+  'line',
+  'line_markers',
+  'step_line',
+  'area',
+  'hlc_area',
+  'baseline',
+  'columns',
+]);
+
+const setSeriesCandles = (series, bars, chartType) => {
+  if (!series || !Array.isArray(bars) || bars.length === 0) return;
+  if (LINE_LIKE_CHART_TYPES.has(chartType)) {
+    series.setData(bars.map((c) => ({ time: c.time, value: c.close })));
+  } else {
+    series.setData(bars);
+  }
+};
 
 const ASSET_CATEGORIES = [
   { id: 'forex', labelFr: 'Forex', labelEn: 'Forex' },
@@ -764,12 +783,38 @@ export default function Backtesting() {
 
   const fetchRequestIdRef = useRef(0);
 
+  // Ensure the chart scales prices automatically and focuses cleanly on targetIdx
+  // (prevents blank viewport when switching pairs with fewer bars or resetting after replay)
+  const focusChartAtIndex = useCallback((targetIdx) => {
+    const chart = chartInstanceRef.current;
+    if (!chart || !targetIdx || targetIdx <= 0) return;
+    try {
+      chart.priceScale('right').applyOptions({ autoScale: true });
+    } catch (_e) {
+      // ignore if chart unmounted
+    }
+    requestAnimationFrame(() => {
+      try {
+        const ts = chartInstanceRef.current?.timeScale();
+        ts?.setVisibleLogicalRange({
+          from: Math.max(0, targetIdx - 65),
+          to: targetIdx + 5,
+        });
+      } catch (_e) {
+        // ignore if chart unmounted
+      }
+    });
+  }, []);
+
   // Load candle data from server or clean continuous generator with timeframe persistence
   const fetchCandles = useCallback(
     async (preserveCurrentTime = false) => {
       const reqId = ++fetchRequestIdRef.current;
       setLoading(true);
       setIsPlaying(false);
+      if (!preserveCurrentTime) {
+        setCutMode(false);
+      }
       try {
         const curTimestamp = allCandlesRef.current[replayIndexRef.current - 1]?.time || null;
         const snap = await marketApi.snapshot(selectedPair.symbol, timeframe, candleLimit);
@@ -822,25 +867,38 @@ export default function Backtesting() {
                 minMove: Math.pow(10, -dp),
               },
             });
-            const visible = sorted.slice(0, newIdx);
-            if (chartType === 'line' || chartType === 'area') {
-              mainSeriesRef.current.setData(visible.map((c) => ({ time: c.time, value: c.close })));
-            } else {
-              mainSeriesRef.current.setData(visible);
-            }
+            setSeriesCandles(mainSeriesRef.current, sorted.slice(0, newIdx), chartType);
+            focusChartAtIndex(newIdx);
           }
         }
       } catch (err) {
+        if (reqId !== fetchRequestIdRef.current) return;
         console.warn('Backtest snapshot fetch error, using realistic fallback:', err);
         const fallback = generateRealisticCandles(selectedPair.base, timeframe, 5000);
+        allCandlesRef.current = fallback;
+        replayIndexRef.current = fallback.length;
         setAllCandles(fallback);
         setCutIndex(0);
         setReplayIndex(fallback.length);
+        if (mainSeriesRef.current) {
+          const dp = getDecimals(fallback[fallback.length - 1]?.close || selectedPair.base);
+          mainSeriesRef.current.applyOptions({
+            priceFormat: {
+              type: 'price',
+              precision: dp,
+              minMove: Math.pow(10, -dp),
+            },
+          });
+          setSeriesCandles(mainSeriesRef.current, fallback, chartType);
+          focusChartAtIndex(fallback.length);
+        }
       } finally {
-        setLoading(false);
+        if (reqId === fetchRequestIdRef.current) {
+          setLoading(false);
+        }
       }
     },
-    [selectedPair, timeframe, candleLimit, chartType]
+    [selectedPair, timeframe, candleLimit, chartType, focusChartAtIndex]
   );
 
   // Timeframe change without losing backtest progress
@@ -890,18 +948,8 @@ export default function Backtesting() {
         setReplayIndex(startIdx);
         if (closeModal) setShowDateRangeModal(false);
         if (mainSeriesRef.current) {
-          const visible = bounded.slice(0, startIdx);
-          if (chartType === 'line' || chartType === 'area') {
-            mainSeriesRef.current.setData(visible.map((c) => ({ time: c.time, value: c.close })));
-          } else {
-            mainSeriesRef.current.setData(visible);
-          }
-          setTimeout(() => {
-            try {
-              const ts = chartInstanceRef.current?.timeScale();
-              ts?.setVisibleLogicalRange({ from: Math.max(0, startIdx - 55), to: startIdx + 5 });
-            } catch {}
-          }, 60);
+          setSeriesCandles(mainSeriesRef.current, bounded.slice(0, startIdx), chartType);
+          focusChartAtIndex(startIdx);
         }
         if (!silent) {
           toast.success(
@@ -1281,13 +1329,7 @@ export default function Backtesting() {
     mainSeriesRef.current = series;
 
     const visibleData = allCandlesRef.current.slice(0, replayIndexRef.current);
-    if (visibleData.length > 0) {
-      if (isLineLike) {
-        series.setData(visibleData.map((c) => ({ time: c.time, value: c.close })));
-      } else {
-        series.setData(visibleData);
-      }
-    }
+    setSeriesCandles(series, visibleData, chartType);
   }, [chartType, upColor, downColor, wickUpColor, wickDownColor]);
 
   // Handle Indicator Series dynamically without destroying chart
@@ -1371,11 +1413,7 @@ export default function Backtesting() {
       },
     });
 
-    if (chartType === 'line' || chartType === 'area') {
-      mainSeriesRef.current.setData(visibleData.map((c) => ({ time: c.time, value: c.close })));
-    } else {
-      mainSeriesRef.current.setData(visibleData);
-    }
+    setSeriesCandles(mainSeriesRef.current, visibleData, chartType);
 
     if (showEMA9 && ema9SeriesRef.current) {
       ema9SeriesRef.current.setData(calculateEMA(visibleData, 9));
@@ -1673,20 +1711,32 @@ export default function Backtesting() {
     setReplayIndex((prev) => (prev > 15 ? prev - 1 : prev));
   }, []);
 
-  // Jump back to cut point
-  const handleRestartReplay = () => {
-    setIsPlaying(false);
-    setReplayIndex(cutIndex);
-    toast.success(isEn ? 'Replay reset to initial cut point.' : 'Replay remis au début du découpage.');
-  };
-
-  // Reset full chart history (cancel cut and restore all bars)
+  // Reset full chart history (cancel cut and reload clean live chart at real time)
   const handleResetReplay = () => {
     setIsPlaying(false);
     setCutMode(false);
     setCutIndex(0);
-    setReplayIndex(allCandles.length);
-    toast.success(isEn ? 'Chart reset: full history restored.' : 'Graphique réinitialisé : historique complet rétabli.');
+    if (allCandlesRef.current.length > 0) {
+      const len = allCandlesRef.current.length;
+      replayIndexRef.current = len;
+      setReplayIndex(len);
+      focusChartAtIndex(len);
+    }
+    fetchCandles(false);
+    toast.success(isEn ? 'Chart reset: full history restored.' : 'Graphique réinitialisé : graphique initial rétabli.');
+  };
+
+  // Jump back to cut point (never reset to empty index 0)
+  const handleRestartReplay = () => {
+    setIsPlaying(false);
+    if (cutIndex > 0 && cutIndex <= allCandlesRef.current.length) {
+      replayIndexRef.current = cutIndex;
+      setReplayIndex(cutIndex);
+      focusChartAtIndex(cutIndex);
+      toast.success(isEn ? 'Replay reset to initial cut point.' : 'Replay remis au début du découpage.');
+    } else {
+      handleResetReplay();
+    }
   };
 
   // Replay play/pause ticker loop
@@ -2639,23 +2689,32 @@ export default function Backtesting() {
             setSelectedCategory(found.category);
             setSelectedPair(found);
           } else {
+            const catalogHit = TV_RECENT_SYMBOLS.find((s) => s.symbol === normSym || s.symbol === sym);
+            const catMap = {
+              FOREX: 'forex',
+              COMMODITY: 'commodities',
+              INDEX: 'indices',
+              CRYPTO: 'crypto',
+              SYNTHETIC: 'synthetic',
+            };
             const guessCat =
-              /XAU|XAG|OIL|GAS|COPPER/i.test(normSym)
+              (catalogHit && catMap[catalogHit.category]) ||
+              (/XAU|XAG|OIL|GAS|COPPER/i.test(normSym)
                 ? 'commodities'
                 : /BTC|ETH|SOL|XRP|BNB|ADA|DOGE|AVAX|DOT|LINK/i.test(normSym)
                 ? 'crypto'
                 : /VOLATILITY|BOOM|CRASH|STEP/i.test(normSym)
-                ? 'synthetics'
+                ? 'synthetic'
                 : /US30|NAS100|SPX|GER40|UK100|FRA40|JPN225/i.test(normSym)
                 ? 'indices'
-                : 'forex';
+                : 'forex');
             setSelectedCategory(guessCat);
             setSelectedPair({
               symbol: normSym,
               category: guessCat,
               subgroup: 'Marché',
-              label: normSym,
-              base: currentPrice || 1.0,
+              label: catalogHit?.name || normSym,
+              base: catalogHit?.base || currentPrice || 1.0,
             });
           }
           if (prov) setActiveProvider(prov);
@@ -3318,8 +3377,11 @@ export default function Backtesting() {
               setActiveRange(r);
               if (chartInstanceRef.current) {
                 try {
+                  chartInstanceRef.current.priceScale('right').applyOptions({ autoScale: true });
                   chartInstanceRef.current.timeScale().fitContent();
-                } catch {}
+                } catch (_e) {
+                  // ignore if unmounted
+                }
               }
             }}
             onOpenGoToDate={() => setShowDateRangeModal(true)}
