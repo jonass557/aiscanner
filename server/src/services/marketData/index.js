@@ -30,11 +30,13 @@ const getRealProviders = (entry) => {
   if (entry.market === 'crypto') {
     if (binance.supports(entry) && binance.isConfigured()) providers.push(binance);
   }
-  if (twelveData.supports(entry) && twelveData.isConfigured()) {
-    providers.push(twelveData);
-  }
+  // Prefer clean institutional Yahoo/exchange candles (exact NY-close sessions, zero rollover needles)
+  // and keep TwelveData as fallback.
   if (liveMarket.supports(entry)) {
     providers.push(liveMarket);
+  }
+  if (twelveData.supports(entry) && twelveData.isConfigured()) {
+    providers.push(twelveData);
   }
   return providers;
 };

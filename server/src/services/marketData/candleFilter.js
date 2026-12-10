@@ -1,20 +1,52 @@
 /**
- * Closed-market & stagnant-tick filter shared by market data providers.
+ * Closed-market, stagnant-tick, anomaly-wick & session-aligned aggregation
+ * shared by all market data providers.
  *
  * Non-24/7 markets (forex, commodities, indices) sometimes emit off-hours /
  * weekend indicative spread quotes (Friday 22:00 UTC through Sunday 20:59 UTC,
- * plus Saturday/Sunday daily duplicates) where price barely moves inside a static
- * spread band. Dropping those bars prevents flat stacked "barcode" candles
- * while preserving 24/7 markets (crypto, Deriv synthetics) intact.
+ * plus Saturday/Sunday daily duplicates) or isolated rollover liquidity spikes
+ * (single-bar needles unrelated to surrounding price action). Filtering and
+ * aligning buckets to New York 17:00 rollover ensures clean institutional candles.
  */
 
 const MARKET_24_7 = new Set(['crypto', 'synthetic']);
+const NY_OFFSET_FORMATTER = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'America/New_York',
+  timeZoneName: 'shortOffset',
+});
+const nyDayOffsetCache = new Map();
 
 export const decimalsForMarketPrice = (price) => {
   if (!price || !Number.isFinite(price)) return 5;
   if (price < 10) return 5;
   if (price < 500) return 3;
   return 2;
+};
+
+/**
+ * Return the UTC hour (22 in EST winter, 21 in EDT summer) corresponding to
+ * 17:00 America/New_York daily/4h rollover for a given UTC millisecond timestamp.
+ */
+export const getNyRolloverOffsetSeconds = (utcMs) => {
+  const dayKey = Math.floor(utcMs / 86400000);
+  if (nyDayOffsetCache.has(dayKey)) return nyDayOffsetCache.get(dayKey);
+
+  let rolloverHour = 22;
+  try {
+    const parts = NY_OFFSET_FORMATTER.formatToParts(new Date(utcMs));
+    const tzPart = parts.find((p) => p.type === 'timeZoneName')?.value || '';
+    const match = /GMT([+-]\d+)/.exec(tzPart);
+    if (match) {
+      const nyUtcOffset = Number(match[1]); // -5 in EST, -4 in EDT
+      rolloverHour = (17 - nyUtcOffset + 24) % 24;
+    }
+  } catch {
+    rolloverHour = 22;
+  }
+
+  const offsetSec = rolloverHour * 3600;
+  nyDayOffsetCache.set(dayKey, offsetSec);
+  return offsetSec;
 };
 
 /**
@@ -122,5 +154,156 @@ export const cleanMarketCandles = (rawCandles, { market = 'forex', timeframe = '
     });
   }
 
-  return cleaned.map(({ ms, ...rest }) => rest);
+  const finalBars = cleaned.map(({ ms, ...rest }) => rest);
+  return clampAnomalousWicks(finalBars, { market, timeframe, dp, minPip });
+};
+
+/**
+ * Remove isolated rollover / illiquid bad-tick wicks on traditional markets
+ * (e.g. a single bar emitting a 100+ pip spike far beyond both adjacent bars
+ * and its own candle body), while keeping genuine displacement and sweeps intact.
+ */
+export const clampAnomalousWicks = (
+  candles,
+  { market = 'forex', timeframe = 'H1', dp, minPip } = {}
+) => {
+  if (!Array.isArray(candles) || candles.length < 10) return candles || [];
+  const m = String(market || '').toLowerCase();
+  if (MARKET_24_7.has(m)) return candles;
+
+  const tf = String(timeframe || 'H1').trim().toUpperCase();
+  if (['W1', '1W', '1WK', 'MN', '1M', '1MO', '3M', '6M', '12M'].includes(tf)) {
+    return candles;
+  }
+
+  const resolvedDp = dp ?? decimalsForMarketPrice(candles[candles.length - 1]?.close);
+  const resolvedMinPip = minPip ?? Math.pow(10, -resolvedDp);
+
+  return candles.map((bar, i) => {
+    if (i === 0 || i === candles.length - 1) return bar;
+
+    const prev = candles[i - 1];
+    const next = candles[i + 1];
+    const ranges = [];
+    for (let j = Math.max(0, i - 10); j <= Math.min(candles.length - 1, i + 10); j += 1) {
+      if (j !== i) ranges.push(candles[j].high - candles[j].low);
+    }
+    ranges.sort((a, b) => a - b);
+    const refRange = Math.max(ranges[Math.floor(ranges.length / 2)] || 0, resolvedMinPip * 10);
+
+    const bodyTop = Math.max(bar.open, bar.close);
+    const bodyBottom = Math.min(bar.open, bar.close);
+    const bodySize = bodyTop - bodyBottom;
+    const neighborHigh = Math.max(prev.high, next.high);
+    const neighborLow = Math.min(prev.low, next.low);
+
+    let nextHigh = bar.high;
+    let nextLow = bar.low;
+
+    const upperWick = bar.high - bodyTop;
+    const upperOut = bar.high - Math.max(bodyTop, neighborHigh);
+    if (upperWick > Math.max(refRange * 2.5, bodySize * 2.5) && upperOut > refRange * 1.25) {
+      nextHigh = Number((Math.max(bodyTop, neighborHigh) + refRange * 0.2).toFixed(resolvedDp));
+    }
+
+    const lowerWick = bodyBottom - bar.low;
+    const lowerOut = Math.min(bodyBottom, neighborLow) - bar.low;
+    if (lowerWick > Math.max(refRange * 2.5, bodySize * 2.5) && lowerOut > refRange * 1.25) {
+      nextLow = Number(
+        Math.max(0.00001, Math.min(bodyBottom, neighborLow) - refRange * 0.2).toFixed(resolvedDp)
+      );
+    }
+
+    if (nextHigh === bar.high && nextLow === bar.low) return bar;
+    return {
+      ...bar,
+      high: Math.max(nextHigh, bodyTop),
+      low: Math.min(nextLow, bodyBottom),
+    };
+  });
+};
+
+const INTRADAY_AGG_SECONDS = {
+  M3: 180,
+  '3m': 180,
+  M45: 2700,
+  '45m': 2700,
+  H2: 7200,
+  '2h': 7200,
+  H3: 10800,
+  '3h': 10800,
+  H4: 14400,
+  '4h': 14400,
+};
+
+const MONTHLY_AGG_FACTORS = {
+  '3M': 3,
+  '6M': 6,
+  '12M': 12,
+};
+
+/**
+ * Aggregate cleaned base candles by fixed timeframe boundaries rather than naive array index.
+ * Traditional H2/H3/H4 buckets align to 17:00 America/New_York rollover (22:00 UTC EST / 21:00 UTC EDT),
+ * matching TradingView / institutional FX broker sessions and preventing cross-weekend bar merges.
+ */
+export const aggregateCandlesByTimeframe = (candles, timeframe, market = 'forex') => {
+  if (!Array.isArray(candles) || candles.length === 0) return candles || [];
+
+  const monthFactor = MONTHLY_AGG_FACTORS[timeframe];
+  if (monthFactor) {
+    const buckets = new Map();
+    for (const bar of candles) {
+      const d = new Date(bar.time);
+      if (!Number.isFinite(d.getTime())) continue;
+      const key = Math.floor((d.getUTCFullYear() * 12 + d.getUTCMonth()) / monthFactor) * monthFactor;
+      const cur = buckets.get(key);
+      if (!cur) {
+        buckets.set(key, { ...bar });
+      } else {
+        cur.high = Math.max(cur.high, bar.high);
+        cur.low = Math.min(cur.low, bar.low);
+        cur.close = bar.close;
+        cur.volume = (cur.volume || 0) + (bar.volume || 0);
+      }
+    }
+    return [...buckets.values()];
+  }
+
+  const periodSec = INTRADAY_AGG_SECONDS[timeframe];
+  if (!periodSec) return candles;
+
+  const m = String(market || '').toLowerCase();
+  const useNySessionAnchor = !MARKET_24_7.has(m) && periodSec >= 3600;
+  const buckets = new Map();
+
+  for (const bar of candles) {
+    const ms = typeof bar.time === 'number'
+      ? (bar.time < 1e11 ? bar.time * 1000 : bar.time)
+      : Date.parse(bar.time);
+    if (!Number.isFinite(ms)) continue;
+
+    const sec = Math.floor(ms / 1000);
+    const offsetSec = useNySessionAnchor ? getNyRolloverOffsetSeconds(ms) : 0;
+    const bucketStart = Math.floor((sec - offsetSec) / periodSec) * periodSec + offsetSec;
+
+    const cur = buckets.get(bucketStart);
+    if (!cur) {
+      buckets.set(bucketStart, {
+        time: new Date(bucketStart * 1000).toISOString(),
+        open: bar.open,
+        high: bar.high,
+        low: bar.low,
+        close: bar.close,
+        volume: bar.volume || 0,
+      });
+    } else {
+      cur.high = Math.max(cur.high, bar.high);
+      cur.low = Math.min(cur.low, bar.low);
+      cur.close = bar.close;
+      cur.volume += bar.volume || 0;
+    }
+  }
+
+  return [...buckets.values()];
 };

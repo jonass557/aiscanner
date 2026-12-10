@@ -1,5 +1,9 @@
 import { BaseMarketProvider } from './BaseMarketProvider.js';
-import { cleanMarketCandles } from './candleFilter.js';
+import {
+  aggregateCandlesByTimeframe,
+  clampAnomalousWicks,
+  cleanMarketCandles,
+} from './candleFilter.js';
 
 /**
  * Universal Market Data Provider (Yahoo Finance Institutional Feed + OHLC Sanitizer).
@@ -127,28 +131,6 @@ const SYMBOL_MAP = {
 export const sanitizeYahooCandles = (rawBars, options = {}) =>
   cleanMarketCandles(rawBars, options);
 
-/**
- * Aggregate candles helper (e.g. 1h into 2h, 3h, 4h, or 1mo into 3M, 6M, 12M).
- */
-const aggregateCandles = (candles, count) => {
-  if (!candles || count <= 1 || candles.length < count) return candles;
-  const out = [];
-  for (let i = 0; i < candles.length; i += count) {
-    const chunk = candles.slice(i, i + count);
-    const first = chunk[0];
-    const last = chunk[chunk.length - 1];
-    out.push({
-      time: first.time,
-      open: first.open,
-      high: Math.max(...chunk.map((c) => c.high)),
-      low: Math.min(...chunk.map((c) => c.low)),
-      close: last.close,
-      volume: chunk.reduce((acc, c) => acc + (c.volume || 0), 0),
-    });
-  }
-  return out;
-};
-
 const chartCache = new Map();
 const CACHE_TTL_MS = 60 * 1000; // 60s memory cache for high-frequency chart re-renders
 
@@ -250,10 +232,22 @@ export class LiveMarketProvider extends BaseMarketProvider {
   async getCandles(entry, timeframe = 'H1', limit = 120) {
     const ticker = this._mapSymbol(entry);
     const interval = YAHOO_INTERVAL_MAP[timeframe] || '1h';
+    const baseTimeframe =
+      interval === '1m' ? 'M1' :
+      interval === '2m' ? 'M2' :
+      interval === '5m' ? 'M5' :
+      interval === '15m' ? 'M15' :
+      interval === '30m' ? 'M30' :
+      interval === '1h' ? 'H1' :
+      interval === '1d' ? 'D1' :
+      interval === '1wk' ? 'W1' :
+      interval === '1mo' ? 'MN' : timeframe;
     const factor =
-      timeframe === 'H2' ? 2 :
-      timeframe === 'H3' ? 3 :
-      timeframe === 'H4' ? 4 :
+      timeframe === 'M3' || timeframe === '3m' ? 3 :
+      timeframe === 'M45' || timeframe === '45m' ? 3 :
+      timeframe === 'H2' || timeframe === '2h' ? 2 :
+      timeframe === 'H3' || timeframe === '3h' ? 3 :
+      timeframe === 'H4' || timeframe === '4h' ? 4 :
       timeframe === '3M' ? 3 :
       timeframe === '6M' ? 6 :
       timeframe === '12M' ? 12 : 1;
@@ -261,7 +255,7 @@ export class LiveMarketProvider extends BaseMarketProvider {
 
     let range = '5d';
     if (interval === '1m') range = fetchLimit > 200 ? '7d' : '2d';
-    else if (interval === '2m' || interval === '5m') range = fetchLimit > 300 ? '30d' : '5d';
+    else if (interval === '2m' || interval === '5m') range = fetchLimit > 1000 ? '60d' : fetchLimit > 300 ? '30d' : '5d';
     else if (interval === '15m' || interval === '30m') range = fetchLimit > 1000 ? '60d' : fetchLimit > 300 ? '30d' : '10d';
     else if (interval === '1h') range = fetchLimit > 3000 ? '2y' : fetchLimit > 1500 ? '1y' : fetchLimit > 500 ? '3mo' : '1mo';
     else if (interval === '1d') range = fetchLimit >= 1000 ? 'max' : fetchLimit > 500 ? '5y' : '2y';
@@ -290,16 +284,23 @@ export class LiveMarketProvider extends BaseMarketProvider {
       }
     }
 
-    const aggregated = factor > 1 ? aggregateCandles(rawCandles, factor) : rawCandles;
-    const sanitized = sanitizeYahooCandles(aggregated, {
-      market: entry?.market || 'forex',
-      timeframe,
+    const market = entry?.market || 'forex';
+    // Clean weekend/dead bars on the base timeframe first so weekend boundaries never leak into H2/H3/H4 buckets
+    const cleanedBase = sanitizeYahooCandles(rawCandles, {
+      market,
+      timeframe: baseTimeframe,
     });
+    const aggregated = factor > 1
+      ? clampAnomalousWicks(aggregateCandlesByTimeframe(cleanedBase, timeframe, market), {
+          market,
+          timeframe,
+        })
+      : cleanedBase;
 
-    if (sanitized.length > limit) {
-      return sanitized.slice(-limit);
+    if (aggregated.length > limit) {
+      return aggregated.slice(-limit);
     }
-    return sanitized;
+    return aggregated;
   }
 }
 

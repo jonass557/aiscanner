@@ -1,4 +1,9 @@
-import { cleanMarketCandles, isTraditionalWeekendBar } from '../src/services/marketData/candleFilter.js';
+import {
+  aggregateCandlesByTimeframe,
+  clampAnomalousWicks,
+  cleanMarketCandles,
+  isTraditionalWeekendBar,
+} from '../src/services/marketData/candleFilter.js';
 
 describe('marketData candleFilter', () => {
   it('flags forex weekend and Friday post-close hours while preserving 24/7 markets and monthly bars', () => {
@@ -36,5 +41,89 @@ describe('marketData candleFilter', () => {
       close: 1.08253,
       volume: 0,
     });
+  });
+
+  it('aligns forex H4 candles to 17:00 New York rollover without merging across weekend gaps or shifting buckets', () => {
+    const hourly = [
+      // Friday partial close session: 19:00 & 20:00 UTC -> bucket 18:00 UTC (EST winter)
+      { time: '2026-12-04T19:00:00.000Z', open: 2.010, high: 2.012, low: 2.009, close: 2.011, volume: 0 },
+      { time: '2026-12-04T20:00:00.000Z', open: 2.011, high: 2.013, low: 2.010, close: 2.0115, volume: 0 },
+      // Sunday open 22:00 UTC + Monday 00:00 UTC -> bucket 22:00 UTC (never merged with Friday!)
+      { time: '2026-12-06T22:00:00.000Z', open: 2.0119, high: 2.0149, low: 2.0108, close: 2.0130, volume: 0 },
+      { time: '2026-12-07T00:00:00.000Z', open: 2.0130, high: 2.0142, low: 2.0121, close: 2.0133, volume: 0 },
+      // Next H4 bucket starts cleanly at 02:00 UTC even though 23:00 and 01:00 were missing
+      { time: '2026-12-07T02:00:00.000Z', open: 2.0132, high: 2.0143, low: 2.0111, close: 2.0122, volume: 0 },
+    ];
+
+    const h4Forex = aggregateCandlesByTimeframe(hourly, 'H4', 'forex');
+    expect(h4Forex.map((b) => b.time)).toEqual([
+      '2026-12-04T18:00:00.000Z',
+      '2026-12-06T22:00:00.000Z',
+      '2026-12-07T02:00:00.000Z',
+    ]);
+    expect(h4Forex[0].close).toBe(2.0115);
+    expect(h4Forex[1].open).toBe(2.0119);
+    expect(h4Forex[1].close).toBe(2.0133);
+
+    // Crypto H4 must remain aligned to UTC 00:00 / 04:00 / 20:00
+    const h4Crypto = aggregateCandlesByTimeframe(hourly, 'H4', 'crypto');
+    expect(h4Crypto.map((b) => b.time)).toEqual([
+      '2026-12-04T16:00:00.000Z',
+      '2026-12-04T20:00:00.000Z',
+      '2026-12-06T20:00:00.000Z',
+      '2026-12-07T00:00:00.000Z',
+    ]);
+  });
+
+  it('clamps isolated rollover needle spikes while preserving real impulsive closes and reversals', () => {
+    const base = Array.from({ length: 10 }, (_, idx) => ({
+      time: new Date(Date.parse('2026-12-01T02:00:00Z') + idx * 4 * 3600 * 1000).toISOString(),
+      open: 2.0100,
+      high: 2.0125,
+      low: 2.0085,
+      close: 2.0110,
+      volume: 100,
+    }));
+
+    // Insert an unconfirmed 150-pip lower rollover needle and upper rollover needle
+    base[4] = {
+      time: base[4].time,
+      open: 2.01209,
+      high: 2.0145,
+      low: 1.99189,
+      close: 2.0095,
+      volume: 100,
+    };
+    base[5] = {
+      time: base[5].time,
+      open: 2.0095,
+      high: 2.02533,
+      low: 2.0080,
+      close: 2.0112,
+      volume: 100,
+    };
+    // Real bearish displacement candle followed by continuation must NOT be clamped
+    base[7] = {
+      time: base[7].time,
+      open: 2.0068,
+      high: 2.01265,
+      low: 1.99446,
+      close: 1.99475,
+      volume: 100,
+    };
+    base[8] = {
+      time: base[8].time,
+      open: 1.99475,
+      high: 2.00389,
+      low: 1.99433,
+      close: 2.00272,
+      volume: 100,
+    };
+
+    const clamped = clampAnomalousWicks(base, { market: 'forex', timeframe: 'H4', dp: 5 });
+    expect(clamped[4].low).toBeGreaterThan(2.005);
+    expect(clamped[5].high).toBeLessThan(2.018);
+    expect(clamped[7].low).toBe(1.99446);
+    expect(clamped[8].open).toBe(1.99475);
   });
 });
