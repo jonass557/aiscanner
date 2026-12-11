@@ -12,11 +12,11 @@ import { useAuth } from '../../context/AuthContext.jsx';
  * They paste the 6-digit OTP received by email and confirm; "Renvoyer le code"
  * issues a fresh one. On success the auth user is refreshed and onVerified fires.
  *
- * On mount it auto-sends a fresh code once (autoSend), so the OTP arrives
- * without an extra click — important when verification was just turned on by
- * an admin and no code was sent at registration.
+ * On registration (POST /auth/register), the backend already emails an OTP
+ * immediately, so autoSend defaults to false to prevent sending duplicate OTP
+ * emails. Users can always request a fresh code via "Renvoyer le code".
  */
-export default function EmailVerification({ onVerified, title, description, autoSend = true }) {
+export default function EmailVerification({ onVerified, title, description, autoSend = false }) {
   const { user, refreshUser } = useAuth();
   const [code, setCode] = useState('');
   const [verifying, setVerifying] = useState(false);

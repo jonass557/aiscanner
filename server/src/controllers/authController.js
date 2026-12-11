@@ -168,7 +168,11 @@ export const register = asyncHandler(async (req, res) => {
 
   const globalFreeTrialEnabled = config.features?.freeTrialEnabled !== false;
   const trialEnabled = Boolean(globalFreeTrialEnabled && (targetPlan?.trial?.enabled || targetPlan?.id === '1mois' || !targetPlan) && !isPaidSubscriber);
-  const trialDays = Math.max(1, Number(config.features?.freeTrialDays || targetPlan?.trial?.days || 7));
+  const customPlanTrialDays =
+    targetPlan?.id !== '1mois' && targetPlan?.trial?.enabled && Number(targetPlan?.trial?.days) > 0
+      ? Number(targetPlan.trial.days)
+      : 0;
+  const trialDays = Math.max(1, customPlanTrialDays || Number(config.features?.freeTrialDays || targetPlan?.trial?.days || 7));
   const trialEndsAt = new Date(Date.now() + trialDays * 24 * 60 * 60 * 1000);
 
   // Durée de l'abonnement selon le plan (1 mois, 2 mois, 1 an / 6 mois)
@@ -408,6 +412,17 @@ export const verifyEmail = asyncHandler(async (req, res) => {
 export const resendVerification = asyncHandler(async (req, res) => {
   const user = req.user;
   if (user.isVerified) throw ApiError.badRequest('Email is already verified.');
+
+  // Prevent duplicate OTP emails right after registration or double-clicks (30s cooldown)
+  if (user.verificationCode && user.verificationCodeExpires) {
+    const ttlMs = 15 * 60 * 1000;
+    const elapsedMs = ttlMs - (user.verificationCodeExpires.getTime() - Date.now());
+    if (elapsedMs >= 0 && elapsedMs < 30 * 1000) {
+      return sendSuccess(res, {
+        message: 'Un code de vérification vient déjà d’être envoyé à votre email.',
+      });
+    }
+  }
 
   const { code, hashed } = generateOtp();
   user.verificationCode = hashed;

@@ -48,7 +48,7 @@ export default function VerifyEmail() {
 
   return (
     <AuthShell title="Vérification de l'email">
-      <EmailVerification onVerified={handleVerified} />
+      <EmailVerification onVerified={handleVerified} autoSend={false} />
     </AuthShell>
   );
 }

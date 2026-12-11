@@ -131,6 +131,9 @@ export const getPublicPlans = async () => {
       if (!freeTrialEnabled) {
         return { ...p, trial: { enabled: false, days: 0 } };
       }
+      if (p.id !== '1mois' && p.trial?.enabled && Number(p.trial?.days) > 0) {
+        return { ...p, trial: { enabled: true, days: Number(p.trial.days) } };
+      }
       if (p.id === '1mois' || p.trial?.enabled) {
         return { ...p, trial: { enabled: true, days: freeTrialDays } };
       }

@@ -163,6 +163,11 @@ export const getPaymentConfig = asyncHandler(async (req, res) => {
       activeProvider,
       freeTrialEnabled: config.features?.freeTrialEnabled !== false,
       freeTrialDays: Math.max(1, Number(config.features?.freeTrialDays || 7)),
+      plans: (Array.isArray(activePlans) ? activePlans : []).map((p) => ({
+        id: p.id,
+        name: p.name,
+        trial: p.trial,
+      })),
       hasActivePlans: Array.isArray(activePlans) && activePlans.length > 0,
       ikeepay: {
         mode: 'h2h',

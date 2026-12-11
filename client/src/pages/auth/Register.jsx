@@ -55,13 +55,18 @@ export default function Register() {
           window.location.href = '/#pricing';
           return;
         }
-        if (d.freeTrialEnabled !== false && d.freeTrialDays) {
-          setTrialDaysInfo(d.freeTrialDays);
+        const plansList = Array.isArray(d.plans) ? d.plans : [];
+        const matchedPlan = plansList.find((p) => p?.id === selectedPlan);
+        const resolvedTrialDays = Number(matchedPlan?.trial?.days) > 0
+          ? Number(matchedPlan.trial.days)
+          : Number(d.freeTrialDays);
+        if (d.freeTrialEnabled !== false && resolvedTrialDays > 0) {
+          setTrialDaysInfo(resolvedTrialDays);
         }
         setCheckingGate(false);
       })
       .catch(() => setCheckingGate(false));
-  }, [orderId]);
+  }, [orderId, selectedPlan]);
 
   const [form, setForm] = useState({
     firstName: paramName ? paramName.split(' ')[0] : '',
@@ -136,7 +141,10 @@ export default function Register() {
         <div className="mb-5 rounded-xl border border-cyan-500/40 bg-cyan-500/10 p-3 text-xs text-cyan-200 flex items-center gap-2">
           <Sparkles className="h-4 w-4 text-cyan-400 shrink-0" />
           <span>
-            <strong>Essai Gratuit 7 Jours Détecté :</strong> Accès 100% complet et illimité. Votre code de validation OTP vous sera envoyé par email.
+            <strong>
+              Essai Gratuit {trialDaysInfo || 7} {(trialDaysInfo || 7) === 1 ? 'Jour' : 'Jours'} Détecté :
+            </strong>{' '}
+            Accès 100% complet et illimité. Votre code de validation OTP vous sera envoyé par email.
           </span>
         </div>
       )}
