@@ -1,6 +1,7 @@
 import { BaseMarketProvider } from './BaseMarketProvider.js';
 import {
   aggregateCandlesByTimeframe,
+  chainIntradayOpens,
   clampAnomalousWicks,
   cleanMarketCandles,
 } from './candleFilter.js';
@@ -285,8 +286,13 @@ export class LiveMarketProvider extends BaseMarketProvider {
     }
 
     const market = entry?.market || 'forex';
+    // Fix Yahoo `=X` unchained `open ≈ close` artifacts on intraday FX bars before cleaning & bucketing
+    const baseInput =
+      market === 'forex'
+        ? chainIntradayOpens(rawCandles, { market, timeframe: baseTimeframe })
+        : rawCandles;
     // Clean weekend/dead bars on the base timeframe first so weekend boundaries never leak into H2/H3/H4 buckets
-    const cleanedBase = sanitizeYahooCandles(rawCandles, {
+    const cleanedBase = sanitizeYahooCandles(baseInput, {
       market,
       timeframe: baseTimeframe,
     });
@@ -297,10 +303,15 @@ export class LiveMarketProvider extends BaseMarketProvider {
         })
       : cleanedBase;
 
-    if (aggregated.length > limit) {
-      return aggregated.slice(-limit);
+    const finalBars =
+      market === 'forex'
+        ? chainIntradayOpens(aggregated, { market, timeframe })
+        : aggregated;
+
+    if (finalBars.length > limit) {
+      return finalBars.slice(-limit);
     }
-    return aggregated;
+    return finalBars;
   }
 }
 

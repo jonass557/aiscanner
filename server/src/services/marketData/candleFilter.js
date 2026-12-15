@@ -70,7 +70,8 @@ export const isTraditionalWeekendBar = (utcMs, market, timeframe = 'H1') => {
   const hour = d.getUTCHours();
 
   if (day === 6) return true; // Saturday UTC (closed globally)
-  if (day === 0 && hour < 21) return true; // Sunday prior to 21:00 UTC open
+  const rolloverHour = Math.round(getNyRolloverOffsetSeconds(utcMs) / 3600);
+  if (day === 0 && hour < rolloverHour) return true; // Sunday prior to 17:00 NY open (22:00 UTC winter / 21:00 UTC summer)
 
   const isDaily = tf === 'D1' || tf === '1D' || tf === '1DAY';
   if (!isDaily && day === 5 && hour >= 22) {
@@ -78,6 +79,54 @@ export const isTraditionalWeekendBar = (utcMs, market, timeframe = 'H1') => {
   }
 
   return false;
+};
+
+/**
+ * Fix intraday open discontinuities on spot indicative feeds (e.g. Yahoo `=X` forex pairs)
+ * that emit `open[i] ≈ close[i]` instead of `close[i - 1]`, turning normal moves into
+ * disconnected horizontal dashes ("petites bougies") while preserving real weekend/session gaps.
+ */
+export const chainIntradayOpens = (
+  candles,
+  { market = 'forex', timeframe = 'H1', maxGapRatio = 0.0025 } = {}
+) => {
+  if (!Array.isArray(candles) || candles.length < 2) return candles || [];
+  const m = String(market || '').toLowerCase();
+  if (MARKET_24_7.has(m)) return candles;
+
+  const tf = String(timeframe || 'H1').trim().toUpperCase();
+  const periodSecMap = {
+    M1: 60, M2: 120, M3: 180, M5: 300, M15: 900, M30: 1800, M45: 2700,
+    H1: 3600, H2: 7200, H3: 10800, H4: 14400,
+  };
+  const periodMs = (periodSecMap[tf] || 0) * 1000;
+  if (!periodMs) return candles; // Never rewrite daily/weekly/monthly opens
+
+  const dp = decimalsForMarketPrice(candles[candles.length - 1]?.close);
+  const out = [];
+  for (let i = 0; i < candles.length; i += 1) {
+    const bar = { ...candles[i] };
+    const prev = out[out.length - 1];
+    if (prev) {
+      const curMs = typeof bar.time === 'number'
+        ? (bar.time < 1e11 ? bar.time * 1000 : bar.time)
+        : Date.parse(bar.time);
+      const prevMs = typeof prev.time === 'number'
+        ? (prev.time < 1e11 ? prev.time * 1000 : prev.time)
+        : Date.parse(prev.time);
+
+      const elapsed = Number.isFinite(curMs) && Number.isFinite(prevMs) ? curMs - prevMs : Infinity;
+      const gap = Math.abs(bar.open - prev.close);
+      // Only chain continuous intraday bars when the synthetic gap is spread/quantization scale
+      if (elapsed > 0 && elapsed <= periodMs * 4 && gap > 0 && gap <= prev.close * maxGapRatio) {
+        bar.open = Number(prev.close.toFixed(dp));
+        bar.high = Number(Math.max(bar.high, bar.open).toFixed(dp));
+        bar.low = Number(Math.max(0.00001, Math.min(bar.low, bar.open)).toFixed(dp));
+      }
+    }
+    out.push(bar);
+  }
+  return out;
 };
 
 /**
@@ -132,14 +181,17 @@ export const cleanMarketCandles = (rawCandles, { market = 'forex', timeframe = '
     const prev = cleaned[cleaned.length - 1];
     if (prev && bar.ms <= prev.ms) continue;
 
-    // Drop stagnant zero-volume dead ticks (holiday freezes or Sunday pre-open empty ticks)
+    // Drop stagnant zero-volume dead ticks (holiday freezes or empty ticks identical to previous close)
     if (prev && !bar.volume) {
       const range = bar.high - bar.low;
       const body = Math.abs(bar.close - bar.open);
       const closeDiff = Math.abs(bar.close - prev.close);
+      const eps = minPip * 0.25;
       const isFlatDeadTick =
-        (range <= minPip * 2 && closeDiff <= minPip * 2) ||
-        (body <= minPip && closeDiff <= minPip && Math.abs(bar.open - prev.close) <= minPip);
+        range <= minPip * 2 + eps &&
+        body <= minPip + eps &&
+        closeDiff <= minPip + eps &&
+        Math.abs(bar.open - prev.close) <= minPip + eps;
       if (isFlatDeadTick) continue;
     }
 

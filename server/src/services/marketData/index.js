@@ -30,12 +30,25 @@ const getRealProviders = (entry) => {
   if (entry.market === 'crypto') {
     if (binance.supports(entry) && binance.isConfigured()) providers.push(binance);
   }
-  // Prefer clean institutional Yahoo/exchange candles (exact NY-close sessions, zero rollover needles)
-  // and keep TwelveData as fallback.
+  // For Forex and Metals/Commodities, prefer TwelveData's true 5-decimal institutional quotes
+  // (with spike clamping + NY 4h alignment) to avoid Yahoo `=X` 1.15-pip quantization,
+  // falling back to LiveMarketProvider whenever unconfigured or unavailable.
+  if (
+    (entry.market === 'forex' || entry.market === 'commodities') &&
+    twelveData.supports(entry) &&
+    twelveData.isConfigured()
+  ) {
+    providers.push(twelveData);
+  }
   if (liveMarket.supports(entry)) {
     providers.push(liveMarket);
   }
-  if (twelveData.supports(entry) && twelveData.isConfigured()) {
+  if (
+    entry.market !== 'forex' &&
+    entry.market !== 'commodities' &&
+    twelveData.supports(entry) &&
+    twelveData.isConfigured()
+  ) {
     providers.push(twelveData);
   }
   return providers;

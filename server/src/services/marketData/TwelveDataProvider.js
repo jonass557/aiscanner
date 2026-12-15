@@ -1,5 +1,20 @@
 import { BaseMarketProvider } from './BaseMarketProvider.js';
-import { cleanMarketCandles } from './candleFilter.js';
+import {
+  aggregateCandlesByTimeframe,
+  clampAnomalousWicks,
+  cleanMarketCandles,
+} from './candleFilter.js';
+
+const seriesCache = new Map();
+const CACHE_TTL_MS = 60 * 1000;
+
+const parseTwelveDataUtc = (datetimeStr) => {
+  if (!datetimeStr) return null;
+  const s = String(datetimeStr).trim();
+  if (s.includes('T') || s.endsWith('Z')) return new Date(s).toISOString();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return new Date(`${s}T00:00:00Z`).toISOString();
+  return new Date(`${s.replace(' ', 'T')}Z`).toISOString();
+};
 
 /**
  * TwelveData provider — forex, indices, commodities (and crypto as a backup).
@@ -100,20 +115,63 @@ export class TwelveDataProvider extends BaseMarketProvider {
 
   async getCandles(entry, timeframe = 'H1', limit = 120) {
     const tfKey = String(timeframe || 'H1').trim();
-    const interval = INTERVAL_MAP[tfKey] || INTERVAL_MAP[tfKey.toUpperCase()] || '1h';
-    const data = await this._fetch(
-      `/time_series?symbol=${encodeURIComponent(this._map(entry))}&interval=${interval}&outputsize=${Math.min(5000, limit)}`
-    );
+    const upperTf = tfKey.toUpperCase();
+    const market = entry?.market || 'forex';
+    const subHourFactor =
+      upperTf === 'H2' || tfKey === '2h' ? 2 :
+      upperTf === 'H3' || tfKey === '3h' ? 3 :
+      upperTf === 'H4' || tfKey === '4h' ? 4 : 1;
+
+    // Aggregate 1h -> H2/H3/H4 with exact NY 17:00 rollover when within TwelveData's 5000 1h-bar cap
+    const useNyBucketFrom1h =
+      subHourFactor > 1 &&
+      limit * subHourFactor <= 5000 &&
+      market !== 'crypto' &&
+      market !== 'synthetic';
+
+    const interval = useNyBucketFrom1h
+      ? '1h'
+      : INTERVAL_MAP[tfKey] || INTERVAL_MAP[upperTf] || '1h';
+    const outputsize = Math.min(5000, useNyBucketFrom1h ? limit * subHourFactor : limit);
+    const tdSymbol = this._map(entry);
+    const cacheKey = `${tdSymbol}_${interval}_${outputsize}`;
+    const cached = seriesCache.get(cacheKey);
+
+    let data;
+    if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+      data = cached.data;
+    } else {
+      data = await this._fetch(
+        `/time_series?symbol=${encodeURIComponent(tdSymbol)}&interval=${interval}&outputsize=${outputsize}&timezone=UTC`
+      );
+      if (seriesCache.size > 100) {
+        const firstKey = seriesCache.keys().next().value;
+        seriesCache.delete(firstKey);
+      }
+      seriesCache.set(cacheKey, { data, timestamp: Date.now() });
+    }
+
     // values are newest → oldest; reverse to oldest → newest for consistency.
     const values = Array.isArray(data.values) ? [...data.values].reverse() : [];
     const mapped = values.map((v) => ({
-      time: new Date(v.datetime).toISOString(),
+      time: parseTwelveDataUtc(v.datetime),
       open: Number(v.open),
       high: Number(v.high),
       low: Number(v.low),
       close: Number(v.close),
       volume: v.volume ? Number(v.volume) : 0,
     }));
-    return cleanMarketCandles(mapped, { market: entry?.market || 'forex', timeframe });
+
+    if (useNyBucketFrom1h) {
+      const cleaned1h = cleanMarketCandles(mapped, { market, timeframe: 'H1' });
+      const aggregated = clampAnomalousWicks(
+        aggregateCandlesByTimeframe(cleaned1h, upperTf, market),
+        { market, timeframe: upperTf }
+      );
+      return aggregated.length > limit ? aggregated.slice(-limit) : aggregated;
+    }
+
+    const cleaned = cleanMarketCandles(mapped, { market, timeframe });
+    return cleaned.length > limit ? cleaned.slice(-limit) : cleaned;
   }
 }

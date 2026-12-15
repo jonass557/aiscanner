@@ -1,5 +1,6 @@
 import {
   aggregateCandlesByTimeframe,
+  chainIntradayOpens,
   clampAnomalousWicks,
   cleanMarketCandles,
   isTraditionalWeekendBar,
@@ -125,5 +126,29 @@ describe('marketData candleFilter', () => {
     expect(clamped[5].high).toBeLessThan(2.018);
     expect(clamped[7].low).toBe(1.99446);
     expect(clamped[8].open).toBe(1.99475);
+  });
+
+  it('chains broken Yahoo =X intraday opens without altering weekend gaps and filters winter Sunday 21:00Z pre-open', () => {
+    // EST winter NY rollover is 22:00 UTC -> Sunday 21:00 UTC is still pre-open
+    expect(isTraditionalWeekendBar(Date.parse('2026-12-13T21:00:00Z'), 'forex', 'H1')).toBe(true);
+    expect(isTraditionalWeekendBar(Date.parse('2026-12-13T22:00:00Z'), 'forex', 'H1')).toBe(false);
+
+    const chained = chainIntradayOpens(
+      [
+        { time: '2026-12-14T23:30:00.000Z', open: 1.07469, high: 1.07481, low: 1.07458, close: 1.07458, volume: 0 },
+        // Broken Yahoo =X dash where open === close instead of prev.close
+        { time: '2026-12-14T23:45:00.000Z', open: 1.07446, high: 1.07458, low: 1.07434, close: 1.07446, volume: 0 },
+        { time: '2026-12-15T00:00:00.000Z', open: 1.07423, high: 1.07434, low: 1.07411, close: 1.07423, volume: 0 },
+        // Weekend/large gap (> 4 periods) must NOT be rewritten
+        { time: '2026-12-18T00:00:00.000Z', open: 1.0765, high: 1.0770, low: 1.0760, close: 1.0768, volume: 0 },
+      ],
+      { market: 'forex', timeframe: 'M15' }
+    );
+
+    expect(chained[1].open).toBe(1.07458);
+    expect(chained[1].close).toBe(1.07446);
+    expect(chained[2].open).toBe(1.07446);
+    expect(chained[2].close).toBe(1.07423);
+    expect(chained[3].open).toBe(1.0765);
   });
 });
