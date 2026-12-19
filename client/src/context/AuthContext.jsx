@@ -16,6 +16,7 @@ export const AuthProvider = ({ children }) => {
   const [requireEmailVerification, setRequireEmailVerification] = useState(false);
   const [freeTrialEnabled, setFreeTrialEnabled] = useState(true);
   const [canScan, setCanScan] = useState(true);
+  const [capabilities, setCapabilities] = useState(null);
 
   const loadUser = useCallback(async () => {
     if (!tokenStore.getAccess()) {
@@ -28,6 +29,7 @@ export const AuthProvider = ({ children }) => {
       setRequireEmailVerification(Boolean(data.data.requireEmailVerification));
       setFreeTrialEnabled(data.data.freeTrialEnabled !== false);
       setCanScan(data.data.canScan !== false);
+      if (data.data.capabilities) setCapabilities(data.data.capabilities);
     } catch {
       tokenStore.clear();
     } finally {
@@ -46,6 +48,7 @@ export const AuthProvider = ({ children }) => {
     setRequireEmailVerification(Boolean(data.data.requireEmailVerification));
     setFreeTrialEnabled(data.data.freeTrialEnabled !== false);
     setCanScan(data.data.canScan !== false);
+    if (data.data.capabilities) setCapabilities(data.data.capabilities);
     return data.data.user;
   };
 
@@ -56,6 +59,7 @@ export const AuthProvider = ({ children }) => {
     setRequireEmailVerification(Boolean(data.data.requireEmailVerification));
     setFreeTrialEnabled(data.data.freeTrialEnabled !== false);
     setCanScan(data.data.canScan !== false);
+    if (data.data.capabilities) setCapabilities(data.data.capabilities);
     return {
       ...data.data.user,
       requireEmailVerification: Boolean(data.data.requireEmailVerification),
@@ -65,6 +69,7 @@ export const AuthProvider = ({ children }) => {
   const logout = () => {
     tokenStore.clear();
     setUser(null);
+    setCapabilities(null);
   };
 
   const refreshUser = loadUser;
@@ -78,6 +83,24 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
+  const derivedFullAccess = (() => {
+    if (!user) return false;
+    if (capabilities && typeof capabilities.hasFullAccess === 'boolean') {
+      return capabilities.hasFullAccess;
+    }
+    if (user.role === 'admin') return true;
+    if (user.partnership?.isActive && user.partnership?.status === 'active' && user.partnership?.lifetimeAccess) {
+      return true;
+    }
+    if (freeTrialEnabled && user.trial?.isActive && user.trial?.endsAt && new Date(user.trial.endsAt) > new Date()) {
+      return true;
+    }
+    if (user.subscription?.plan && user.subscription.plan !== 'free' && user.subscription.status === 'active') {
+      if (!user.subscription.endDate || new Date(user.subscription.endDate) > new Date()) return true;
+    }
+    return false;
+  })();
+
   const value = {
     user,
     setUser,
@@ -90,6 +113,10 @@ export const AuthProvider = ({ children }) => {
     requireEmailVerification,
     freeTrialEnabled,
     canScan,
+    capabilities,
+    setCapabilities,
+    hasFullAccess: derivedFullAccess,
+    isFreePlan: Boolean(user && !derivedFullAccess),
     isAuthenticated: Boolean(user),
     isAdmin: user?.role === 'admin',
   };

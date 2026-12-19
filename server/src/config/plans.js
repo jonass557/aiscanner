@@ -76,11 +76,20 @@ export const PLANS = {
   },
   free: {
     id: 'free',
-    name: 'Free',
+    name: 'Plan Gratuit',
     price: 0,
     currency: 'XOF',
-    scansPerMonth: -1,
-    features: ['Scans illimités', 'Analyses de base', 'Accès standard'],
+    scansPerMonth: 10,
+    trial: { enabled: false, days: 0 },
+    features: [
+      'Backtesting des stratégies',
+      'Replay historique des graphiques',
+      '1 stratégie enregistrée',
+      '10 sessions de backtesting par jour',
+      'Résultats statistiques standards',
+      'Accès aux paramètres de base',
+      '10 scans AI Scanner inclus',
+    ],
   },
   pro: {
     id: 'pro',

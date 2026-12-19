@@ -14,6 +14,26 @@ import logger from '../config/logger.js';
 
 export const DEFAULT_PLANS = [
   {
+    id: 'free',
+    name: 'Plan Gratuit',
+    price: 0,
+    currency: 'XOF',
+    scansPerMonth: 10,
+    features: [
+      'Backtesting des stratégies',
+      'Replay historique des graphiques',
+      '1 stratégie enregistrée',
+      '10 sessions de backtesting par jour',
+      'Résultats statistiques standards',
+      'Accès aux paramètres de base',
+      '10 scans AI Scanner inclus',
+    ],
+    isActive: true,
+    trial: { enabled: false, days: 0 },
+    promo: { enabled: false, price: 0, durationMonths: 1, description: '' },
+    order: 0,
+  },
+  {
     id: '1mois',
     name: 'Plan 1 Mois',
     price: 7000,
@@ -128,13 +148,21 @@ export const getPublicPlans = async () => {
 
   const applyTrialOverride = (plans) =>
     plans.map((p) => {
+      if (p.id === 'free' || Number(p.price) === 0) {
+        return {
+          ...p,
+          price: 0,
+          scansPerMonth: 10,
+          trial: { enabled: false, days: 0 },
+        };
+      }
       if (!freeTrialEnabled) {
         return { ...p, trial: { enabled: false, days: 0 } };
       }
       if (p.id !== '1mois' && p.trial?.enabled && Number(p.trial?.days) > 0) {
         return { ...p, trial: { enabled: true, days: Number(p.trial.days) } };
       }
-      if (p.id === '1mois' || p.trial?.enabled) {
+      if (p.id === '1mois' || p.trial?.enabled || Number(p.price) > 0) {
         return { ...p, trial: { enabled: true, days: freeTrialDays } };
       }
       return p;
@@ -144,7 +172,10 @@ export const getPublicPlans = async () => {
     const totalCount = await Plan.countDocuments();
     if (totalCount > 0) {
       const dbPlans = await Plan.find({ isActive: true }).sort({ order: 1, price: 1 }).lean();
-      return applyTrialOverride(dbPlans);
+      const hasFree = dbPlans.some((p) => p.id === 'free');
+      const freeDefault = DEFAULT_PLANS.find((p) => p.id === 'free');
+      const merged = !hasFree && freeDefault ? [freeDefault, ...dbPlans] : dbPlans;
+      return applyTrialOverride(merged);
     }
   } catch (err) {
     logger.warn(`getPublicPlans DB read failed: ${err.message}`);

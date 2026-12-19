@@ -11,6 +11,7 @@ router.get('/plans', userController.getPlans);
 router.patch('/profile', protect, userController.updateProfile);
 router.patch('/password', protect, userController.changePassword);
 router.post('/subscription', protect, userController.changeSubscription);
+router.post('/backtest-session', protect, userController.recordBacktestSession);
 router.get('/preferences', protect, userController.getPreferences);
 router.patch('/preferences', protect, userController.updatePreferences);
 

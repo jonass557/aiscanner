@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { protect } from '../middleware/auth.js';
+import { protect, requireFullAccess } from '../middleware/auth.js';
 import {
   getConfig,
   updateConfig,
@@ -20,7 +20,7 @@ import {
 const router = Router();
 
 // All managed trading actions require authentication
-router.use(protect);
+router.use(protect, requireFullAccess);
 
 // Configuration & Emergency Kill Switch
 router.get('/config', getConfig);

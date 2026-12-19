@@ -462,7 +462,9 @@ export default function Subscription() {
 
                   <p className="mt-2 text-xs font-semibold text-emerald-400 flex items-center gap-1.5">
                     <span className="h-1.5 w-1.5 rounded-full bg-emerald-400"></span>
-                    Scans et signaux IA 100% illimités (∞)
+                    {plan.id === 'free' || Number(plan.price) === 0
+                      ? '10 scans AI Scanner · Backtesting 10 sessions/jour · 1 stratégie'
+                      : 'Toutes les fonctionnalités & scans IA 100% illimités (∞)'}
                   </p>
 
                   <ul className="mt-6 flex-1 space-y-3">

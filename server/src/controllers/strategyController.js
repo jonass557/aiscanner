@@ -181,6 +181,19 @@ export const createStrategy = asyncHandler(async (req, res) => {
     : [];
 
   const isAdmin = req.user?.role === 'admin';
+  const hasFullAccess = isAdmin || (typeof req.user?.hasFullAccess === 'function' ? req.user.hasFullAccess() : false);
+
+  if (!hasFullAccess) {
+    const existingCount = await Strategy.countDocuments({
+      createdBy: req.user._id,
+      isSystem: { $ne: true },
+    });
+    if (existingCount >= 1) {
+      throw ApiError.forbidden(
+        'Le Plan Gratuit est limité à 1 stratégie enregistrée. Passez à un plan payant pour enregistrer un nombre illimité de stratégies.'
+      );
+    }
+  }
 
   const strategy = await Strategy.create({
     name: name.trim(),

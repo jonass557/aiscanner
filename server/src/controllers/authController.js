@@ -105,12 +105,14 @@ export const register = asyncHandler(async (req, res) => {
   }
 
   const isPaidSubscriber = Boolean(paidOrder && paidOrder.status === 'approved');
+  const isFreePlanRequest =
+    !isPaidSubscriber && String(requestedPlan || '').trim().toLowerCase() === 'free';
 
   const clientIp = (req.headers['x-forwarded-for'] || req.socket?.remoteAddress || req.ip || '').split(',')[0].trim();
   const deviceFingerprint = (rawFp || '').trim();
 
-  // --- Système Anti-Abus Free Trial (uniquement si l'utilisateur ne souscrit pas à un ordre payé) ---
-  if (!isPaidSubscriber) {
+  // --- Système Anti-Abus Free Trial (uniquement si l'utilisateur démarre un essai gratuit payant) ---
+  if (!isPaidSubscriber && !isFreePlanRequest) {
     // 1. Contrôle Anti-Abus Téléphone
     if (normalizedPhone && normalizedPhone.length >= 8) {
       const existingPhoneTrial = await User.findOne({
@@ -167,13 +169,20 @@ export const register = asyncHandler(async (req, res) => {
   }
 
   const globalFreeTrialEnabled = config.features?.freeTrialEnabled !== false;
-  const trialEnabled = Boolean(globalFreeTrialEnabled && (targetPlan?.trial?.enabled || targetPlan?.id === '1mois' || !targetPlan) && !isPaidSubscriber);
+  const trialEnabled = Boolean(
+    !isFreePlanRequest &&
+    globalFreeTrialEnabled &&
+    (targetPlan?.trial?.enabled || targetPlan?.id === '1mois' || !targetPlan) &&
+    !isPaidSubscriber
+  );
   const customPlanTrialDays =
     targetPlan?.id !== '1mois' && targetPlan?.trial?.enabled && Number(targetPlan?.trial?.days) > 0
       ? Number(targetPlan.trial.days)
       : 0;
-  const trialDays = Math.max(1, customPlanTrialDays || Number(config.features?.freeTrialDays || targetPlan?.trial?.days || 7));
-  const trialEndsAt = new Date(Date.now() + trialDays * 24 * 60 * 60 * 1000);
+  const trialDays = trialEnabled
+    ? Math.max(1, customPlanTrialDays || Number(config.features?.freeTrialDays || targetPlan?.trial?.days || 7))
+    : 0;
+  const trialEndsAt = trialEnabled ? new Date(Date.now() + trialDays * 24 * 60 * 60 * 1000) : null;
 
   // Durée de l'abonnement selon le plan (1 mois, 2 mois, 1 an / 6 mois)
   let subMonths = 1;
@@ -199,20 +208,24 @@ export const register = asyncHandler(async (req, res) => {
     registrationIp: clientIp,
     deviceFingerprint,
     subscription: {
-      plan: isPaidSubscriber ? (targetPlan ? targetPlan.id : '1mois') : (trialEnabled ? (targetPlan ? targetPlan.id : '1mois') : 'free'),
-      status: isPaidSubscriber || trialEnabled ? 'active' : 'expired',
+      plan: isPaidSubscriber
+        ? (targetPlan ? targetPlan.id : '1mois')
+        : trialEnabled
+        ? (targetPlan ? targetPlan.id : '1mois')
+        : 'free',
+      status: 'active',
       startDate: new Date(),
       endDate: isPaidSubscriber ? paidSubEndsAt : (trialEnabled ? trialEndsAt : null),
-      scansPerMonth: -1, // scans illimités pour tous les plans
+      scansPerMonth: isPaidSubscriber || trialEnabled ? -1 : 10,
       scansUsed: 0,
     },
     trial: {
-      startedAt: new Date(),
+      startedAt: trialEnabled ? new Date() : null,
       endsAt: isPaidSubscriber ? null : trialEndsAt,
       days: trialDays,
-      appliedFor: targetPlan ? targetPlan.id : '1mois',
+      appliedFor: trialEnabled ? (targetPlan ? targetPlan.id : '1mois') : null,
       isActive: trialEnabled,
-      isUsed: true,
+      isUsed: trialEnabled,
     },
   });
 
@@ -305,6 +318,7 @@ export const register = asyncHandler(async (req, res) => {
       requireEmailVerification: true,
       freeTrialEnabled: globalFreeTrialEnabled,
       canScan: user.canScan(),
+      capabilities: user.getPlanCapabilities(),
     },
   });
 });
@@ -348,6 +362,7 @@ export const login = asyncHandler(async (req, res) => {
       requireEmailVerification: config.features.requireEmailVerification,
       freeTrialEnabled: config.features?.freeTrialEnabled !== false,
       canScan: user.canScan(),
+      capabilities: user.getPlanCapabilities(),
     },
   });
 });
@@ -625,6 +640,7 @@ export const getMe = asyncHandler(async (req, res) => {
       requireEmailVerification: config.features.requireEmailVerification,
       freeTrialEnabled: config.features?.freeTrialEnabled !== false,
       canScan: user.canScan(),
+      capabilities: user.getPlanCapabilities(),
     },
   });
 });

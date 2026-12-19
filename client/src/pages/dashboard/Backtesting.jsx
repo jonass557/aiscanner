@@ -60,14 +60,19 @@ import {
   Calendar,
   Type,
   ArrowLeft,
+  Share2,
+  Bookmark,
 } from 'lucide-react';
 import Button from '../../components/ui/Button.jsx';
 import Badge from '../../components/ui/Badge.jsx';
 import Spinner from '../../components/ui/Spinner.jsx';
-import { marketApi } from '../../services/endpoints.js';
+import { marketApi, strategyApi, userApi } from '../../services/endpoints.js';
 import { formatPrice } from '../../utils/format.js';
 import { sanitizeCandles, generateRealisticCandles, getDecimals } from '../../utils/candleSanitizer.js';
 import { useLanguage } from '../../context/LanguageContext.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
+import UpgradeGate from '../../components/common/UpgradeGate.jsx';
+import { shareFeatureLink } from '../../utils/featureCatalog.js';
 import TradingViewNavbar from '../../components/chart/TradingViewNavbar.jsx';
 import TradingViewLeftSidebar from '../../components/chart/TradingViewLeftSidebar.jsx';
 import TradingViewStatusOverlay from '../../components/chart/TradingViewStatusOverlay.jsx';
@@ -388,9 +393,132 @@ const calculateTradePnl = (pos, currentPrice) => {
 export default function Backtesting() {
   const navigate = useNavigate();
   const { t, lang } = useLanguage();
+  const { user, isFreePlan, capabilities, setCapabilities } = useAuth();
   const isEn = lang === 'en';
 
-  // Active drawer overlay: null | 'order' | 'positions' | 'history' | 'indicators' | 'tools' | 'settings' | 'speed'
+  // Free Plan daily session (10/day) & saved strategy (max 1) enforcement
+  const sessionCountedRef = useRef(false);
+  const [upgradeModal, setUpgradeModal] = useState(null); // { title, reason } | null
+  const [savedStrategies, setSavedStrategies] = useState([]);
+  const [strategyForm, setStrategyForm] = useState({ name: '', rules: '' });
+  const [savingStrategy, setSavingStrategy] = useState(false);
+
+  const sessionsToday = capabilities?.backtestSessionsToday ?? 0;
+  const maxSessionsPerDay = capabilities?.maxBacktestSessionsPerDay ?? 10;
+  const personalStrategies = useMemo(
+    () => savedStrategies.filter((s) => !s.isSystem && s.isOwner),
+    [savedStrategies]
+  );
+
+  useEffect(() => {
+    strategyApi
+      .list()
+      .then(({ data }) => {
+        if (Array.isArray(data?.data?.strategies)) {
+          setSavedStrategies(data.data.strategies);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const ensureBacktestSessionAllowed = useCallback(async () => {
+    if (!isFreePlan || sessionCountedRef.current) return true;
+    try {
+      const { data } = await userApi.recordBacktestSession();
+      if (data?.data?.capabilities) {
+        setCapabilities(data.data.capabilities);
+      }
+      sessionCountedRef.current = true;
+      return true;
+    } catch (err) {
+      const msg =
+        err?.response?.data?.message ||
+        'Limite quotidienne atteinte : 10 sessions de backtesting par jour sur le Plan Gratuit. Passez à un plan supérieur pour continuer sans limite.';
+      setIsPlaying(false);
+      setUpgradeModal({
+        title: 'Limite de 10 sessions / jour atteinte',
+        reason: msg,
+      });
+      return false;
+    }
+  }, [isFreePlan, setCapabilities]);
+
+  const handleTogglePlay = async () => {
+    if (isPlaying) {
+      setIsPlaying(false);
+      return;
+    }
+    const ok = await ensureBacktestSessionAllowed();
+    if (!ok) return;
+    setIsPlaying(true);
+  };
+
+  const handleSaveBacktestStrategy = async (e) => {
+    e.preventDefault();
+    if (!strategyForm.name.trim()) {
+      toast.error('Saisissez un nom de stratégie.');
+      return;
+    }
+    if (isFreePlan && personalStrategies.length >= 1) {
+      setUpgradeModal({
+        title: 'Limite de 1 stratégie enregistrée atteinte',
+        reason:
+          'Le Plan Gratuit permet d’enregistrer 1 stratégie personnelle. Passez à un plan payant (essai gratuit disponible) pour enregistrer un nombre illimité de stratégies.',
+      });
+      return;
+    }
+    setSavingStrategy(true);
+    try {
+      const { data } = await strategyApi.create({
+        name: strategyForm.name.trim(),
+        rules: strategyForm.rules,
+        timeframes: [timeframe],
+        market: selectedPair?.symbol || '',
+      });
+      if (data?.data?.strategy) {
+        setSavedStrategies((prev) => [data.data.strategy, ...prev]);
+      }
+      setStrategyForm({ name: '', rules: '' });
+      toast.success('Stratégie enregistrée avec succès.');
+    } catch (err) {
+      const status = err?.response?.status;
+      const msg = err?.response?.data?.message || 'Impossible d’enregistrer la stratégie.';
+      if (status === 403) {
+        setUpgradeModal({ title: 'Limite de 1 stratégie enregistrée atteinte', reason: msg });
+      } else {
+        toast.error(msg);
+      }
+    } finally {
+      setSavingStrategy(false);
+    }
+  };
+
+  const handleDeleteBacktestStrategy = async (id) => {
+    try {
+      await strategyApi.remove(id);
+      setSavedStrategies((prev) => prev.filter((s) => s._id !== id));
+      toast.success('Stratégie supprimée.');
+    } catch {
+      toast.error('Impossible de supprimer cette stratégie.');
+    }
+  };
+
+  const handleShareBacktesting = async () => {
+    try {
+      const res = await shareFeatureLink({
+        slug: 'backtesting',
+        title: 'Backtesting & Replay Historique',
+        referralCode: user?.referralCode || '',
+      });
+      if (res.method === 'clipboard') {
+        toast.success('Lien du Backtesting copié ! Partagez-le avec vos amis.');
+      }
+    } catch {
+      toast.error('Impossible de copier le lien.');
+    }
+  };
+
+  // Active drawer overlay: null | 'order' | 'positions' | 'history' | 'indicators' | 'tools' | 'settings' | 'speed' | 'strategies'
   const [activeDrawer, setActiveDrawer] = useState(null);
 
   // Pair & Category dropdown state (persisted across sessions & reloads)
@@ -417,6 +545,7 @@ export default function Backtesting() {
   useEffect(() => {
     if (selectedPair?.symbol) {
       localStorage.setItem('backtest_pair', selectedPair.symbol);
+      sessionCountedRef.current = false;
     }
   }, [selectedPair]);
 
@@ -1714,6 +1843,7 @@ export default function Backtesting() {
   // Reset full chart history (cancel cut and reload clean live chart at real time)
   const handleResetReplay = () => {
     setIsPlaying(false);
+    sessionCountedRef.current = false;
     setCutMode(false);
     setCutIndex(0);
     if (allCandlesRef.current.length > 0) {
@@ -1729,6 +1859,7 @@ export default function Backtesting() {
   // Jump back to cut point (never reset to empty index 0)
   const handleRestartReplay = () => {
     setIsPlaying(false);
+    sessionCountedRef.current = false;
     if (cutIndex > 0 && cutIndex <= allCandlesRef.current.length) {
       replayIndexRef.current = cutIndex;
       setReplayIndex(cutIndex);
@@ -2793,6 +2924,45 @@ export default function Backtesting() {
               </span>
             </button>
             <button
+              onClick={() => setActiveDrawer(activeDrawer === 'strategies' ? null : 'strategies')}
+              className={`flex items-center gap-1 rounded-lg border px-1.5 sm:px-2 py-1 text-[10px] sm:text-[11px] font-bold transition shrink-0 ${
+                activeDrawer === 'strategies'
+                  ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                  : 'border-gray-700 bg-gray-800/80 text-gray-200 hover:border-emerald-500/60'
+              }`}
+              title={isEn ? 'Saved Strategies' : 'Mes stratégies enregistrées'}
+            >
+              <Bookmark className="h-3 w-3 text-emerald-400 shrink-0" />
+              <span className="hidden md:inline">
+                {isFreePlan ? `Stratégie (${personalStrategies.length}/1)` : 'Stratégies'}
+              </span>
+            </button>
+            {isFreePlan && (
+              <button
+                onClick={() =>
+                  setUpgradeModal({
+                    title: `Plan Gratuit : ${sessionsToday}/${maxSessionsPerDay} sessions aujourd’hui`,
+                    reason:
+                      'Votre Plan Gratuit inclut 10 sessions de backtesting par jour et 1 stratégie enregistrée. Passez à un plan payant pour un accès 100% illimité.',
+                  })
+                }
+                className="flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-1.5 sm:px-2 py-1 text-[10px] font-bold text-amber-300 hover:bg-amber-500/20 transition shrink-0"
+                title="Sessions de backtesting utilisées aujourd'hui (Plan Gratuit)"
+              >
+                <span className="font-mono whitespace-nowrap">
+                  {sessionsToday}/{maxSessionsPerDay}
+                </span>
+              </button>
+            )}
+            <button
+              onClick={handleShareBacktesting}
+              className="flex items-center gap-1 rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-1.5 sm:px-2 py-1 text-[11px] font-bold text-cyan-300 hover:bg-cyan-500/20 transition shrink-0"
+              title={isEn ? 'Share Backtesting' : 'Partager le Backtesting'}
+            >
+              <Share2 className="h-3 w-3" />
+              <span className="hidden xl:inline">{isEn ? 'Share' : 'Partager'}</span>
+            </button>
+            <button
               onClick={() => navigate('/dashboard')}
               className="flex items-center gap-1 rounded-lg border border-indigo-500/30 bg-indigo-500/15 px-1.5 sm:px-2 py-1 text-[11px] font-bold text-indigo-300 hover:bg-indigo-500/25 transition shrink-0"
               title={isEn ? 'Back to Dashboard' : 'Retour au Dashboard'}
@@ -3040,7 +3210,7 @@ export default function Backtesting() {
               <SkipBack className="h-3.5 w-3.5" />
             </button>
             <button
-              onClick={() => setIsPlaying(!isPlaying)}
+              onClick={handleTogglePlay}
               className={`p-1.5 rounded-lg transition ${
                 isPlaying ? 'bg-rose-600 text-white' : 'bg-emerald-600 text-white'
               }`}
@@ -3827,11 +3997,11 @@ export default function Backtesting() {
 
         {/* SPEED SELECTOR POPOVER */}
         {activeDrawer === 'speed' && (
-          <aside className="absolute bottom-16 left-16 w-44 border border-gray-800 bg-[#0d1322] rounded-xl shadow-2xl z-30 p-2 space-y-1 animate-fadeIn">
+          <aside className="absolute bottom-16 left-16 w-52 border border-gray-800 bg-[#0d1322] rounded-xl shadow-2xl z-30 p-2 space-y-1 animate-fadeIn">
             <span className="text-[10px] uppercase font-bold text-gray-400 block px-2 py-1">
               Vitesse de Replay
             </span>
-            {[0.2, 0.5, 1, 2, 3, 5].map((s) => (
+            {[0.2, 0.5, 1, 2, 3, 5, 8].map((s) => (
               <button
                 key={s}
                 onClick={() => {
@@ -3842,10 +4012,108 @@ export default function Backtesting() {
                   playbackSpeed === s ? 'bg-brand-500 text-white' : 'text-gray-300 hover:bg-gray-800'
                 }`}
               >
-                {s}x {s === 1 ? '(Normal 1s)' : s < 1 ? `(Lent ${1 / s}s)` : `(Rapide ${s} bougies/s)`}
+                {s}x{' '}
+                {s === 1
+                  ? '(Normal 1s)'
+                  : s < 1
+                  ? `(Lent ${1 / s}s)`
+                  : s === 8
+                  ? '(Ultra Rapide 8 bougies/s)'
+                  : `(Rapide ${s} bougies/s)`}
               </button>
             ))}
           </aside>
+        )}
+
+        {/* SAVED STRATEGIES DRAWER (Free Plan: max 1 saved strategy; Paid: unlimited) */}
+        {activeDrawer === 'strategies' && (
+          <aside className="absolute top-12 right-2 sm:right-4 w-[calc(100vw-1rem)] sm:w-96 border border-gray-800 bg-[#0d1322] rounded-2xl shadow-2xl z-30 p-4 space-y-4 animate-fadeIn max-h-[82vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-gray-800 pb-2.5">
+              <div className="flex items-center gap-2">
+                <Bookmark className="h-4 w-4 text-emerald-400" />
+                <span className="font-bold text-xs text-white uppercase tracking-wider">
+                  Stratégies Enregistrées
+                </span>
+                {isFreePlan && (
+                  <span className="rounded-full bg-amber-500/15 border border-amber-500/40 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+                    {personalStrategies.length}/1 max
+                  </span>
+                )}
+              </div>
+              <button
+                onClick={() => setActiveDrawer(null)}
+                className="text-gray-400 hover:text-white p-1 rounded-lg hover:bg-gray-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveBacktestStrategy} className="space-y-2.5">
+              <input
+                type="text"
+                placeholder="Nom de la stratégie (ex: SMC London OB)"
+                value={strategyForm.name}
+                onChange={(e) => setStrategyForm((p) => ({ ...p, name: e.target.value }))}
+                className="w-full rounded-xl border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white focus:border-emerald-500 focus:outline-none"
+              />
+              <textarea
+                rows={3}
+                placeholder="Règles d’entrée, invalidation, gestion du risque..."
+                value={strategyForm.rules}
+                onChange={(e) => setStrategyForm((p) => ({ ...p, rules: e.target.value }))}
+                className="w-full rounded-xl border border-gray-700 bg-gray-900 px-3 py-2 text-xs text-white focus:border-emerald-500 focus:outline-none"
+              />
+              <Button type="submit" loading={savingStrategy} className="w-full py-2 text-xs font-bold">
+                Enregistrer cette stratégie
+              </Button>
+            </form>
+
+            <div className="space-y-2 pt-2 border-t border-gray-800">
+              <span className="text-[10px] uppercase font-bold text-gray-400 block">
+                Mes stratégies ({personalStrategies.length})
+              </span>
+              {personalStrategies.length === 0 ? (
+                <p className="text-xs text-gray-500">Aucune stratégie personnelle enregistrée.</p>
+              ) : (
+                personalStrategies.map((strat) => (
+                  <div
+                    key={strat._id}
+                    className="rounded-xl border border-gray-800 bg-gray-900/80 p-3 flex items-start justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-white truncate">{strat.name}</p>
+                      {Array.isArray(strat.rules) && strat.rules.length > 0 && (
+                        <p className="mt-1 text-[11px] text-gray-400 line-clamp-2">{strat.rules.join(' · ')}</p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteBacktestStrategy(strat._id)}
+                      className="rounded-lg p-1.5 text-rose-400 hover:bg-rose-500/15 transition shrink-0"
+                      title="Supprimer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </aside>
+        )}
+
+        {/* UPGRADE MODAL WHEN FREE PLAN QUOTA IS REACHED */}
+        {upgradeModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+            <div className="w-full max-w-xl">
+              <UpgradeGate
+                compact
+                featurePath="/dashboard/backtesting"
+                title={upgradeModal.title}
+                reason={upgradeModal.reason}
+                onClose={() => setUpgradeModal(null)}
+              />
+            </div>
+          </div>
         )}
 
         {/* SETTINGS THEME & COLOR CUSTOMIZATION DRAWER (Full Mobile & PC Parity) */}

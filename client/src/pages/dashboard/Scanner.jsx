@@ -4,6 +4,7 @@ import { UploadCloud, Image as ImageIcon, X, ScanLine, Clipboard } from 'lucide-
 import Button from '../../components/ui/Button.jsx';
 import AnalysisResult from '../../components/analysis/AnalysisResult.jsx';
 import EmailVerification from '../../components/auth/EmailVerification.jsx';
+import UpgradeGate from '../../components/common/UpgradeGate.jsx';
 import { scanApi, analysisApi, marketApi, strategyApi, downloadBlob } from '../../services/endpoints.js';
 import { getErrorMessage } from '../../services/api.js';
 import { useAuth } from '../../context/AuthContext.jsx';
@@ -78,8 +79,12 @@ const compressImageIfNeeded = (file) =>
 
 /** The AI Scanner: upload (drag/drop/paste/select), preview, scan, show result. */
 export default function Scanner() {
-  const { user, refreshUser, requireEmailVerification } = useAuth();
+  const { user, refreshUser, requireEmailVerification, isFreePlan, capabilities } = useAuth();
   const needsVerification = requireEmailVerification && !user?.isVerified;
+  const freeScansUsed = capabilities?.scansUsed ?? Number(user?.subscription?.scansUsed || 0);
+  const freeScansMax = capabilities?.maxScans ?? 10;
+  const freeScansRemaining = isFreePlan ? Math.max(0, freeScansMax - freeScansUsed) : Infinity;
+  const freeScanLimitReached = Boolean(isFreePlan && freeScansRemaining <= 0);
   const [file, setFile] = useState(null);
   const [preview, setPreview] = useState(null);
   const [dragging, setDragging] = useState(false);
@@ -270,14 +275,33 @@ export default function Scanner() {
 
   return (
     <div className="mx-auto max-w-5xl space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold">AI Scanner</h1>
-        <p className="mt-1 text-sm text-gray-500">
-          Upload a chart screenshot and get a complete institutional-grade analysis.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold">AI Scanner</h1>
+          <p className="mt-1 text-sm text-gray-500">
+            Upload a chart screenshot and get a complete institutional-grade analysis.
+          </p>
+        </div>
+        {isFreePlan && (
+          <div className="inline-flex items-center gap-2 rounded-xl border border-cyan-500/35 bg-cyan-500/10 px-3.5 py-2 text-xs font-bold text-cyan-300">
+            <span>Plan Gratuit :</span>
+            <span className="font-mono text-white">
+              {Math.min(freeScansUsed, freeScansMax)} / {freeScansMax} scans utilisés
+            </span>
+            <span className="text-emerald-300">({freeScansRemaining} restants)</span>
+          </div>
+        )}
       </div>
 
-      {needsVerification && (
+      {freeScanLimitReached && !result && (
+        <UpgradeGate
+          featurePath="/dashboard/scanner"
+          title="Limite de 10 scans gratuits atteinte"
+          reason="Vous avez utilisé vos 10 scans AI Scanner inclus dans le Plan Gratuit. Passez à un plan payant (essai gratuit disponible) pour continuer à scanner sans aucune limite."
+        />
+      )}
+
+      {!freeScanLimitReached && needsVerification && (
         <EmailVerification
           onVerified={refreshUser}
           description={
@@ -289,7 +313,7 @@ export default function Scanner() {
         />
       )}
 
-      {!needsVerification && !result && (
+      {!freeScanLimitReached && !needsVerification && !result && (
         <div className="card p-6">
           {!preview ? (
             <div

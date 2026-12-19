@@ -4,13 +4,16 @@ import {
   LayoutDashboard, ScanLine, History, CreditCard, User, Settings,
   Menu, X, LogOut, ShieldCheck, Layers, Radar, GraduationCap,
   CalendarClock, Mic, ClipboardCheck, Bot, BookOpen, Zap, Globe, Eye, Calculator, Cpu,
-  ArrowLeft, Share2, Crown, Clock,
+  ArrowLeft, Share2, Crown, Clock, Lock,
 } from 'lucide-react';
+import toast from 'react-hot-toast';
 import { useAuth } from '../context/AuthContext.jsx';
 import { useLanguage } from '../context/LanguageContext.jsx';
 import { useTheme } from '../context/ThemeContext.jsx';
 import Badge from '../components/ui/Badge.jsx';
 import VoiceAssistantButton from '../components/voice/VoiceAssistantButton.jsx';
+import UpgradeGate from '../components/common/UpgradeGate.jsx';
+import { getFeatureByPath, isPathAllowedOnFreePlan, shareFeatureLink } from '../utils/featureCatalog.js';
 
 const NAV_ITEMS = [
   { to: '/dashboard', key: 'overview', icon: LayoutDashboard, end: true },
@@ -35,7 +38,7 @@ const NAV_ITEMS = [
 ];
 
 /** Isolated 1-second countdown widget so DashboardLayout & Sidebar never re-render every second. */
-function SubscriptionCountdown({ user, isLifetime, canScan, lang, variant = 'pill' }) {
+function SubscriptionCountdown({ user, isLifetime, isFreePlan, canScan, lang, variant = 'pill' }) {
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -52,6 +55,9 @@ function SubscriptionCountdown({ user, isLifetime, canScan, lang, variant = 'pil
   if (isLifetime) {
     countdownText = lang === 'fr' ? 'Accès à Vie ∞' : 'Lifetime ∞';
     mobileCountdownText = lang === 'fr' ? 'À vie ∞' : 'Lifetime ∞';
+  } else if (isFreePlan) {
+    countdownText = lang === 'fr' ? 'Plan Gratuit' : 'Free Plan';
+    mobileCountdownText = lang === 'fr' ? 'Gratuit' : 'Free';
   } else if (!targetEndDate || diffMs <= 0 || !canScan) {
     isExpiredCountdown = true;
     countdownText = lang === 'fr' ? 'Expiré' : 'Expired';
@@ -107,7 +113,7 @@ function SubscriptionCountdown({ user, isLifetime, canScan, lang, variant = 'pil
 
 /** Authenticated dashboard shell: responsive sidebar + top bar + outlet. */
 export default function DashboardLayout() {
-  const { user, logout, isAdmin, freeTrialEnabled, canScan } = useAuth();
+  const { user, logout, isAdmin, canScan, isFreePlan, hasFullAccess, capabilities } = useAuth();
   const { t, lang, toggleLanguage } = useLanguage();
   const { branding } = useTheme();
   const navigate = useNavigate();
@@ -119,28 +125,37 @@ export default function DashboardLayout() {
     (user?.partnership?.isActive && user?.partnership?.status === 'active' && user?.partnership?.lifetimeAccess) ||
     user?.subscription?.plan === 'partner_lifetime';
 
-  const isSubscriptionAllowedRoute =
-    location.pathname.startsWith('/dashboard/subscription') ||
-    location.pathname.startsWith('/dashboard/profile');
-  const requiresSubscription = Boolean(user && !isLifetime && !canScan);
+  const currentFeature = getFeatureByPath(location.pathname);
+  const blockedForFreePlan = Boolean(isFreePlan && !isPathAllowedOnFreePlan(location.pathname));
 
-  useEffect(() => {
-    if (requiresSubscription && !isSubscriptionAllowedRoute) {
-      navigate('/dashboard/subscription', { replace: true });
+  const handleShareCurrentFeature = async () => {
+    if (!currentFeature) return;
+    try {
+      const res = await shareFeatureLink({
+        slug: currentFeature.slug,
+        title: currentFeature.title,
+        referralCode: user?.referralCode || '',
+      });
+      if (res.method === 'clipboard') {
+        toast.success(
+          lang === 'fr'
+            ? `Lien « ${currentFeature.title} » copié !`
+            : `"${currentFeature.titleEn}" share link copied!`
+        );
+      }
+    } catch {
+      toast.error(lang === 'fr' ? 'Impossible de partager ce lien.' : 'Could not share this link.');
     }
-  }, [requiresSubscription, isSubscriptionAllowedRoute, navigate]);
+  };
 
   const handleLogout = () => {
     logout();
     navigate('/');
   };
 
-  const remaining =
-    user?.subscription?.plan === 'premium' ||
-    user?.subscription?.scansPerMonth === -1 ||
-    (user?.partnership?.isActive && user?.partnership?.lifetimeAccess)
-      ? '∞'
-      : Math.max(0, (user?.subscription?.scansPerMonth || 0) - (user?.subscription?.scansUsed || 0));
+  const remaining = hasFullAccess || isLifetime
+    ? '∞'
+    : `${capabilities?.scansRemaining ?? Math.max(0, 10 - (user?.subscription?.scansUsed || 0))}/10`;
 
   const renderSidebar = () => (
     <div className="flex h-full flex-col overflow-hidden bg-[#0B1124] text-slate-200">
@@ -178,11 +193,15 @@ export default function DashboardLayout() {
           >
             <item.icon className="h-4 w-4 shrink-0" />
             <span className="truncate">{t(item.key)}</span>
-            {item.key === 'aiAssistant' && (
+            {isFreePlan && !isPathAllowedOnFreePlan(item.to) ? (
+              <span className="ml-auto inline-flex items-center gap-0.5 rounded-md bg-amber-500/15 border border-amber-500/35 px-1.5 py-0.5 text-[9px] font-black uppercase text-amber-300">
+                <Lock className="h-2.5 w-2.5" /> PRO
+              </span>
+            ) : item.key === 'aiAssistant' ? (
               <span className="ml-auto rounded-md bg-emerald-500/20 border border-emerald-500/40 px-1.5 py-0.5 text-[9px] font-black uppercase text-emerald-400">
                 NEW
               </span>
-            )}
+            ) : null}
           </NavLink>
         ))}
         <NavLink
@@ -275,7 +294,7 @@ export default function DashboardLayout() {
               </p>
             </div>
           </div>
-          <SubscriptionCountdown user={user} isLifetime={isLifetime} canScan={canScan} lang={lang} variant="sidebar" />
+          <SubscriptionCountdown user={user} isLifetime={isLifetime} isFreePlan={isFreePlan} canScan={canScan} lang={lang} variant="sidebar" />
         </div>
 
         <button
@@ -374,8 +393,20 @@ export default function DashboardLayout() {
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            {currentFeature && (
+              <button
+                type="button"
+                onClick={handleShareCurrentFeature}
+                className="flex items-center gap-1 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-2 py-1 sm:px-2.5 text-[10px] sm:text-xs font-bold text-cyan-300 hover:bg-cyan-500/20 transition whitespace-nowrap shrink-0"
+                title={lang === 'fr' ? 'Partager cette fonctionnalité' : 'Share this feature'}
+              >
+                <Share2 className="h-3 w-3 sm:h-3.5 sm:w-3.5 shrink-0" />
+                <span className="hidden sm:inline">{lang === 'fr' ? 'Partager' : 'Share'}</span>
+              </button>
+            )}
+
             {/* Live Subscription Countdown Pill */}
-            <SubscriptionCountdown user={user} isLifetime={isLifetime} canScan={canScan} lang={lang} variant="pill" />
+            <SubscriptionCountdown user={user} isLifetime={isLifetime} isFreePlan={isFreePlan} canScan={canScan} lang={lang} variant="pill" />
 
             {/* Language Switcher Button */}
             <button
@@ -400,22 +431,15 @@ export default function DashboardLayout() {
         )}
 
         <main className={`flex-1 w-full max-w-full ${isBacktesting ? 'p-0 overflow-hidden' : 'p-3 sm:p-5 lg:p-6'}`}>
-          {requiresSubscription && (
-            <div className="mb-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm font-semibold text-rose-600 dark:text-rose-300">
-              {!freeTrialEnabled
-                ? (lang === 'fr'
-                    ? 'L’essai gratuit est actuellement désactivé. Veuillez souscrire à un abonnement pour accéder aux fonctionnalités de la plateforme.'
-                    : 'Free trial is currently disabled. Please subscribe to a plan to access the platform features.')
-                : (lang === 'fr'
-                    ? 'Votre abonnement ou période d’essai est expiré. Veuillez renouveler votre abonnement pour continuer.'
-                    : 'Your subscription or free trial has expired. Please renew your subscription to continue.')}
-            </div>
+          {blockedForFreePlan ? (
+            <UpgradeGate featurePath={location.pathname} />
+          ) : (
+            <Outlet />
           )}
-          <Outlet />
         </main>
       </div>
 
-      <VoiceAssistantButton />
+      {hasFullAccess && <VoiceAssistantButton />}
     </div>
   );
 }

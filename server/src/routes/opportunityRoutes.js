@@ -1,10 +1,10 @@
 import { Router } from 'express';
 import * as opportunityController from '../controllers/opportunityController.js';
-import { protect, authorize } from '../middleware/auth.js';
+import { protect, authorize, requireFullAccess } from '../middleware/auth.js';
 
 const router = Router();
 
-router.use(protect);
+router.use(protect, requireFullAccess);
 
 router.get('/', opportunityController.listOpportunities);
 router.get('/meta', opportunityController.getMeta);

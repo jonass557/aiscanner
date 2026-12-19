@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { protect } from '../middleware/auth.js';
+import { protect, requireFullAccess } from '../middleware/auth.js';
 import {
   getConfig,
   updateConfig,
@@ -16,7 +16,7 @@ import {
 const router = Router();
 
 // All delegate routes require user authentication
-router.use(protect);
+router.use(protect, requireFullAccess);
 
 router.get('/config', getConfig);
 router.put('/config', updateConfig);

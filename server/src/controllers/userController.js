@@ -69,17 +69,29 @@ export const changeSubscription = asyncHandler(async (req, res) => {
 
   user.subscription.plan = plan;
   user.subscription.status = 'active';
-  user.subscription.scansPerMonth = planDef.scansPerMonth;
+  user.subscription.scansPerMonth = plan === 'free' ? 10 : planDef.scansPerMonth;
   user.subscription.startDate = new Date();
-  const end = new Date();
-  // Trial → end at trial length; otherwise a month.
-  if (trialAvailable) {
-    end.setDate(end.getDate() + (planDef.trial.days || 7));
-    user.trial = { startedAt: new Date(), appliedFor: plan };
+  if (plan === 'free') {
+    user.subscription.endDate = null;
   } else {
-    end.setMonth(end.getMonth() + 1);
+    const end = new Date();
+    // Trial → end at trial length; otherwise a month.
+    if (trialAvailable) {
+      const days = Math.max(1, Number(planDef.trial?.days || config.features?.freeTrialDays || 7));
+      end.setDate(end.getDate() + days);
+      user.trial = {
+        startedAt: new Date(),
+        endsAt: end,
+        days,
+        appliedFor: plan,
+        isActive: true,
+        isUsed: true,
+      };
+    } else {
+      end.setMonth(end.getMonth() + 1);
+    }
+    user.subscription.endDate = end;
   }
-  user.subscription.endDate = end;
   await user.save();
 
   await logAuth('change_subscription', {
@@ -90,8 +102,25 @@ export const changeSubscription = asyncHandler(async (req, res) => {
   return sendSuccess(res, {
     message: trialAvailable
       ? `Essai gratuit de ${planDef.trial.days} jours activé pour ${planDef.name}.`
-      : `Subscription changed to ${planDef.name}.`,
-    data: { user },
+      : `Abonnement changé vers ${planDef.name}.`,
+    data: { user, capabilities: user.getPlanCapabilities() },
+  });
+});
+
+/**
+ * POST /users/backtest-session
+ * Records a backtesting session start and enforces the 10 sessions/day quota on Free Plan.
+ */
+export const recordBacktestSession = asyncHandler(async (req, res) => {
+  const result = await req.user.consumeBacktestSession();
+  if (!result.allowed) {
+    throw ApiError.forbidden(
+      'Limite atteinte : 10 sessions de backtesting par jour pour le Plan Gratuit. Passez à un plan payant pour un accès illimité.'
+    );
+  }
+  return sendSuccess(res, {
+    message: 'Session de backtesting enregistrée.',
+    data: { capabilities: result.capabilities },
   });
 });
 

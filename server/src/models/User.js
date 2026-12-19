@@ -153,6 +153,12 @@ const userSchema = new mongoose.Schema(
       isUsed: { type: Boolean, default: false },
     },
 
+    // Daily Backtesting session tracking (enforces 10 sessions/day on Free Plan)
+    backtestUsage: {
+      dateKey: { type: String, default: '' }, // YYYY-MM-DD (UTC)
+      sessionsToday: { type: Number, default: 0 },
+    },
+
     // Trading preferences — personalize AI Trading Assistant responses.
     preferences: {
       level: {
@@ -191,9 +197,20 @@ userSchema.index({ createdAt: -1 });
 userSchema.index({ registrationIp: 1 });
 userSchema.index({ deviceFingerprint: 1 });
 
-// Virtual: scans remaining this month (all plans are unlimited)
+export const FREE_PLAN_LIMITS = {
+  maxScans: 10,
+  maxSavedStrategies: 1,
+  maxBacktestSessionsPerDay: 10,
+};
+
+const getUtcDateKey = (date = new Date()) => date.toISOString().slice(0, 10);
+
+// Virtual: scans remaining (unlimited for full-access/paid/trial, 10 cap for Free Plan)
 userSchema.virtual('subscription.scansRemaining').get(function () {
-  return Infinity;
+  if (typeof this.hasFullAccess === 'function' && this.hasFullAccess()) {
+    return Infinity;
+  }
+  return Math.max(0, FREE_PLAN_LIMITS.maxScans - (this.subscription?.scansUsed || 0));
 });
 
 // Hash password and ensure referral code before saving
@@ -225,47 +242,101 @@ userSchema.methods.checkAndResetMonthlyScans = function () {
   return false;
 };
 
-// Check if user can scan (unlimited scans on all active accounts, lifetime partners and trials)
-userSchema.methods.canScan = function () {
+// Check whether user has full access (Admin, Lifetime Partner, Active Paid Plan, or Active Free Trial)
+userSchema.methods.hasFullAccess = function () {
   if (this.role === 'admin') return true;
 
-  // Active VIP Partner with lifetime access
   if (this.partnership?.isActive && this.partnership?.status === 'active' && this.partnership?.lifetimeAccess) {
     return true;
   }
 
   const freeTrialGloballyEnabled = config.features?.freeTrialEnabled !== false;
-
-  // Active free trial (only if global free trial is enabled)
   if (freeTrialGloballyEnabled && this.trial?.isActive && this.trial?.endsAt && new Date() < new Date(this.trial.endsAt)) {
     return true;
   }
 
-  // If global free trial is disabled, free/non-paying accounts cannot use the platform until they subscribe
-  if (!freeTrialGloballyEnabled && (!this.subscription?.plan || this.subscription.plan === 'free')) {
+  const plan = this.subscription?.plan || 'free';
+  if (plan === 'free') return false;
+
+  // If trial was active on a paid plan ID and global free trial was disabled, ensure user actually paid beyond trial end
+  if (
+    !freeTrialGloballyEnabled &&
+    this.trial?.isActive &&
+    (!this.subscription?.endDate ||
+      (this.trial?.endsAt && new Date(this.subscription.endDate).getTime() <= new Date(this.trial.endsAt).getTime()))
+  ) {
     return false;
   }
 
-  // Also block if user was only on an active trial (not a paid subscription) when free trial is disabled
-  if (!freeTrialGloballyEnabled && this.trial?.isActive && (!this.subscription?.endDate || (this.trial?.endsAt && new Date(this.subscription.endDate).getTime() <= new Date(this.trial.endsAt).getTime()))) {
-    return false;
-  }
-
-  if (this.subscription?.status !== 'active') {
-    return false;
-  }
-
-  if (this.subscription?.endDate && new Date() > new Date(this.subscription.endDate)) {
-    return false;
-  }
+  if (this.subscription?.status !== 'active') return false;
+  if (this.subscription?.endDate && new Date() > new Date(this.subscription.endDate)) return false;
 
   return true;
+};
+
+userSchema.methods.isFreePlan = function () {
+  return !this.hasFullAccess();
+};
+
+userSchema.methods.getPlanCapabilities = function () {
+  const fullAccess = this.hasFullAccess();
+  const freeTrialGloballyEnabled = config.features?.freeTrialEnabled !== false;
+  const hasActiveTrial = Boolean(
+    freeTrialGloballyEnabled &&
+      this.trial?.isActive &&
+      this.trial?.endsAt &&
+      new Date() < new Date(this.trial.endsAt)
+  );
+  const today = getUtcDateKey();
+  const sessionsToday = this.backtestUsage?.dateKey === today ? Number(this.backtestUsage.sessionsToday || 0) : 0;
+  const scansUsed = Number(this.subscription?.scansUsed || 0);
+
+  return {
+    tier: fullAccess ? (hasActiveTrial ? 'trial' : 'paid') : 'free',
+    isFreePlan: !fullAccess,
+    hasFullAccess: fullAccess,
+    hasActiveTrial,
+    maxScans: fullAccess ? -1 : FREE_PLAN_LIMITS.maxScans,
+    scansUsed,
+    scansRemaining: fullAccess ? -1 : Math.max(0, FREE_PLAN_LIMITS.maxScans - scansUsed),
+    maxSavedStrategies: fullAccess ? -1 : FREE_PLAN_LIMITS.maxSavedStrategies,
+    maxBacktestSessionsPerDay: fullAccess ? -1 : FREE_PLAN_LIMITS.maxBacktestSessionsPerDay,
+    backtestSessionsToday: sessionsToday,
+    backtestSessionsRemaining: fullAccess
+      ? -1
+      : Math.max(0, FREE_PLAN_LIMITS.maxBacktestSessionsPerDay - sessionsToday),
+    allowedFeatures: fullAccess
+      ? ['all']
+      : ['overview', 'backtesting', 'scanner', 'settings', 'profile', 'subscription'],
+  };
+};
+
+// Check if user can scan (unlimited for full-access/paid/trial; max 10 scans on Free Plan)
+userSchema.methods.canScan = function () {
+  if (this.hasFullAccess()) return true;
+  return (this.subscription?.scansUsed || 0) < FREE_PLAN_LIMITS.maxScans;
 };
 
 // Increment scan count for tracking
 userSchema.methods.useScan = async function () {
   this.subscription.scansUsed = (this.subscription.scansUsed || 0) + 1;
   await this.save();
+};
+
+// Record one backtesting session (enforces 10/day cap on Free Plan)
+userSchema.methods.consumeBacktestSession = async function () {
+  const today = getUtcDateKey();
+  if (!this.backtestUsage || this.backtestUsage.dateKey !== today) {
+    this.backtestUsage = { dateKey: today, sessionsToday: 0 };
+  }
+
+  if (!this.hasFullAccess() && this.backtestUsage.sessionsToday >= FREE_PLAN_LIMITS.maxBacktestSessionsPerDay) {
+    return { allowed: false, capabilities: this.getPlanCapabilities() };
+  }
+
+  this.backtestUsage.sessionsToday += 1;
+  await this.save();
+  return { allowed: true, capabilities: this.getPlanCapabilities() };
 };
 
 // Remove sensitive data from JSON output

@@ -51,6 +51,7 @@ import AdminLogs from './pages/admin/AdminLogs.jsx';
 import AdminAIConfig from './pages/admin/AdminAIConfig.jsx';
 
 const ToolsPage = lazy(() => import('./pages/ToolsPage.jsx'));
+const FeatureSharePage = lazy(() => import('./pages/FeatureSharePage.jsx'));
 const NotFound = lazy(() => import('./pages/NotFound.jsx'));
 
 export default function App() {
@@ -60,6 +61,7 @@ export default function App() {
         {/* Public */}
         <Route path="/" element={<LandingPage />} />
         <Route path="/tools" element={<ToolsPage />} />
+        <Route path="/feature/:slug" element={<FeatureSharePage />} />
         <Route path="/plans" element={<LandingPage />} />
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />

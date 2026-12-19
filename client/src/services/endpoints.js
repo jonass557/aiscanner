@@ -141,6 +141,7 @@ export const userApi = {
   updateProfile: (payload) => api.patch('/users/profile', payload),
   changePassword: (payload) => api.patch('/users/password', payload),
   changeSubscription: (plan) => api.post('/users/subscription', { plan }),
+  recordBacktestSession: () => api.post('/users/backtest-session'),
   getPreferences: () => api.get('/users/preferences'),
   updatePreferences: (payload) => api.patch('/users/preferences', payload),
 };

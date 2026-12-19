@@ -82,3 +82,18 @@ export const requireVerified = (req, res, next) => {
   }
   next();
 };
+
+/**
+ * Requires a paid subscription or an active free trial (admins and lifetime partners pass).
+ * Free Plan users receive a clear 403 prompt asking them to upgrade.
+ */
+export const requireFullAccess = (req, res, next) => {
+  if (req.user && typeof req.user.hasFullAccess === 'function' && req.user.hasFullAccess()) {
+    return next();
+  }
+  return next(
+    ApiError.forbidden(
+      'Cette fonctionnalité est réservée aux plans payants (essai gratuit disponible). Veuillez passer à un plan supérieur pour y accéder.'
+    )
+  );
+};

@@ -1,10 +1,10 @@
 import { Router } from 'express';
 import * as voiceController from '../controllers/voiceController.js';
-import { protect } from '../middleware/auth.js';
+import { protect, requireFullAccess } from '../middleware/auth.js';
 import { handleAudioUpload } from '../middleware/upload.js';
 
 const router = Router();
-router.use(protect);
+router.use(protect, requireFullAccess);
 
 router.post('/command', voiceController.handleVoiceCommand);
 router.post('/transcribe', handleAudioUpload, voiceController.transcribe);

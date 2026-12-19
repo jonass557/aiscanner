@@ -8,12 +8,17 @@ import Button from '../../components/ui/Button.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { paymentApi } from '../../services/endpoints.js';
 import { getErrorMessage } from '../../services/api.js';
+import { clearPostAuthRedirect, getPostAuthRedirect, savePostAuthRedirect } from '../../utils/authRedirect.js';
 
 export default function Login() {
   const { login } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
-  const from = location.state?.from?.pathname || '/dashboard';
+  const redirectTarget = getPostAuthRedirect(location.search, location.state);
+
+  useEffect(() => {
+    if (redirectTarget) savePostAuthRedirect(redirectTarget);
+  }, [redirectTarget]);
 
   const [form, setForm] = useState({ email: '', password: '' });
   const [loading, setLoading] = useState(false);
@@ -36,8 +41,9 @@ export default function Login() {
     try {
       const user = await login(form);
       toast.success('Ravi de vous revoir !');
-      // Always redirect to the features dashboard (/dashboard) upon login
-      navigate(user.role === 'admin' ? '/admin' : '/dashboard', { replace: true });
+      clearPostAuthRedirect();
+      const destination = user.role === 'admin' ? '/admin' : (redirectTarget || '/dashboard');
+      navigate(destination, { replace: true });
     } catch (err) {
       toast.error(getErrorMessage(err));
     } finally {
@@ -57,7 +63,10 @@ export default function Login() {
               Créer un compte
             </a>
           ) : (
-            <Link to="/register?join=true" className="font-semibold text-cyan-400 hover:underline">
+            <Link
+              to={redirectTarget ? `/register?join=true&redirect=${encodeURIComponent(redirectTarget)}` : '/register?join=true'}
+              className="font-semibold text-cyan-400 hover:underline"
+            >
               Créer un compte
             </Link>
           )}

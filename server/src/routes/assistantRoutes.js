@@ -1,10 +1,10 @@
 import { Router } from 'express';
 import * as assistantController from '../controllers/assistantController.js';
-import { protect } from '../middleware/auth.js';
+import { protect, requireFullAccess } from '../middleware/auth.js';
 
 const router = Router();
 
-router.use(protect);
+router.use(protect, requireFullAccess);
 
 router.get('/conversations', assistantController.listConversations);
 router.post('/conversations', assistantController.createConversation);

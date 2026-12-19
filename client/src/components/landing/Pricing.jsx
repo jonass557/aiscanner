@@ -169,11 +169,12 @@ export default function Pricing() {
         {/* Pricing Cards Grid */}
         <div className={`mt-14 grid gap-8 ${hasPartnerCard ? 'lg:grid-cols-4 md:grid-cols-2' : 'lg:grid-cols-3'}`}>
           {plans.map((plan, i) => {
+            const isFreePlan = plan.id === 'free' || Number(plan.price) === 0;
             const isOneMonth = plan.id === '1mois';
             const isTwoMonths = plan.id === '2mois';
             const isSixMonths = plan.id === '6mois';
-            const hasTrial = Boolean(plan.trial?.enabled && isOneMonth);
-            const hasPromo = Boolean(plan.promo?.enabled);
+            const hasTrial = Boolean(!isFreePlan && plan.trial?.enabled);
+            const hasPromo = Boolean(!isFreePlan && plan.promo?.enabled);
             const highlighted = isOneMonth;
 
             return (
@@ -236,18 +237,20 @@ export default function Pricing() {
                     ) : (
                       <div className="flex items-baseline gap-1.5">
                         <span className="text-3xl font-black tracking-tight text-white">
-                          {formatPrice(plan.price, plan.currency)}
+                          {isFreePlan ? (isEn ? 'Free' : 'Gratuit') : formatPrice(plan.price, plan.currency)}
                         </span>
-                        <span className="text-xs text-slate-400 font-mono">
-                          {isOneMonth ? '/ mois' : isTwoMonths ? '/ 2 mois' : '/ 6 mois'}
-                        </span>
+                        {!isFreePlan && (
+                          <span className="text-xs text-slate-400 font-mono">
+                            {isOneMonth ? '/ mois' : isTwoMonths ? '/ 2 mois' : isSixMonths ? '/ 6 mois' : '/ an'}
+                          </span>
+                        )}
                       </div>
                     )}
                   </div>
 
                   <div className="mt-4 inline-flex items-center gap-1.5 rounded-lg bg-slate-950/80 px-3 py-1.5 text-xs font-bold text-emerald-400 border border-slate-800">
                     <Zap className="h-3.5 w-3.5" />
-                    Scans Illimités (∞)
+                    {isFreePlan ? '10 Scans AI Scanner · Backtesting 10/j' : 'Scans & Outils IA 100% Illimités (∞)'}
                   </div>
 
                   <ul className="mt-6 space-y-2.5 border-t border-slate-800/80 pt-5">
@@ -264,7 +267,9 @@ export default function Pricing() {
                   <button
                     type="button"
                     onClick={() => {
-                      if (hasTrial) {
+                      if (isFreePlan) {
+                        navigate('/register?plan=free');
+                      } else if (hasTrial) {
                         navigate(`/register?plan=${plan.id}&trial=true`);
                       } else {
                         openCheckout(plan);
@@ -276,7 +281,11 @@ export default function Pricing() {
                         : 'border border-slate-700 bg-slate-800/90 text-white hover:bg-slate-700 hover:border-cyan-500/40'
                     }`}
                   >
-                    {hasTrial
+                    {isFreePlan
+                      ? isEn
+                        ? 'Start Free Plan'
+                        : 'Démarrer le Plan Gratuit'
+                      : hasTrial
                       ? plan.trial?.days && plan.trial.days > 0
                         ? `Démarrer l’Essai (${plan.trial.days}j)`
                         : 'Démarrer l’Essai Gratuit'
@@ -285,7 +294,11 @@ export default function Pricing() {
                   </button>
 
                   <p className="mt-2 text-center text-[11px] text-slate-400">
-                    {hasTrial ? '0 FCFA aujourd’hui · Sans engagement' : 'Paiement direct Mobile Money H2H'}
+                    {isFreePlan
+                      ? '0 FCFA · Sans carte bancaire · Accès immédiat'
+                      : hasTrial
+                      ? '0 FCFA aujourd’hui · Sans engagement'
+                      : 'Paiement direct Mobile Money H2H'}
                   </p>
                 </div>
               </motion.div>

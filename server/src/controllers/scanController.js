@@ -26,7 +26,9 @@ export const scanChart = asyncHandler(async (req, res) => {
 
   if (!user.canScan()) {
     throw ApiError.forbidden(
-      'You have no scans remaining this month. Please upgrade your plan or wait for your monthly reset.'
+      (typeof user.isFreePlan === 'function' && user.isFreePlan())
+        ? 'Vous avez atteint la limite de 10 scans du Plan Gratuit. Passez à un plan payant pour continuer à scanner en illimité.'
+        : 'Vous ne disposez plus de crédits de scan. Veuillez renouveler ou mettre à niveau votre abonnement.'
     );
   }
 

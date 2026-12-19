@@ -4,12 +4,14 @@ import { Link } from 'react-router-dom';
 import {
   Bot, ScanLine, Eye, ShieldCheck, Zap, Layers, PlayCircle, Mic,
   CheckCircle2, Calculator, BookOpen, ArrowRight, Sparkles, Activity,
-  Cpu, Compass, ShieldAlert, BarChart3, ChevronRight, Lock
+  Cpu, Compass, ShieldAlert, BarChart3, ChevronRight, Lock, Share2
 } from 'lucide-react';
+import toast from 'react-hot-toast';
 import PublicNavbar from '../components/layout/PublicNavbar.jsx';
 import PublicFooter from '../components/layout/PublicFooter.jsx';
 import { useLanguage } from '../context/LanguageContext.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
+import { shareFeatureLink } from '../utils/featureCatalog.js';
 
 const ALL_TOOLS = [
   {
@@ -193,8 +195,34 @@ const ALL_TOOLS = [
 export default function ToolsPage() {
   const [filter, setFilter] = useState('all');
   const { lang } = useLanguage();
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, user } = useAuth();
   const isEn = lang === 'en';
+
+  const toolSlugForPath = (p) => {
+    const map = {
+      '/dashboard/robot': 'opportunities',
+      '/dashboard': 'scanner',
+      '/dashboard/validator': 'trade-validator',
+    };
+    if (map[p]) return map[p];
+    return String(p || '').replace(/^\/dashboard\//, '') || 'scanner';
+  };
+
+  const handleShareTool = async (tool) => {
+    const slug = toolSlugForPath(tool.path);
+    try {
+      const res = await shareFeatureLink({
+        slug,
+        title: isEn ? tool.nameEn : tool.name,
+        referralCode: user?.referralCode || '',
+      });
+      if (res.method === 'clipboard') {
+        toast.success(isEn ? 'Feature link copied!' : 'Lien de la fonctionnalité copié !');
+      }
+    } catch {
+      toast.error(isEn ? 'Could not copy link.' : 'Impossible de copier le lien.');
+    }
+  };
 
   const filteredTools = ALL_TOOLS.filter((t) => filter === 'all' || t.category === filter);
 
@@ -315,17 +343,29 @@ export default function ToolsPage() {
                     </div>
 
                     {/* Bottom Action Button */}
-                    <div className="mt-6 pt-4 border-t border-slate-800/80 flex items-center justify-between">
+                    <div className="mt-6 pt-4 border-t border-slate-800/80 flex items-center justify-between gap-2">
                       <span className="text-[11px] font-mono text-slate-400">
-                        {tool.pro ? '🌟 Plan Souscription' : '⚡ Inclus Essai Gratuit'}
+                        {tool.id === 'backtesting' || tool.id === 'scanner'
+                          ? '⚡ Plan Gratuit & Payant'
+                          : '🎁 Essai Gratuit + Payant'}
                       </span>
-                      <Link
-                        to={isAuthenticated ? tool.path : '/register?join=true'}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-bold text-slate-200 transition hover:bg-cyan-500 hover:text-slate-950 group-hover:bg-cyan-500 group-hover:text-slate-950"
-                      >
-                        {isAuthenticated ? (isEn ? 'Open Tool' : 'Lancer l’outil') : (isEn ? 'Try Free' : 'Tester Gratuitement')}
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </Link>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleShareTool(tool)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs font-bold text-slate-300 hover:border-cyan-500/50 hover:text-cyan-300 transition"
+                          title={isEn ? 'Share this feature' : 'Partager cette fonctionnalité'}
+                        >
+                          <Share2 className="h-3.5 w-3.5" />
+                        </button>
+                        <Link
+                          to={isAuthenticated ? `/dashboard/${toolSlugForPath(tool.path)}` : `/feature/${toolSlugForPath(tool.path)}`}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-bold text-slate-200 transition hover:bg-cyan-500 hover:text-slate-950 group-hover:bg-cyan-500 group-hover:text-slate-950"
+                        >
+                          {isAuthenticated ? (isEn ? 'Open Tool' : 'Lancer l’outil') : (isEn ? 'Try Free' : 'Découvrir')}
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </Link>
+                      </div>
                     </div>
                   </motion.div>
                 );

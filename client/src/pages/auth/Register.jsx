@@ -8,6 +8,7 @@ import Button from '../../components/ui/Button.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { paymentApi } from '../../services/endpoints.js';
 import { getErrorMessage } from '../../services/api.js';
+import { clearPostAuthRedirect, getPostAuthRedirect, savePostAuthRedirect } from '../../utils/authRedirect.js';
 
 /** Client-side password rule mirroring the backend Joi schema. */
 const passwordValid = (p) => p.length >= 8 && /[a-z]/.test(p) && /[A-Z]/.test(p) && /\d/.test(p);
@@ -36,14 +37,20 @@ export default function Register() {
   const paramName = searchParams.get('name') || '';
   const orderId = searchParams.get('orderId') || '';
   const selectedPlan = searchParams.get('plan') || '1mois';
+  const isFreePlanSignup = selectedPlan.toLowerCase() === 'free';
+  const redirectTarget = getPostAuthRedirect(searchParams.toString());
   const storedRef = typeof window !== 'undefined' ? (localStorage.getItem('ai_scanner_ref') || '') : '';
   const referralCode = (searchParams.get('ref') || searchParams.get('referralCode') || storedRef || '').trim().toUpperCase();
 
-  const [checkingGate, setCheckingGate] = useState(!orderId);
+  useEffect(() => {
+    if (redirectTarget) savePostAuthRedirect(redirectTarget);
+  }, [redirectTarget]);
+
+  const [checkingGate, setCheckingGate] = useState(!orderId && !isFreePlanSignup);
   const [trialDaysInfo, setTrialDaysInfo] = useState(null);
 
   useEffect(() => {
-    if (orderId) {
+    if (orderId || isFreePlanSignup) {
       setCheckingGate(false);
       return;
     }
@@ -66,7 +73,7 @@ export default function Register() {
         setCheckingGate(false);
       })
       .catch(() => setCheckingGate(false));
-  }, [orderId, selectedPlan]);
+  }, [orderId, selectedPlan, isFreePlanSignup]);
 
   const [form, setForm] = useState({
     firstName: paramName ? paramName.split(' ')[0] : '',
@@ -108,9 +115,11 @@ export default function Register() {
 
       toast.success('Compte créé avec succès ! Un code OTP vous a été envoyé par email.');
       if (res?.data?.requireEmailVerification || res?.requireEmailVerification) {
-        navigate(`/verify-email?email=${encodeURIComponent(form.email)}`, { replace: true });
+        const redirectPart = redirectTarget ? `&redirect=${encodeURIComponent(redirectTarget)}` : '';
+        navigate(`/verify-email?email=${encodeURIComponent(form.email)}${redirectPart}`, { replace: true });
       } else {
-        navigate('/dashboard', { replace: true });
+        clearPostAuthRedirect();
+        navigate(redirectTarget || '/dashboard', { replace: true });
       }
     } catch (err) {
       toast.error(getErrorMessage(err));
@@ -126,7 +135,10 @@ export default function Register() {
       footer={
         <>
           Vous avez déjà un compte ?{' '}
-          <Link to="/login" className="font-semibold text-cyan-400 hover:underline">
+          <Link
+            to={redirectTarget ? `/login?redirect=${encodeURIComponent(redirectTarget)}` : '/login'}
+            className="font-semibold text-cyan-400 hover:underline"
+          >
             Se connecter
           </Link>
         </>
@@ -136,6 +148,13 @@ export default function Register() {
         <div className="mb-5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3 text-xs text-emerald-300 flex items-center justify-between">
           <span>✅ Souscription validée ({selectedPlan.toUpperCase()})</span>
           <span className="font-mono text-[10px] text-emerald-400">{orderId}</span>
+        </div>
+      ) : isFreePlanSignup ? (
+        <div className="mb-5 rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3 text-xs text-emerald-200 flex items-center gap-2">
+          <Sparkles className="h-4 w-4 text-emerald-400 shrink-0" />
+          <span>
+            <strong>Plan Gratuit Sélectionné :</strong> Backtesting &amp; Replay (10 sessions/jour), 1 stratégie enregistrée et 10 scans AI Scanner inclus. Votre code OTP vous sera envoyé par email.
+          </span>
         </div>
       ) : (
         <div className="mb-5 rounded-xl border border-cyan-500/40 bg-cyan-500/10 p-3 text-xs text-cyan-200 flex items-center gap-2">
