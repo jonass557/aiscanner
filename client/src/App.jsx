@@ -52,6 +52,7 @@ import AdminAIConfig from './pages/admin/AdminAIConfig.jsx';
 
 const ToolsPage = lazy(() => import('./pages/ToolsPage.jsx'));
 const FeatureSharePage = lazy(() => import('./pages/FeatureSharePage.jsx'));
+const SharedChartPage = lazy(() => import('./pages/SharedChartPage.jsx'));
 const NotFound = lazy(() => import('./pages/NotFound.jsx'));
 
 export default function App() {
@@ -62,6 +63,7 @@ export default function App() {
         <Route path="/" element={<LandingPage />} />
         <Route path="/tools" element={<ToolsPage />} />
         <Route path="/feature/:slug" element={<FeatureSharePage />} />
+        <Route path="/share/chart/:shareId" element={<SharedChartPage />} />
         <Route path="/plans" element={<LandingPage />} />
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />

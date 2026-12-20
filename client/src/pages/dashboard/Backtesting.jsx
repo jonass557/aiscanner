@@ -66,7 +66,7 @@ import {
 import Button from '../../components/ui/Button.jsx';
 import Badge from '../../components/ui/Badge.jsx';
 import Spinner from '../../components/ui/Spinner.jsx';
-import { marketApi, strategyApi, userApi } from '../../services/endpoints.js';
+import { marketApi, strategyApi, userApi, shareApi } from '../../services/endpoints.js';
 import { formatPrice } from '../../utils/format.js';
 import { sanitizeCandles, generateRealisticCandles, getDecimals } from '../../utils/candleSanitizer.js';
 import { useLanguage } from '../../context/LanguageContext.jsx';
@@ -391,24 +391,26 @@ const calculateTradePnl = (pos, currentPrice) => {
   return Math.round(pnl * 100) / 100;
 };
 
-export default function Backtesting({ guestPreview = false }) {
+export default function Backtesting({ guestPreview = false, sharedAnalysis = null }) {
   const navigate = useNavigate();
   const { t, lang } = useLanguage();
   const { user, isFreePlan, capabilities, setCapabilities } = useAuth();
   const isEn = lang === 'en';
   const [guestAuthModal, setGuestAuthModal] = useState(null); // string reason | null
+  const [shareAnalysisModal, setShareAnalysisModal] = useState(null); // { shareUrl, imageUrl, symbol, timeframe, drawingsCount } | null
+  const [sharingAnalysis, setSharingAnalysis] = useState(false);
 
   const requireAuthForGuest = useCallback(
     (actionLabel = 'cette fonctionnalité') => {
       if (!guestPreview) return false;
-      savePostAuthRedirect('/dashboard/backtesting');
+      savePostAuthRedirect(sharedAnalysis?.shareId ? `/share/chart/${sharedAnalysis.shareId}` : '/dashboard/backtesting');
       setGuestAuthModal(actionLabel);
       return true;
     },
-    [guestPreview]
+    [guestPreview, sharedAnalysis]
   );
 
-  // Free Plan daily session (10/day) & saved strategy (max 1) enforcement
+  // Free Plan daily session (10/day), saved strategy (max 1), & cumulative drawing tools (max 30 lifetime) enforcement
   const sessionCountedRef = useRef(false);
   const [upgradeModal, setUpgradeModal] = useState(null); // { title, reason } | null
   const [savedStrategies, setSavedStrategies] = useState([]);
@@ -417,6 +419,72 @@ export default function Backtesting({ guestPreview = false }) {
 
   const sessionsToday = capabilities?.backtestSessionsToday ?? 0;
   const maxSessionsPerDay = capabilities?.maxBacktestSessionsPerDay ?? 10;
+  const drawingToolsUsed = capabilities?.drawingToolsUsed ?? 0;
+  const maxDrawingTools = capabilities?.maxDrawingTools ?? 30;
+  const drawingToolsUsedRef = useRef(drawingToolsUsed);
+  useEffect(() => {
+    drawingToolsUsedRef.current = drawingToolsUsed;
+  }, [drawingToolsUsed]);
+
+  const tryConsumeDrawingToolQuota = useCallback(() => {
+    if (guestPreview) {
+      requireAuthForGuest(isEn ? 'chart drawing tools' : 'les outils de tracé graphique');
+      return false;
+    }
+    if (!isFreePlan) return true;
+
+    const cap = maxDrawingTools > 0 ? maxDrawingTools : 30;
+    if (drawingToolsUsedRef.current >= cap) {
+      activeDrawingToolRef.current = 'none';
+      setActiveDrawingTool('none');
+      setUpgradeModal({
+        title: isEn ? `Free Plan limit reached (${cap}/${cap} tools)` : `Limite de ${cap} outils atteinte`,
+        reason: isEn
+          ? `You have already used ${cap} drawing tools on the Free Plan (deleted or active). Upgrade to a paid plan for unlimited access to every chart tool and AI feature.`
+          : `Vous avez déjà utilisé ${cap} outils de tracé sur le Plan Gratuit (supprimés ou non). Passez à un plan payant pour profiter de tous les outils et fonctionnalités sans aucune limite.`,
+      });
+      return false;
+    }
+
+    // Optimistic monotonic increment so rapid clicks cannot slip past 30
+    const nextUsed = drawingToolsUsedRef.current + 1;
+    drawingToolsUsedRef.current = nextUsed;
+    setCapabilities((prev) =>
+      prev
+        ? {
+            ...prev,
+            drawingToolsUsed: nextUsed,
+            drawingToolsRemaining: Math.max(0, cap - nextUsed),
+          }
+        : prev
+    );
+
+    userApi
+      .recordDrawingToolUse()
+      .then(({ data }) => {
+        if (data?.data?.capabilities) {
+          drawingToolsUsedRef.current = data.data.capabilities.drawingToolsUsed ?? nextUsed;
+          setCapabilities(data.data.capabilities);
+        }
+      })
+      .catch((err) => {
+        if (err?.response?.status === 403) {
+          drawingToolsUsedRef.current = cap;
+          activeDrawingToolRef.current = 'none';
+          setActiveDrawingTool('none');
+          setUpgradeModal({
+            title: isEn ? `Free Plan limit reached (${cap}/${cap} tools)` : `Limite de ${cap} outils atteinte`,
+            reason:
+              err?.response?.data?.message ||
+              (isEn
+                ? `You have reached the ${cap}-tool Free Plan limit. Upgrade for unlimited access.`
+                : `Limite de ${cap} outils atteinte sur le Plan Gratuit. Passez à un plan supérieur pour un accès illimité.`),
+          });
+        }
+      });
+
+    return true;
+  }, [guestPreview, requireAuthForGuest, isFreePlan, maxDrawingTools, setCapabilities, isEn]);
   const personalStrategies = useMemo(
     () => savedStrategies.filter((s) => !s.isSystem && s.isOwner),
     [savedStrategies]
@@ -539,11 +607,19 @@ export default function Backtesting({ guestPreview = false }) {
   // Active drawer overlay: null | 'order' | 'positions' | 'history' | 'indicators' | 'tools' | 'settings' | 'speed' | 'strategies'
   const [activeDrawer, setActiveDrawer] = useState(null);
 
-  // Pair & Category dropdown state (persisted across sessions & reloads)
-  const [selectedCategory, setSelectedCategory] = useState(() => {
-    return localStorage.getItem('backtest_category') || 'forex';
-  });
+  // Pair & Category dropdown state (persisted across sessions & reloads; overridden by sharedAnalysis when viewing a shared link)
   const [selectedPair, setSelectedPair] = useState(() => {
+    if (sharedAnalysis?.symbol) {
+      const match = ALL_PAIRS.find((p) => p.symbol === sharedAnalysis.symbol);
+      if (match) return match;
+      return {
+        symbol: sharedAnalysis.symbol,
+        category: 'forex',
+        subgroup: 'Shared',
+        label: sharedAnalysis.symbolLabel || sharedAnalysis.symbol,
+        base: 1.0,
+      };
+    }
     const saved = localStorage.getItem('backtest_pair');
     if (saved) {
       const found = ALL_PAIRS.find((p) => p.symbol === saved);
@@ -551,25 +627,36 @@ export default function Backtesting({ guestPreview = false }) {
     }
     return ALL_PAIRS[0];
   });
+  const [selectedCategory, setSelectedCategory] = useState(() => {
+    if (sharedAnalysis?.symbol) {
+      const match = ALL_PAIRS.find((p) => p.symbol === sharedAnalysis.symbol);
+      if (match?.category) return match.category;
+    }
+    return localStorage.getItem('backtest_category') || 'forex';
+  });
   const [timeframe, setTimeframe] = useState(() => {
+    if (sharedAnalysis?.timeframe) return sharedAnalysis.timeframe;
     return localStorage.getItem('backtest_timeframe') || 'H1';
   });
   const [candleLimit, setCandleLimit] = useState(15000); // 15000 deep multi-year historical bars spanning from 2000 to present
 
   useEffect(() => {
+    if (sharedAnalysis) return;
     localStorage.setItem('backtest_category', selectedCategory);
-  }, [selectedCategory]);
+  }, [selectedCategory, sharedAnalysis]);
 
   useEffect(() => {
+    if (sharedAnalysis) return;
     if (selectedPair?.symbol) {
       localStorage.setItem('backtest_pair', selectedPair.symbol);
       sessionCountedRef.current = false;
     }
-  }, [selectedPair]);
+  }, [selectedPair, sharedAnalysis]);
 
   useEffect(() => {
+    if (sharedAnalysis) return;
     localStorage.setItem('backtest_timeframe', timeframe);
-  }, [timeframe]);
+  }, [timeframe, sharedAnalysis]);
 
   // Raw dataset and replay pointer
   const [allCandles, setAllCandles] = useState([]);
@@ -721,6 +808,181 @@ export default function Backtesting({ guestPreview = false }) {
     toast.success('Paramètres TradingView appliqués');
   }, []);
 
+  const captureChartAnalysisDataUrl = useCallback(async () => {
+    try {
+      const OUT_W = 1200;
+      const OUT_H = 630;
+      const outCanvas = document.createElement('canvas');
+      outCanvas.width = OUT_W;
+      outCanvas.height = OUT_H;
+      const ctx = outCanvas.getContext('2d');
+      if (!ctx) return null;
+
+      ctx.fillStyle = chartBg || '#090d16';
+      ctx.fillRect(0, 0, OUT_W, OUT_H);
+
+      // 1. Capture Lightweight Charts candlestick canvas
+      const chartCanvas =
+        chartInstanceRef.current && typeof chartInstanceRef.current.takeScreenshot === 'function'
+          ? chartInstanceRef.current.takeScreenshot()
+          : chartContainerRef.current?.querySelector('canvas');
+
+      const headerH = 54;
+      const plotW = OUT_W;
+      const plotH = OUT_H - headerH;
+
+      if (chartCanvas && chartCanvas.width > 0 && chartCanvas.height > 0) {
+        ctx.drawImage(chartCanvas, 0, 0, chartCanvas.width, chartCanvas.height, 0, headerH, plotW, plotH);
+      }
+
+      // 2. Composite live SVG drawings overlay (rectangles, trendlines, fibs, texts, positions)
+      const svgEl = chartContainerRef.current?.parentElement?.querySelector('svg[data-backtest-drawings="true"]')
+        || chartContainerRef.current?.parentElement?.querySelector('svg');
+      if (svgEl) {
+        try {
+          const rect = chartContainerRef.current.getBoundingClientRect();
+          const srcW = Math.max(1, Math.round(rect.width || chartCanvas?.width || OUT_W));
+          const srcH = Math.max(1, Math.round(rect.height || chartCanvas?.height || plotH));
+          const clonedSvg = svgEl.cloneNode(true);
+          clonedSvg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+          clonedSvg.setAttribute('width', String(srcW));
+          clonedSvg.setAttribute('height', String(srcH));
+          clonedSvg.setAttribute('viewBox', `0 0 ${srcW} ${srcH}`);
+          const xml = new XMLSerializer().serializeToString(clonedSvg);
+          const svgBlob = new Blob([xml], { type: 'image/svg+xml;charset=utf-8' });
+          const blobUrl = URL.createObjectURL(svgBlob);
+          await new Promise((resolve) => {
+            const img = new Image();
+            img.onload = () => {
+              try {
+                ctx.drawImage(img, 0, 0, srcW, srcH, 0, headerH, plotW, plotH);
+              } catch {}
+              URL.revokeObjectURL(blobUrl);
+              resolve();
+            };
+            img.onerror = () => {
+              URL.revokeObjectURL(blobUrl);
+              resolve();
+            };
+            img.src = blobUrl;
+          });
+        } catch {}
+      }
+
+      // 3. Draw crisp AIScanner top header bar with pair, timeframe & drawings count
+      ctx.fillStyle = '#0d1322';
+      ctx.fillRect(0, 0, OUT_W, headerH);
+      ctx.fillStyle = '#1e293b';
+      ctx.fillRect(0, headerH - 1, OUT_W, 1);
+
+      ctx.font = 'bold 22px Inter, system-ui, sans-serif';
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText('AI', 20, 35);
+      ctx.fillStyle = '#34d399';
+      ctx.fillText('Scanner', 44, 35);
+
+      ctx.font = 'bold 17px Inter, system-ui, sans-serif';
+      ctx.fillStyle = '#e2e8f0';
+      const symbolDrawCount = drawings.filter((d) => !d.symbol || d.symbol === selectedPair.symbol).length;
+      ctx.fillText(
+        `${selectedPair.symbol} · ${String(timeframe).toUpperCase()} · ${symbolDrawCount} ${symbolDrawCount > 1 ? 'analyses' : 'analyse'}`,
+        165,
+        34
+      );
+
+      // Right CTA badge
+      ctx.fillStyle = '#10b981';
+      ctx.fillRect(OUT_W - 220, 12, 200, 30);
+      ctx.font = 'bold 13px Inter, system-ui, sans-serif';
+      ctx.fillStyle = '#090d16';
+      ctx.fillText('VOIR L’ANALYSE LIVE', OUT_W - 195, 32);
+
+      return outCanvas.toDataURL('image/jpeg', 0.88);
+    } catch {
+      return null;
+    }
+  }, [chartBg, drawings, selectedPair.symbol, timeframe]);
+
+  const handleShareAnalysis = useCallback(async () => {
+    if (guestPreview) {
+      requireAuthForGuest(isEn ? 'sharing your chart analysis' : 'le partage de votre analyse');
+      return;
+    }
+    if (sharingAnalysis) return;
+    setSharingAnalysis(true);
+    const toastId = toast.loading(
+      isEn ? 'Capturing chart photo & generating share link...' : 'Capture de votre analyse et création du lien...'
+    );
+    try {
+      const snapshotDataUrl = await captureChartAnalysisDataUrl();
+      const symbolDrawings = drawings.filter((d) => !d.symbol || d.symbol === selectedPair.symbol);
+      const currentReplayTime =
+        allCandles.length > 0 && replayIndex > 0 && replayIndex < allCandles.length
+          ? allCandles[replayIndex - 1]?.time || null
+          : null;
+
+      const { data } = await shareApi.createChartShare({
+        symbol: selectedPair.symbol,
+        symbolLabel: selectedPair.label || selectedPair.symbol,
+        timeframe,
+        provider: activeProvider,
+        chartType,
+        drawings: symbolDrawings,
+        replayTime: currentReplayTime,
+        startDate,
+        snapshotDataUrl,
+      });
+
+      const payload = data?.data || {};
+      const shareUrl = payload.shareUrl || `${window.location.origin}${payload.sharePath || ''}`;
+      const imageUrl = payload.imageUrl || snapshotDataUrl;
+
+      try {
+        if (navigator.clipboard && shareUrl) {
+          await navigator.clipboard.writeText(shareUrl);
+        }
+      } catch {}
+
+      toast.success(
+        isEn
+          ? 'Analysis link copied! Anyone opening it sees your chart, photo preview & drawings.'
+          : 'Lien de votre analyse copié ! La photo et tous vos tracés seront visibles au clic.',
+        { id: toastId }
+      );
+
+      setShareAnalysisModal({
+        shareUrl,
+        imageUrl,
+        symbol: selectedPair.symbol,
+        timeframe,
+        drawingsCount: symbolDrawings.length,
+      });
+    } catch (err) {
+      toast.error(
+        err?.response?.data?.message ||
+          (isEn ? 'Unable to generate the share link right now.' : 'Impossible de créer le lien de partage.'),
+        { id: toastId }
+      );
+    } finally {
+      setSharingAnalysis(false);
+    }
+  }, [
+    guestPreview,
+    requireAuthForGuest,
+    sharingAnalysis,
+    isEn,
+    captureChartAnalysisDataUrl,
+    drawings,
+    selectedPair.symbol,
+    selectedPair.label,
+    timeframe,
+    activeProvider,
+    chartType,
+    allCandles,
+    replayIndex,
+    startDate,
+  ]);
+
   const handleTakeSnapshot = useCallback(() => {
     try {
       if (chartInstanceRef.current && typeof chartInstanceRef.current.takeScreenshot === 'function') {
@@ -762,6 +1024,9 @@ export default function Backtesting({ guestPreview = false }) {
   const [laserPos, setLaserPos] = useState(null);
   const [showToolSettings, setShowToolSettings] = useState(false);
   const [drawings, setDrawings] = useState(() => {
+    if (sharedAnalysis && Array.isArray(sharedAnalysis.drawings)) {
+      return sharedAnalysis.drawings;
+    }
     if (guestPreview) return [];
     try {
       const saved = localStorage.getItem('backtest_drawings');
@@ -1045,9 +1310,12 @@ export default function Backtesting({ guestPreview = false }) {
             } catch {}
           }
 
-          const targetRestoreTime = keepReplayCursor && curTimestamp
-            ? curTimestamp
-            : savedReplayState?.replayTime || null;
+          const targetRestoreTime =
+            sharedAnalysis?.replayTime && Number.isFinite(Number(sharedAnalysis.replayTime))
+              ? Number(sharedAnalysis.replayTime)
+              : keepReplayCursor && curTimestamp
+              ? curTimestamp
+              : savedReplayState?.replayTime || null;
 
           if (targetRestoreTime) {
             let closestIdx = -1;
@@ -1409,20 +1677,21 @@ export default function Backtesting({ guestPreview = false }) {
         if (bar && timeSec) {
           if (bar.close != null) lastHoverPriceRef.current = bar.close;
           const d = new Date(timeSec * 1000);
-          const dateFormatted = d.toLocaleDateString('fr-FR', {
+          const loc = isEn ? 'en-US' : 'fr-FR';
+          const dateFormatted = d.toLocaleDateString(loc, {
             weekday: 'long',
             year: 'numeric',
             month: 'long',
             day: 'numeric',
           });
-          const timeFormatted = d.toLocaleTimeString('fr-FR', {
+          const timeFormatted = d.toLocaleTimeString(loc, {
             hour: '2-digit',
             minute: '2-digit',
             second: '2-digit',
           });
           setCrosshairData({
             time: timeSec,
-            fullDateTime: `${dateFormatted.charAt(0).toUpperCase() + dateFormatted.slice(1)} à ${timeFormatted}`,
+            fullDateTime: `${dateFormatted.charAt(0).toUpperCase() + dateFormatted.slice(1)} ${isEn ? 'at' : 'à'} ${timeFormatted}`,
             open: bar.open,
             high: bar.high,
             low: bar.low,
@@ -2118,6 +2387,7 @@ export default function Backtesting({ guestPreview = false }) {
 
   // Add drawing immediately at current price with default sizing
   const handleQuickAddDrawing = (type) => {
+    if (!tryConsumeDrawingToolQuota()) return;
     const id = Date.now().toString(36);
     const dp = getDecimals(currentPrice);
     const range = currentPrice * 0.008;
@@ -2243,6 +2513,7 @@ export default function Backtesting({ guestPreview = false }) {
   };
 
   const handleCloneDrawing = (d) => {
+    if (!tryConsumeDrawingToolQuota()) return;
     const dp = getDecimals(d.price || currentPrice);
     const shift = (d.price || currentPrice) * 0.002;
     const cloned = {
@@ -2620,6 +2891,9 @@ export default function Backtesting({ guestPreview = false }) {
       return;
     }
 
+    // Enforce Free Plan cumulative 30-drawing-tool quota before placing any new tool on the chart
+    if (!tryConsumeDrawingToolQuota()) return;
+
     // Start new step-by-step Elliott / XABCD pattern placement (vertex 1 + live cursor vertex 2)
     const multiCfg = MULTI_POINT_PATTERNS[activeTool];
     if (multiCfg) {
@@ -2825,7 +3099,7 @@ export default function Backtesting({ guestPreview = false }) {
     dragStateRef.current = nextDrag;
     setDragState(nextDrag);
     beginDragRef.current?.(nextDrag);
-  }, [getPointFromCoords, snapBacktestPrice, selectedPair.symbol, selectedPair.base, currentCandle, getBarIntervalSec, finishMultiPointPlacement]);
+  }, [getPointFromCoords, snapBacktestPrice, selectedPair.symbol, selectedPair.base, currentCandle, getBarIntervalSec, finishMultiPointPlacement, tryConsumeDrawingToolQuota]);
 
   const handleOverlayPointerMove = useCallback((e) => {
     if (!chartContainerRef.current) return;
@@ -2935,8 +3209,8 @@ export default function Backtesting({ guestPreview = false }) {
       ref={chartWrapperRef}
       className="flex flex-col h-[100dvh] w-full bg-[#090d16] text-gray-200 select-none overflow-hidden"
     >
-      {/* Guest Preview Auth Top Bar (shown when opened via a shared Backtesting link) */}
-      {guestPreview && (
+      {/* Guest Preview / Shared Analysis Top Bar */}
+      {(guestPreview || sharedAnalysis) && (
         <div className="flex items-center justify-between gap-2 border-b border-cyan-500/25 bg-[#0b1224] px-3 py-2 text-xs shrink-0 z-40">
           <div className="flex items-center gap-2 min-w-0">
             <span className="font-black tracking-tight text-sm whitespace-nowrap">
@@ -2944,24 +3218,41 @@ export default function Backtesting({ guestPreview = false }) {
               <span className="text-emerald-400">Scanner</span>
             </span>
             <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-cyan-500/35 bg-cyan-500/10 px-2.5 py-0.5 text-[10px] font-bold text-cyan-300 truncate">
-              Backtesting &amp; Replay ×8 · Aperçu Live
+              {sharedAnalysis
+                ? isEn
+                  ? `Shared analysis by ${sharedAnalysis.authorName || 'AIScanner Trader'} · ${sharedAnalysis.symbol} (${String(sharedAnalysis.timeframe || '1h').toUpperCase()}) · ${Array.isArray(sharedAnalysis.drawings) ? sharedAnalysis.drawings.length : 0} drawings`
+                  : `Analyse partagée par ${sharedAnalysis.authorName || 'Trader AIScanner'} · ${sharedAnalysis.symbol} (${String(sharedAnalysis.timeframe || '1h').toUpperCase()}) · ${Array.isArray(sharedAnalysis.drawings) ? sharedAnalysis.drawings.length : 0} tracés`
+                : isEn
+                  ? 'Backtesting & Replay ×8 · Live Preview'
+                  : 'Backtesting & Replay ×8 · Aperçu Live'}
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            <Link
-              to={`/login?redirect=${guestRedirectQuery}`}
-              onClick={() => savePostAuthRedirect('/dashboard/backtesting')}
-              className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-[11px] font-bold text-slate-200 hover:border-cyan-500/50 hover:text-white transition whitespace-nowrap"
-            >
-              {isEn ? 'Sign in' : 'Se connecter'}
-            </Link>
-            <Link
-              to={`/register?plan=free&redirect=${guestRedirectQuery}${guestRefQuery}`}
-              onClick={() => savePostAuthRedirect('/dashboard/backtesting')}
-              className="rounded-lg bg-gradient-to-r from-cyan-500 to-emerald-400 px-3 py-1.5 text-[11px] font-black text-slate-950 shadow-md hover:brightness-110 transition whitespace-nowrap"
-            >
-              {isEn ? 'Create free account' : 'Créer un compte gratuit'}
-            </Link>
+            {user ? (
+              <Link
+                to="/dashboard/backtesting"
+                className="rounded-lg bg-gradient-to-r from-cyan-500 to-emerald-400 px-3 py-1.5 text-[11px] font-black text-slate-950 shadow-md hover:brightness-110 transition whitespace-nowrap"
+              >
+                {isEn ? 'Open my Backtesting' : 'Ouvrir mon Backtesting'}
+              </Link>
+            ) : (
+              <>
+                <Link
+                  to={`/login?redirect=${guestRedirectQuery}`}
+                  onClick={() => savePostAuthRedirect(sharedAnalysis?.shareId ? `/share/chart/${sharedAnalysis.shareId}` : '/dashboard/backtesting')}
+                  className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-[11px] font-bold text-slate-200 hover:border-cyan-500/50 hover:text-white transition whitespace-nowrap"
+                >
+                  {isEn ? 'Sign in' : 'Se connecter'}
+                </Link>
+                <Link
+                  to={`/register?plan=free&redirect=${guestRedirectQuery}${guestRefQuery}`}
+                  onClick={() => savePostAuthRedirect(sharedAnalysis?.shareId ? `/share/chart/${sharedAnalysis.shareId}` : '/dashboard/backtesting')}
+                  className="rounded-lg bg-gradient-to-r from-cyan-500 to-emerald-400 px-3 py-1.5 text-[11px] font-black text-slate-950 shadow-md hover:brightness-110 transition whitespace-nowrap"
+                >
+                  {isEn ? 'Create free account' : 'Créer un compte gratuit'}
+                </Link>
+              </>
+            )}
           </div>
         </div>
       )}
@@ -3115,20 +3406,31 @@ export default function Backtesting({ guestPreview = false }) {
                 {isFreePlan ? `Stratégie (${personalStrategies.length}/1)` : 'Stratégies'}
               </span>
             </button>
-            {isFreePlan && (
+            {isFreePlan && !guestPreview && (
               <button
                 onClick={() =>
                   setUpgradeModal({
-                    title: `Plan Gratuit : ${sessionsToday}/${maxSessionsPerDay} sessions aujourd’hui`,
-                    reason:
-                      'Votre Plan Gratuit inclut 10 sessions de backtesting par jour et 1 stratégie enregistrée. Passez à un plan payant pour un accès 100% illimité.',
+                    title: isEn
+                      ? `Free Plan: ${sessionsToday}/${maxSessionsPerDay} sessions · ${drawingToolsUsed}/${maxDrawingTools} tools`
+                      : `Plan Gratuit : ${sessionsToday}/${maxSessionsPerDay} sessions · ${drawingToolsUsed}/${maxDrawingTools} outils`,
+                    reason: isEn
+                      ? 'Your Free Plan includes 10 backtesting sessions/day, 1 saved strategy, and 30 lifetime drawing tools (deleted or active). Upgrade to a paid plan for 100% unlimited access.'
+                      : 'Votre Plan Gratuit inclut 10 sessions de backtesting/jour, 1 stratégie enregistrée et 30 utilisations d’outils de tracé (supprimés ou non). Passez à un plan payant pour un accès 100% illimité.',
                   })
                 }
-                className="flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-500/10 px-1.5 sm:px-2 py-1 text-[10px] font-bold text-amber-300 hover:bg-amber-500/20 transition shrink-0"
-                title="Sessions de backtesting utilisées aujourd'hui (Plan Gratuit)"
+                className="flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-1.5 sm:px-2 py-1 text-[10px] font-bold text-amber-300 hover:bg-amber-500/20 transition shrink-0"
+                title={
+                  isEn
+                    ? 'Free Plan usage: daily sessions & cumulative drawing tools (max 30)'
+                    : 'Utilisation Plan Gratuit : sessions du jour & outils tracés cumulés (max 30)'
+                }
               >
                 <span className="font-mono whitespace-nowrap">
                   {sessionsToday}/{maxSessionsPerDay}
+                </span>
+                <span className="text-amber-500/60">·</span>
+                <span className="font-mono whitespace-nowrap">
+                  {isEn ? 'Tools' : 'Outils'} {drawingToolsUsed}/{maxDrawingTools > 0 ? maxDrawingTools : 30}
                 </span>
               </button>
             )}
@@ -3214,6 +3516,7 @@ export default function Backtesting({ guestPreview = false }) {
             toast(`Outil actif : ${label || toolId}. Cliquez sur le graphique pour tracer.`, { icon: '✏️' });
           }}
           onSelectEmojiOrSticker={(val, kind, label) => {
+            if (!tryConsumeDrawingToolQuota()) return;
             const dp = getDecimals(currentPrice);
             const curTime = currentCandle?.time || Math.floor(Date.now() / 1000);
             const txt = label ? `${val} ${label}` : val;
@@ -3597,7 +3900,7 @@ export default function Backtesting({ guestPreview = false }) {
                   {crosshairData
                     ? crosshairData.fullDateTime
                     : currentCandle
-                    ? `${new Date(currentCandle.time * 1000).toLocaleDateString('fr-FR', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })} à ${new Date(currentCandle.time * 1000).toLocaleTimeString('fr-FR')}`
+                    ? `${new Date(currentCandle.time * 1000).toLocaleDateString(isEn ? 'en-US' : 'fr-FR', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })} ${isEn ? 'at' : 'à'} ${new Date(currentCandle.time * 1000).toLocaleTimeString(isEn ? 'en-US' : 'fr-FR')}`
                     : '---'}
                 </span>
               </div>
@@ -5041,12 +5344,14 @@ export default function Backtesting({ guestPreview = false }) {
         lockVerticalCursor={lockVerticalCursor}
         onClose={() => setContextMenu((prev) => ({ ...prev, open: false }))}
         onResetChartView={handleResetChartView}
+        onShareAnalysis={handleShareAnalysis}
         onCopyPrice={handleCopyPrice}
         onPasteDrawing={(priceNum) => {
           if (!copiedDrawing) {
-            toast('Aucun tracé copié (utilisez Ctrl+C ou Copy sur un tracé)');
+            toast(isEn ? 'No drawing copied (use Ctrl+C or Copy on a drawing)' : 'Aucun tracé copié (utilisez Ctrl+C ou Copy sur un tracé)');
             return;
           }
+          if (!tryConsumeDrawingToolQuota()) return;
           const dp = getDecimals(priceNum || currentPrice);
           const cloned = {
             ...JSON.parse(JSON.stringify(copiedDrawing)),
@@ -5141,6 +5446,119 @@ export default function Backtesting({ guestPreview = false }) {
         settings={tvSettings}
         onSave={handleApplyTvSettings}
       />
+
+      {/* Share Analysis Modal (displays real chart photo preview + copyable/WhatsApp/Telegram link) */}
+      {shareAnalysisModal && (
+        <div
+          className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          onClick={() => setShareAnalysisModal(null)}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl border border-cyan-500/35 bg-[#0d1322] p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-800">
+              <div className="flex items-center gap-2">
+                <Share2 className="h-4 w-4 text-cyan-400" />
+                <h3 className="text-sm font-black text-white">
+                  {isEn ? 'Share Your Chart Analysis' : 'Partager votre analyse graphique'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShareAnalysisModal(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white transition"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {shareAnalysisModal.imageUrl && (
+              <div className="mt-3 overflow-hidden rounded-xl border border-slate-700/80 bg-slate-950">
+                <img
+                  src={shareAnalysisModal.imageUrl}
+                  alt={`${shareAnalysisModal.symbol} ${shareAnalysisModal.timeframe}`}
+                  className="w-full h-auto max-h-56 object-contain"
+                />
+              </div>
+            )}
+
+            <p className="mt-3 text-xs text-slate-300 leading-relaxed">
+              {isEn
+                ? `Anyone clicking this link will see your ${shareAnalysisModal.symbol} (${String(shareAnalysisModal.timeframe).toUpperCase()}) chart with all ${shareAnalysisModal.drawingsCount} drawn analyses — and social previews display this photo!`
+                : `Toute personne qui clique sur ce lien verra votre graphique ${shareAnalysisModal.symbol} (${String(shareAnalysisModal.timeframe).toUpperCase()}) avec vos ${shareAnalysisModal.drawingsCount} tracés — et l'aperçu du lien affichera directement cette photo !`}
+            </p>
+
+            <div className="mt-3 flex items-center gap-2">
+              <input
+                type="text"
+                readOnly
+                value={shareAnalysisModal.shareUrl || ''}
+                onFocus={(e) => e.target.select()}
+                className="flex-1 rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-mono text-cyan-300 outline-none"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(shareAnalysisModal.shareUrl);
+                    toast.success(isEn ? 'Link copied!' : 'Lien copié !');
+                  } catch {
+                    toast.error(isEn ? 'Unable to copy link' : 'Impossible de copier le lien');
+                  }
+                }}
+                className="rounded-xl bg-cyan-500 hover:bg-cyan-400 px-3.5 py-2 text-xs font-black text-slate-950 transition shrink-0"
+              >
+                {isEn ? 'Copy' : 'Copier'}
+              </button>
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <a
+                href={`https://wa.me/?text=${encodeURIComponent(
+                  (isEn
+                    ? `Check out my live ${shareAnalysisModal.symbol} (${String(shareAnalysisModal.timeframe).toUpperCase()}) analysis on AIScanner: `
+                    : `Regarde mon analyse ${shareAnalysisModal.symbol} (${String(shareAnalysisModal.timeframe).toUpperCase()}) en direct sur AIScanner : `) +
+                    shareAnalysisModal.shareUrl
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex-1 text-center rounded-xl bg-emerald-600 hover:bg-emerald-500 px-3 py-2 text-xs font-bold text-white transition"
+              >
+                WhatsApp
+              </a>
+              <a
+                href={`https://t.me/share/url?url=${encodeURIComponent(shareAnalysisModal.shareUrl)}&text=${encodeURIComponent(
+                  isEn
+                    ? `My ${shareAnalysisModal.symbol} (${String(shareAnalysisModal.timeframe).toUpperCase()}) chart analysis on AIScanner`
+                    : `Mon analyse graphique ${shareAnalysisModal.symbol} (${String(shareAnalysisModal.timeframe).toUpperCase()}) sur AIScanner`
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex-1 text-center rounded-xl bg-sky-600 hover:bg-sky-500 px-3 py-2 text-xs font-bold text-white transition"
+              >
+                Telegram
+              </a>
+              {typeof navigator !== 'undefined' && typeof navigator.share === 'function' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator
+                      .share({
+                        title: `AIScanner — ${shareAnalysisModal.symbol} (${String(shareAnalysisModal.timeframe).toUpperCase()})`,
+                        url: shareAnalysisModal.shareUrl,
+                      })
+                      .catch(() => {});
+                  }}
+                  className="flex-1 rounded-xl border border-slate-700 bg-slate-800 hover:bg-slate-700 px-3 py-2 text-xs font-bold text-slate-100 transition"
+                >
+                  {isEn ? 'More...' : 'Plus...'}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { jest } from '@jest/globals';
 import User, { FREE_PLAN_LIMITS } from '../src/models/User.js';
 import { requireFullAccess } from '../src/middleware/auth.js';
+import { FEATURE_OG_CATALOG, injectOpenGraphMeta, toAbsoluteUrl } from '../src/utils/ogMeta.js';
 
 describe('Free Plan limits, quotas & paid/trial full access', () => {
   it('enforces 10 AI Scanner scans and 10 backtesting sessions/day on Free Plan while Paid & Trial have full access', async () => {
@@ -108,5 +109,74 @@ describe('Free Plan limits, quotas & paid/trial full access', () => {
     expect(next).toHaveBeenCalledTimes(1);
     expect(err?.statusCode).toBe(403);
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it('enforces cumulative 30 drawing tools limit on Free Plan (even if deleted or across days), while Paid/Trial remain unlimited', async () => {
+    const freeUser = new User({
+      email: 'draw30@example.com',
+      password: 'Password123',
+      subscription: { plan: 'free', status: 'active' },
+      backtestUsage: { dateKey: '2026-01-01', sessionsToday: 10, drawingToolsUsed: 0 },
+    });
+    freeUser.save = jest.fn(async () => freeUser);
+
+    for (let i = 1; i <= 30; i += 1) {
+      const r = await freeUser.consumeDrawingTool();
+      expect(r.allowed).toBe(true);
+      expect(r.capabilities.drawingToolsUsed).toBe(i);
+      expect(r.capabilities.drawingToolsRemaining).toBe(30 - i);
+    }
+
+    // Even if user clears all drawings and starts a new day backtest session, cumulative drawingToolsUsed stays 30!
+    freeUser.preferences.backtestDrawings = [];
+    const nextDaySession = await freeUser.consumeBacktestSession();
+    expect(nextDaySession.allowed).toBe(true);
+    expect(nextDaySession.capabilities.drawingToolsUsed).toBe(30);
+
+    // 31st drawing tool placement MUST be blocked
+    const thirtyFirst = await freeUser.consumeDrawingTool();
+    expect(thirtyFirst.allowed).toBe(false);
+    expect(thirtyFirst.capabilities.drawingToolsRemaining).toBe(0);
+
+    // Paid subscriber has unlimited drawing tools even past 30
+    const paidUser = new User({
+      email: 'drawpaid@example.com',
+      password: 'Password123',
+      subscription: {
+        plan: '1mois',
+        status: 'active',
+        endDate: new Date(Date.now() + 30 * 86400 * 1000),
+      },
+      backtestUsage: { dateKey: '2026-12-20', sessionsToday: 5, drawingToolsUsed: 45 },
+    });
+    paidUser.save = jest.fn(async () => paidUser);
+    const paidRes = await paidUser.consumeDrawingTool();
+    expect(paidRes.allowed).toBe(true);
+    expect(paidRes.capabilities.maxDrawingTools).toBe(-1);
+  });
+
+  it('injects rich Open Graph chart preview image tags for /feature/backtesting and /share/chart/:shareId', () => {
+    const baseHtml = `<!doctype html><html><head><title>Old</title><meta property="og:title" content="Old" /><meta name="description" content="Old" /></head><body></body></html>`;
+    const featureOg = FEATURE_OG_CATALOG.backtesting;
+    const htmlFeature = injectOpenGraphMeta(baseHtml, {
+      title: featureOg.title,
+      description: featureOg.description,
+      image: toAbsoluteUrl(featureOg.image, 'https://chartscanner.online'),
+      url: 'https://chartscanner.online/feature/backtesting',
+    });
+
+    expect(htmlFeature).toContain('property="og:image" content="https://chartscanner.online/og-backtesting.png"');
+    expect(htmlFeature).toContain('name="twitter:card" content="summary_large_image"');
+    expect(htmlFeature).toContain('Backtesting &amp; Replay');
+    expect(htmlFeature).not.toContain('content="Old"');
+
+    const htmlShare = injectOpenGraphMeta(baseHtml, {
+      title: 'EURUSD (H4) — Analyse partagée par Alex',
+      description: 'Consultez l’analyse graphique complète',
+      image: toAbsoluteUrl('/uploads/shares/abc123.jpg', 'https://chartscanner.online'),
+      url: 'https://chartscanner.online/share/chart/abc123',
+    });
+    expect(htmlShare).toContain('content="https://chartscanner.online/uploads/shares/abc123.jpg"');
+    expect(htmlShare).toContain('EURUSD (H4)');
   });
 });

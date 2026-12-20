@@ -27,6 +27,7 @@ export const DEFAULT_PLANS = [
       'Résultats statistiques standards',
       'Accès aux paramètres de base',
       '10 scans AI Scanner inclus',
+      '30 utilisations d’outils de tracé graphique',
     ],
     isActive: true,
     trial: { enabled: false, days: 0 },

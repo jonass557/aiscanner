@@ -142,6 +142,7 @@ export const userApi = {
   changePassword: (payload) => api.patch('/users/password', payload),
   changeSubscription: (plan) => api.post('/users/subscription', { plan }),
   recordBacktestSession: () => api.post('/users/backtest-session'),
+  recordDrawingToolUse: () => api.post('/users/drawing-tool-use'),
   getPreferences: () => api.get('/users/preferences'),
   updatePreferences: (payload) => api.patch('/users/preferences', payload),
 };
@@ -263,4 +264,9 @@ export const partnershipApi = {
   adminReleaseCommissions: () => api.post('/partnership/admin/release-commissions'),
   adminWithdraw: (payload) => api.post('/partnership/admin/withdraw', payload),
   adminVerifyPayout: (payload) => api.post('/partnership/admin/payout/verify', payload),
+};
+
+export const shareApi = {
+  createChartShare: (payload) => api.post('/share/chart', payload, { timeout: 60000 }),
+  getChartShare: (shareId) => api.get(`/share/chart/${encodeURIComponent(shareId)}`),
 };

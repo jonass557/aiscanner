@@ -125,6 +125,24 @@ export const recordBacktestSession = asyncHandler(async (req, res) => {
 });
 
 /**
+ * POST /users/drawing-tool-use
+ * Records a chart drawing tool placement and enforces the 30 lifetime cumulative quota on Free Plan
+ * (deleting drawings never restores this quota).
+ */
+export const recordDrawingToolUse = asyncHandler(async (req, res) => {
+  const result = await req.user.consumeDrawingTool();
+  if (!result.allowed) {
+    throw ApiError.forbidden(
+      'Limite atteinte : 30 outils de tracé utilisés sur le Plan Gratuit (supprimés ou non). Passez à un plan payant pour utiliser tous les outils sans aucune limite.'
+    );
+  }
+  return sendSuccess(res, {
+    message: 'Outil graphique enregistré.',
+    data: { capabilities: result.capabilities },
+  });
+});
+
+/**
  * GET /users/preferences
  * Returns the current user's trading preferences (with schema defaults).
  */

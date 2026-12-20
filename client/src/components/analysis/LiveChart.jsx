@@ -44,6 +44,7 @@ import ChartDrawingOverlay from '../chart/ChartDrawingOverlay.jsx';
 import TradingViewContextMenu, { ChartTableViewModal, ChartObjectTreeModal } from '../chart/TradingViewContextMenu.jsx';
 import TradingViewSettingsModal from '../chart/TradingViewSettingsModal.jsx';
 import { DEFAULT_TV_SETTINGS } from '../chart/tradingViewConstants.js';
+import { useLanguage } from '../../context/LanguageContext.jsx';
 
 const POPULAR_SYMBOLS = [
   'EUR/USD',
@@ -120,6 +121,8 @@ export default function LiveChart({
       setActiveTf(normalizeTimeframe(initialTf));
     }
   }, [initialTf]);
+  const { lang } = useLanguage();
+  const isEn = lang === 'en';
   const [candles, setCandles] = useState([]);
   const [chartHeight, setChartHeight] = useState(() => (singleSignalMode ? 440 : 480));
   const [loading, setLoading] = useState(false);
@@ -630,7 +633,7 @@ export default function LiveChart({
             lineWidth: 1.5,
             lineStyle: LineStyle.Dotted,
             axisLabelVisible: true,
-            title: getLineTitle(isBsl ? 'BSL' : 'SSL', `LIQUIDITÉ ${liq.type}`),
+            title: getLineTitle(isBsl ? 'BSL' : 'SSL', isEn ? `LIQUIDITY ${liq.type}` : `LIQUIDITÉ ${liq.type}`),
           });
           linesRef.current.push(line);
         });
@@ -646,7 +649,9 @@ export default function LiveChart({
           axisLabelVisible: true,
           title: getLineTitle(
             strategicOverlay.direction === 'BUY' ? '▲ ENTRY' : '▼ ENTRY',
-            `ENTRÉE ${strategicOverlay.direction} (${strategicOverlay.entry})`
+            isEn
+              ? `ENTRY ${strategicOverlay.direction} (${strategicOverlay.entry})`
+              : `ENTRÉE ${strategicOverlay.direction} (${strategicOverlay.entry})`
           ),
         });
         linesRef.current.push(lineEntry);
@@ -710,7 +715,7 @@ export default function LiveChart({
       }
       } // end else hasExplicitSignal
     }
-  }, [candles, strategicOverlay, autoTrace, labelMode, getLineTitle, singleSignalMode]);
+  }, [candles, strategicOverlay, autoTrace, labelMode, getLineTitle, singleSignalMode, isEn]);
 
   const lastBar = candles[candles.length - 1];
 

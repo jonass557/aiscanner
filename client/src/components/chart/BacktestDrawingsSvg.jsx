@@ -727,6 +727,7 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
   return (
     <svg
       ref={svgRef}
+      data-backtest-drawings="true"
       onPointerDown={handleOverlayPointerDown}
       onPointerMove={handleOverlayPointerMove}
       onPointerLeave={() => { if (laserPos) setLaserPos(null); }}

@@ -48,6 +48,7 @@ import {
   getProviderRowsForSymbol,
 } from './tradingViewConstants.js';
 import TradingViewSettingsModal from './TradingViewSettingsModal.jsx';
+import { useLanguage } from '../../context/LanguageContext.jsx';
 
 export default function TradingViewNavbar({
   mode = 'chart', // 'backtesting' | 'chart'
@@ -86,6 +87,7 @@ export default function TradingViewNavbar({
   onOpenOrderPanel,
   rightSlot = null,
 }) {
+  const { lang } = useLanguage();
   const isBacktesting = mode === 'backtesting';
   const [openMenu, setOpenMenu] = useState(null); // 'symbol' | 'switchData' | 'compare' | 'timeframe' | 'chartType' | 'indicators' | 'alert' | 'layout' | 'quickSearch' | 'settings' | 'shareIdea' | 'trade'
   const [analysisModal, setAnalysisModal] = useState(null); // null | 'technicals' | 'seasonals' | 'news' | 'community'
@@ -1046,7 +1048,7 @@ export default function TradingViewNavbar({
                   type="text"
                   value={indSearch}
                   onChange={(e) => setIndSearch(e.target.value)}
-                  placeholder="Rechercher un indicateur..."
+                  placeholder={lang === 'en' ? 'Search indicator...' : 'Rechercher un indicateur...'}
                   className="w-full bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none"
                 />
               </div>

@@ -154,9 +154,11 @@ const userSchema = new mongoose.Schema(
     },
 
     // Daily Backtesting session tracking (enforces 10 sessions/day on Free Plan)
+    // and cumulative drawing tools counter (enforces 30 lifetime placements on Free Plan, never decremented on delete)
     backtestUsage: {
       dateKey: { type: String, default: '' }, // YYYY-MM-DD (UTC)
       sessionsToday: { type: Number, default: 0 },
+      drawingToolsUsed: { type: Number, default: 0 },
     },
 
     // Trading preferences — personalize AI Trading Assistant responses.
@@ -202,6 +204,7 @@ export const FREE_PLAN_LIMITS = {
   maxScans: 10,
   maxSavedStrategies: 1,
   maxBacktestSessionsPerDay: 10,
+  maxDrawingTools: 30,
 };
 
 const getUtcDateKey = (date = new Date()) => date.toISOString().slice(0, 10);
@@ -290,6 +293,7 @@ userSchema.methods.getPlanCapabilities = function () {
   );
   const today = getUtcDateKey();
   const sessionsToday = this.backtestUsage?.dateKey === today ? Number(this.backtestUsage.sessionsToday || 0) : 0;
+  const drawingToolsUsed = Number(this.backtestUsage?.drawingToolsUsed || 0);
   const scansUsed = Number(this.subscription?.scansUsed || 0);
 
   return {
@@ -306,6 +310,11 @@ userSchema.methods.getPlanCapabilities = function () {
     backtestSessionsRemaining: fullAccess
       ? -1
       : Math.max(0, FREE_PLAN_LIMITS.maxBacktestSessionsPerDay - sessionsToday),
+    maxDrawingTools: fullAccess ? -1 : FREE_PLAN_LIMITS.maxDrawingTools,
+    drawingToolsUsed,
+    drawingToolsRemaining: fullAccess
+      ? -1
+      : Math.max(0, FREE_PLAN_LIMITS.maxDrawingTools - drawingToolsUsed),
     allowedFeatures: fullAccess
       ? ['all']
       : ['overview', 'backtesting', 'scanner', 'settings', 'profile', 'subscription'],
@@ -327,8 +336,13 @@ userSchema.methods.useScan = async function () {
 // Record one backtesting session (enforces 10/day cap on Free Plan)
 userSchema.methods.consumeBacktestSession = async function () {
   const today = getUtcDateKey();
+  const existingToolsUsed = Number(this.backtestUsage?.drawingToolsUsed || 0);
   if (!this.backtestUsage || this.backtestUsage.dateKey !== today) {
-    this.backtestUsage = { dateKey: today, sessionsToday: 0 };
+    this.backtestUsage = {
+      dateKey: today,
+      sessionsToday: 0,
+      drawingToolsUsed: existingToolsUsed,
+    };
   }
 
   if (!this.hasFullAccess() && this.backtestUsage.sessionsToday >= FREE_PLAN_LIMITS.maxBacktestSessionsPerDay) {
@@ -336,6 +350,23 @@ userSchema.methods.consumeBacktestSession = async function () {
   }
 
   this.backtestUsage.sessionsToday += 1;
+  await this.save();
+  return { allowed: true, capabilities: this.getPlanCapabilities() };
+};
+
+// Record one chart drawing tool placement (enforces 30 lifetime cumulative cap on Free Plan — never decremented on delete)
+userSchema.methods.consumeDrawingTool = async function () {
+  const today = getUtcDateKey();
+  if (!this.backtestUsage) {
+    this.backtestUsage = { dateKey: today, sessionsToday: 0, drawingToolsUsed: 0 };
+  }
+  const currentUsed = Number(this.backtestUsage.drawingToolsUsed || 0);
+
+  if (!this.hasFullAccess() && currentUsed >= FREE_PLAN_LIMITS.maxDrawingTools) {
+    return { allowed: false, capabilities: this.getPlanCapabilities() };
+  }
+
+  this.backtestUsage.drawingToolsUsed = currentUsed + 1;
   await this.save();
   return { allowed: true, capabilities: this.getPlanCapabilities() };
 };

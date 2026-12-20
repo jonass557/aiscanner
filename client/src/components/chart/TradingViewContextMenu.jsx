@@ -16,8 +16,10 @@ import {
   X,
   Table as TableIcon,
   Layers,
+  Share2,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
+import { useLanguage } from '../../context/LanguageContext.jsx';
 
 /**
  * Exact TradingView Right-Click Chart Context Menu + functional Table View & Object Tree modals.
@@ -34,6 +36,7 @@ export default function TradingViewContextMenu({
   lockVerticalCursor = false,
   onClose,
   onResetChartView,
+  onShareAnalysis,
   onCopyPrice,
   onPasteDrawing,
   onAddAlert,
@@ -49,6 +52,8 @@ export default function TradingViewContextMenu({
   onRemoveAllDrawings,
   onOpenSettings,
 }) {
+  const { lang } = useLanguage();
+  const isEn = lang === 'en';
   const menuRef = useRef(null);
   const [tplSubOpen, setTplSubOpen] = useState(false);
   const [savedTemplates, setSavedTemplates] = useState(() => {
@@ -90,7 +95,7 @@ export default function TradingViewContextMenu({
   const isBelowOrEqualMarket = !Number.isFinite(mktNum) || !Number.isFinite(priceNum) || priceNum <= mktNum;
 
   const menuW = 285;
-  const menuH = 445;
+  const menuH = 490;
   const winW = typeof window !== 'undefined' ? window.innerWidth : 1280;
   const winH = typeof window !== 'undefined' ? window.innerHeight : 800;
   const left = Math.max(8, Math.min(position.x, winW - menuW - 12));
@@ -141,10 +146,30 @@ export default function TradingViewContextMenu({
       >
         <span className="flex items-center gap-2.5 min-w-0">
           <RotateCcw className="h-4 w-4 text-slate-600 shrink-0" />
-          <span className="truncate">Reset chart view</span>
+          <span className="truncate">{isEn ? 'Reset chart view' : 'Réinitialiser la vue'}</span>
         </span>
         <span className="text-[11px] text-slate-400 shrink-0">Alt + R</span>
       </button>
+
+      {/* 1b. Share my analysis (captures chart photo + interactive drawings link) */}
+      {onShareAnalysis && (
+        <button
+          type="button"
+          onClick={() => {
+            onShareAnalysis?.();
+            onClose?.();
+          }}
+          className="w-full flex items-center justify-between gap-3 px-3 py-1.5 text-left text-[13px] font-semibold text-cyan-700 hover:bg-cyan-50 transition-colors cursor-pointer"
+        >
+          <span className="flex items-center gap-2.5 min-w-0">
+            <Share2 className="h-4 w-4 text-cyan-600 shrink-0" />
+            <span className="truncate">{isEn ? 'Share my analysis' : 'Partager mon analyse'}</span>
+          </span>
+          <span className="rounded bg-cyan-100 px-1.5 py-0.5 text-[10px] font-bold text-cyan-700 shrink-0">
+            {isEn ? 'Link + Photo' : 'Lien + Photo'}
+          </span>
+        </button>
+      )}
 
       <div className="my-1 border-t border-slate-100" />
 

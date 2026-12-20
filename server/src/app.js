@@ -17,6 +17,8 @@ import { getDbDiagnostics } from './config/database.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { apiLimiter } from './middleware/rateLimiter.js';
 import routes from './routes/index.js';
+import SharedChart from './models/SharedChart.js';
+import { FEATURE_OG_CATALOG, injectOpenGraphMeta, toAbsoluteUrl } from './utils/ogMeta.js';
 
 /**
  * Builds and configures the Express application.
@@ -58,13 +60,13 @@ const createApp = () => {
   // verified against the exact bytes received (SebPay payment webhooks).
   app.use(
     express.json({
-      limit: '5mb',
+      limit: '8mb',
       verify: (req, _res, buf) => {
         req.rawBody = buf.toString('utf8');
       },
     })
   );
-  app.use(express.urlencoded({ extended: true, limit: '5mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '8mb' }));
 
   // Sanitize against NoSQL injection
   app.use(mongoSanitize());
@@ -97,6 +99,15 @@ const createApp = () => {
   // API routes
   app.use('/api/v1', routes);
 
+  // Always serve uploaded share snapshots from server/public/uploads
+  const uploadsDir = path.resolve(__dirname, '../public/uploads');
+  app.use(
+    '/uploads',
+    express.static(uploadsDir, {
+      maxAge: '30d',
+    })
+  );
+
   // Serve frontend static build if present (e.g. on cPanel or single-dyno production)
   const clientDistPath = path.resolve(__dirname, '../../client/dist');
   const localDistPath = path.resolve(__dirname, '../public');
@@ -115,14 +126,90 @@ const createApp = () => {
         },
       })
     );
-    app.get('*', (req, res, next) => {
+    app.get('*', async (req, res, next) => {
       if (req.path.startsWith('/api') || req.path.startsWith('/health')) {
         return next();
       }
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
       res.setHeader('Pragma', 'no-cache');
       res.setHeader('Expires', '0');
-      res.sendFile(path.join(targetDist, 'index.html'));
+
+      const indexPath = path.join(targetDist, 'index.html');
+      try {
+        const proto = (req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+        const host = (req.headers['x-forwarded-host'] || req.get('host') || '').split(',')[0].trim();
+        const origin = host ? `${proto}://${host}` : String(config.frontendUrl || '').replace(/\/+$/, '');
+        const pageUrl = origin ? `${origin}${req.originalUrl}` : req.originalUrl;
+
+        const featureMatch = req.path.match(/^\/feature\/([a-z0-9-]+)\/?$/i);
+        const chartShareMatch = req.path.match(/^\/share\/chart\/([A-Za-z0-9_-]+)\/?$/);
+
+        if (featureMatch) {
+          const slug = featureMatch[1].toLowerCase();
+          const meta = FEATURE_OG_CATALOG[slug] || {
+            title: 'AIScanner — Plateforme IA de Trading & Backtesting',
+            description:
+              'Explorez le graphique interactif, Backtesting & Replay ×8 et l’analyse IA institutionnelle sur AIScanner.',
+            image: '/og-backtesting.png',
+          };
+          const rawHtml = fs.readFileSync(indexPath, 'utf8');
+          const html = injectOpenGraphMeta(rawHtml, {
+            title: meta.title,
+            description: meta.description,
+            image: toAbsoluteUrl(meta.image, origin),
+            url: pageUrl,
+            imageAlt: meta.title,
+          });
+          return res.type('html').send(html);
+        }
+
+        if (chartShareMatch) {
+          const shareId = chartShareMatch[1];
+          let sharedDoc = null;
+          if (mongoose.connection.readyState === 1) {
+            try {
+              sharedDoc = await SharedChart.findOne({ shareId }).lean();
+            } catch (dbErr) {
+              logger.warn(`SharedChart OG lookup failed for ${shareId}: ${dbErr.message}`);
+            }
+          }
+          const rawHtml = fs.readFileSync(indexPath, 'utf8');
+          const drawingsCount = Array.isArray(sharedDoc?.drawings) ? sharedDoc.drawings.length : 0;
+          const title = sharedDoc
+            ? `${sharedDoc.symbol} (${String(sharedDoc.timeframe || '1h').toUpperCase()}) — Analyse partagée par ${sharedDoc.authorName || 'Trader AIScanner'}`
+            : 'AIScanner — Analyse Graphique Partagée';
+          const description = sharedDoc
+            ? `Consultez l’analyse graphique complète de ${sharedDoc.symbol} (${String(sharedDoc.timeframe || '1h').toUpperCase()}) avec ${drawingsCount} tracé${drawingsCount > 1 ? 's' : ''} interactif${drawingsCount > 1 ? 's' : ''} sur AIScanner.`
+            : 'Cliquez pour ouvrir cette analyse graphique interactive et le Backtesting & Replay ×8 sur AIScanner.';
+          const image = toAbsoluteUrl(sharedDoc?.imageUrl || '/og-backtesting.png', origin);
+          const html = injectOpenGraphMeta(rawHtml, {
+            title,
+            description,
+            image,
+            url: pageUrl,
+            imageAlt: title,
+          });
+          return res.type('html').send(html);
+        }
+
+        // Root / landing fallback also gets absolute og:image URL so WhatsApp/Telegram always renders the chart preview
+        if (req.path === '/' || req.path === '/tools' || req.path === '/plans') {
+          const rawHtml = fs.readFileSync(indexPath, 'utf8');
+          const html = injectOpenGraphMeta(rawHtml, {
+            title: 'AIScanner — Backtesting & Replay ×8 + Analyse IA de Graphiques',
+            description:
+              'Graphiques institutionnels, Order Blocks, FVG, Replay historique ×8 et AI Chart Scanner pour traders Forex, Or & Crypto.',
+            image: toAbsoluteUrl('/og-backtesting.png', origin),
+            url: pageUrl,
+            imageAlt: 'AIScanner Trading Chart & Backtesting Replay',
+          });
+          return res.type('html').send(html);
+        }
+      } catch (ogErr) {
+        logger.warn(`OG meta injection skipped: ${ogErr.message}`);
+      }
+
+      return res.sendFile(indexPath);
     });
   }
 

@@ -408,14 +408,17 @@ export default function DashboardLayout() {
             {/* Live Subscription Countdown Pill */}
             <SubscriptionCountdown user={user} isLifetime={isLifetime} isFreePlan={isFreePlan} canScan={canScan} lang={lang} variant="pill" />
 
-            {/* Language Switcher Button */}
+            {/* Language Switcher Button (explicitly highlights active FR or EN language) */}
             <button
               onClick={toggleLanguage}
-              className="flex items-center gap-1 rounded-lg border border-[#1E2B4E] bg-[#101730] px-1.5 py-1 sm:px-2.5 text-[10px] sm:text-xs font-bold text-slate-200 hover:bg-[#182246] transition shadow-sm whitespace-nowrap shrink-0"
-              title="Changer de langue / Switch language"
+              data-no-auto-translate="true"
+              className="flex items-center gap-1 rounded-lg border border-[#1E2B4E] bg-[#101730] px-1.5 py-1 sm:px-2 text-[10px] sm:text-xs font-bold text-slate-200 hover:bg-[#182246] transition shadow-sm whitespace-nowrap shrink-0"
+              title={lang === 'fr' ? 'Passer en Anglais (Switch to English)' : 'Switch to French (Passer en Français)'}
             >
               <Globe className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-cyan-400 shrink-0" />
-              <span>{lang === 'fr' ? 'EN' : 'FR'}</span>
+              <span className={lang === 'fr' ? 'text-cyan-300 font-black' : 'text-slate-500'}>FR</span>
+              <span className="text-slate-600">/</span>
+              <span className={lang === 'en' ? 'text-cyan-300 font-black' : 'text-slate-500'}>EN</span>
             </button>
 
             <div className="flex items-center gap-2 shrink-0">

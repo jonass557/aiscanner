@@ -161,7 +161,8 @@ const TIMEFRAMES = [
 
 export default function ChartVision() {
   const { user } = useAuth();
-  const { t } = useLanguage();
+  const { t, lang } = useLanguage();
+  const isEn = lang === 'en';
 
   const [activeCategory, setActiveCategory] = useState('forex');
   const [selectedPair, setSelectedPair] = useState(PAIRS_BY_CAT.forex[0]);
@@ -515,7 +516,7 @@ export default function ChartVision() {
             lineWidth: 1.5,
             lineStyle: LineStyle.Dotted,
             axisLabelVisible: false,
-            title: `LIQUIDITÉ ${liq.type}`,
+            title: isEn ? `LIQUIDITY ${liq.type}` : `LIQUIDITÉ ${liq.type}`,
           });
           linesRef.current.push(lineLiq);
         });
@@ -529,7 +530,7 @@ export default function ChartVision() {
           lineWidth: 2,
           lineStyle: LineStyle.Solid,
           axisLabelVisible: true,
-          title: `ENTRÉE ${analysis.direction} (${analysis.entry})`,
+          title: isEn ? `ENTRY ${analysis.direction} (${analysis.entry})` : `ENTRÉE ${analysis.direction} (${analysis.entry})`,
         });
         linesRef.current.push(lineEntry);
       }
@@ -630,7 +631,7 @@ export default function ChartVision() {
 
     updateOverlaysRef.current = updateOverlays;
     updateOverlays();
-  }, [candles, analysis, autoTrace, selectedPair]);
+  }, [candles, analysis, autoTrace, selectedPair, isEn]);
 
   // Combined strategies list (Defaults + Admin DB + Saved User Strategy)
   const mergedStrategies = useMemo(() => {
@@ -1114,10 +1115,10 @@ export default function ChartVision() {
                 <span className="h-2 w-2 rounded-full bg-emerald-500" /> Demand OB
               </span>
               <span className="flex items-center gap-1 text-sky-400">
-                <span className="h-2 w-2 rounded-full bg-sky-400" /> Liquidité
+                <span className="h-2 w-2 rounded-full bg-sky-400" /> {isEn ? 'Liquidity' : 'Liquidité'}
               </span>
               <span className="flex items-center gap-1 text-blue-400">
-                <span className="h-2 w-2 rounded-full bg-blue-500" /> Ordre Auto
+                <span className="h-2 w-2 rounded-full bg-blue-500" /> {isEn ? 'Auto Order' : 'Ordre Auto'}
               </span>
             </div>
           </div>
@@ -1217,7 +1218,9 @@ export default function ChartVision() {
               }}
             >
               <span>↕</span>
-              <span className="font-semibold">Étirer graphique ({chartHeight}px)</span>
+              <span className="font-semibold">
+                {isEn ? `Resize chart (${Math.round(chartHeight)}px)` : `Étirer graphique (${Math.round(chartHeight)}px)`}
+              </span>
             </div>
             <div className="flex items-center gap-1.5">
               <button
@@ -1278,8 +1281,14 @@ export default function ChartVision() {
                 <span>C: <strong className="text-gray-200">{lastCandle.close}</strong></span>
               </div>
               <div className="flex items-center gap-3">
-                <span className="text-gray-500">Bougies chargées : {candles.length}</span>
-                <span>Dernière bougie : {new Date(lastCandle.time * 1000).toLocaleTimeString()}</span>
+                <span className="text-gray-500">
+                  {isEn ? `Loaded candles: ${candles.length}` : `Bougies chargées : ${candles.length}`}
+                </span>
+                <span>
+                  {isEn
+                    ? `Last candle: ${new Date(lastCandle.time * 1000).toLocaleTimeString('en-US')}`
+                    : `Dernière bougie : ${new Date(lastCandle.time * 1000).toLocaleTimeString('fr-FR')}`}
+                </span>
               </div>
             </div>
           )}

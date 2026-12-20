@@ -1,4 +1,8 @@
 import { createContext, useContext, useEffect, useState } from 'react';
+import {
+  installEnglishDomTranslator,
+  uninstallEnglishDomTranslator,
+} from '../utils/autoTranslateEn.js';
 
 /**
  * Système complet de localisation / internationalisation (Français / Anglais).
@@ -373,6 +377,19 @@ export const LanguageProvider = ({ children }) => {
 
   useEffect(() => {
     localStorage.setItem('acs_lang', lang);
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = lang;
+    }
+    if (lang === 'en') {
+      installEnglishDomTranslator();
+    } else {
+      uninstallEnglishDomTranslator(true);
+    }
+    return () => {
+      if (lang === 'en') {
+        uninstallEnglishDomTranslator(false);
+      }
+    };
   }, [lang]);
 
   const toggleLanguage = () => {
