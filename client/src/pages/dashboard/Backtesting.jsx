@@ -808,6 +808,62 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
     toast.success('Paramètres TradingView appliqués');
   }, []);
 
+  const handleTakeSnapshot = useCallback(() => {
+    try {
+      if (chartInstanceRef.current && typeof chartInstanceRef.current.takeScreenshot === 'function') {
+        const canvas = chartInstanceRef.current.takeScreenshot();
+        const url = canvas.toDataURL('image/png');
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `aiscanner_${selectedPair.symbol}_${timeframe}_snapshot.png`;
+        a.click();
+        toast.success('Snapshot PNG téléchargé !');
+        return;
+      }
+    } catch {}
+    toast.error('Impossible de capturer le graphique');
+  }, [selectedPair.symbol, timeframe]);
+
+  const handleToggleTvIndicator = useCallback((indId) => {
+    if (indId === 'ema9') setShowEMA9((v) => !v);
+    else if (indId === 'ema21') setShowEMA21((v) => !v);
+    else if (indId === 'ema50') setShowEMA50((v) => !v);
+    else if (indId === 'ema200') setShowEMA200((v) => !v);
+    else if (indId === 'sma20') setShowSMA20((v) => !v);
+    else if (indId === 'sma50') setShowSMA50((v) => !v);
+    else if (indId === 'bollinger') setShowBollinger((v) => !v);
+    else toast.success(`Indicateur "${indId}" activé sur le graphique`);
+  }, []);
+
+  // TradingView Drawing Tools state (persisted across sessions & reloads)
+  const [activeDrawingTool, setActiveDrawingTool] = useState('none');
+  const [pendingPoints, setPendingPoints] = useState([]);
+  const [selectedDrawingId, setSelectedDrawingId] = useState(null);
+  const [editingTextId, setEditingTextId] = useState(null);
+  const [editingTextDraft, setEditingTextDraft] = useState('');
+  const didDragTextRef = useRef(false);
+  const [snapToIndicators, setSnapToIndicators] = useState(false);
+  const [longPressTooltip, setLongPressTooltip] = useState(true);
+  const [isBrushing, setIsBrushing] = useState(false);
+  const [brushPoints, setBrushPoints] = useState([]);
+  const [laserPos, setLaserPos] = useState(null);
+  const [showToolSettings, setShowToolSettings] = useState(false);
+  const [drawings, setDrawings] = useState(() => {
+    if (sharedAnalysis && Array.isArray(sharedAnalysis.drawings)) {
+      return sharedAnalysis.drawings;
+    }
+    if (guestPreview) return [];
+    try {
+      const saved = localStorage.getItem('backtest_drawings');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  }); // [{ id, type, price, time, ... }]
+  const cloudDrawingsHydratedRef = useRef(false);
+  const cloudSyncTimerRef = useRef(null);
+  const [renderTick, setRenderTick] = useState(0);
+
   const captureChartAnalysisDataUrl = useCallback(async () => {
     try {
       const OUT_W = 1200;
@@ -836,8 +892,9 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
       }
 
       // 2. Composite live SVG drawings overlay (rectangles, trendlines, fibs, texts, positions)
-      const svgEl = chartContainerRef.current?.parentElement?.querySelector('svg[data-backtest-drawings="true"]')
-        || chartContainerRef.current?.parentElement?.querySelector('svg');
+      const svgEl =
+        chartContainerRef.current?.parentElement?.querySelector('svg[data-backtest-drawings="true"]') ||
+        chartContainerRef.current?.parentElement?.querySelector('svg');
       if (svgEl) {
         try {
           const rect = chartContainerRef.current.getBoundingClientRect();
@@ -982,62 +1039,6 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
     replayIndex,
     startDate,
   ]);
-
-  const handleTakeSnapshot = useCallback(() => {
-    try {
-      if (chartInstanceRef.current && typeof chartInstanceRef.current.takeScreenshot === 'function') {
-        const canvas = chartInstanceRef.current.takeScreenshot();
-        const url = canvas.toDataURL('image/png');
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `aiscanner_${selectedPair.symbol}_${timeframe}_snapshot.png`;
-        a.click();
-        toast.success('Snapshot PNG téléchargé !');
-        return;
-      }
-    } catch {}
-    toast.error('Impossible de capturer le graphique');
-  }, [selectedPair.symbol, timeframe]);
-
-  const handleToggleTvIndicator = useCallback((indId) => {
-    if (indId === 'ema9') setShowEMA9((v) => !v);
-    else if (indId === 'ema21') setShowEMA21((v) => !v);
-    else if (indId === 'ema50') setShowEMA50((v) => !v);
-    else if (indId === 'ema200') setShowEMA200((v) => !v);
-    else if (indId === 'sma20') setShowSMA20((v) => !v);
-    else if (indId === 'sma50') setShowSMA50((v) => !v);
-    else if (indId === 'bollinger') setShowBollinger((v) => !v);
-    else toast.success(`Indicateur "${indId}" activé sur le graphique`);
-  }, []);
-
-  // TradingView Drawing Tools state (persisted across sessions & reloads)
-  const [activeDrawingTool, setActiveDrawingTool] = useState('none');
-  const [pendingPoints, setPendingPoints] = useState([]);
-  const [selectedDrawingId, setSelectedDrawingId] = useState(null);
-  const [editingTextId, setEditingTextId] = useState(null);
-  const [editingTextDraft, setEditingTextDraft] = useState('');
-  const didDragTextRef = useRef(false);
-  const [snapToIndicators, setSnapToIndicators] = useState(false);
-  const [longPressTooltip, setLongPressTooltip] = useState(true);
-  const [isBrushing, setIsBrushing] = useState(false);
-  const [brushPoints, setBrushPoints] = useState([]);
-  const [laserPos, setLaserPos] = useState(null);
-  const [showToolSettings, setShowToolSettings] = useState(false);
-  const [drawings, setDrawings] = useState(() => {
-    if (sharedAnalysis && Array.isArray(sharedAnalysis.drawings)) {
-      return sharedAnalysis.drawings;
-    }
-    if (guestPreview) return [];
-    try {
-      const saved = localStorage.getItem('backtest_drawings');
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  }); // [{ id, type, price, time, ... }]
-  const cloudDrawingsHydratedRef = useRef(false);
-  const cloudSyncTimerRef = useRef(null);
-  const [renderTick, setRenderTick] = useState(0);
 
   // Crosshair hover candle inspector (full date & time display)
   const [crosshairData, setCrosshairData] = useState(null);
