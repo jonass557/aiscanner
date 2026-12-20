@@ -1,5 +1,5 @@
 import { Component, useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import {
   createChart,
@@ -73,6 +73,7 @@ import { useLanguage } from '../../context/LanguageContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import UpgradeGate from '../../components/common/UpgradeGate.jsx';
 import { shareFeatureLink } from '../../utils/featureCatalog.js';
+import { savePostAuthRedirect } from '../../utils/authRedirect.js';
 import TradingViewNavbar from '../../components/chart/TradingViewNavbar.jsx';
 import TradingViewLeftSidebar from '../../components/chart/TradingViewLeftSidebar.jsx';
 import TradingViewStatusOverlay from '../../components/chart/TradingViewStatusOverlay.jsx';
@@ -390,11 +391,22 @@ const calculateTradePnl = (pos, currentPrice) => {
   return Math.round(pnl * 100) / 100;
 };
 
-export default function Backtesting() {
+export default function Backtesting({ guestPreview = false }) {
   const navigate = useNavigate();
   const { t, lang } = useLanguage();
   const { user, isFreePlan, capabilities, setCapabilities } = useAuth();
   const isEn = lang === 'en';
+  const [guestAuthModal, setGuestAuthModal] = useState(null); // string reason | null
+
+  const requireAuthForGuest = useCallback(
+    (actionLabel = 'cette fonctionnalité') => {
+      if (!guestPreview) return false;
+      savePostAuthRedirect('/dashboard/backtesting');
+      setGuestAuthModal(actionLabel);
+      return true;
+    },
+    [guestPreview]
+  );
 
   // Free Plan daily session (10/day) & saved strategy (max 1) enforcement
   const sessionCountedRef = useRef(false);
@@ -411,6 +423,7 @@ export default function Backtesting() {
   );
 
   useEffect(() => {
+    if (guestPreview) return;
     strategyApi
       .list()
       .then(({ data }) => {
@@ -419,9 +432,13 @@ export default function Backtesting() {
         }
       })
       .catch(() => {});
-  }, []);
+  }, [guestPreview]);
 
   const ensureBacktestSessionAllowed = useCallback(async () => {
+    if (guestPreview) {
+      requireAuthForGuest('le Replay & Backtesting');
+      return false;
+    }
     if (!isFreePlan || sessionCountedRef.current) return true;
     try {
       const { data } = await userApi.recordBacktestSession();
@@ -441,9 +458,10 @@ export default function Backtesting() {
       });
       return false;
     }
-  }, [isFreePlan, setCapabilities]);
+  }, [guestPreview, requireAuthForGuest, isFreePlan, setCapabilities]);
 
   const handleTogglePlay = async () => {
+    if (requireAuthForGuest('le Replay historique')) return;
     if (isPlaying) {
       setIsPlaying(false);
       return;
@@ -744,6 +762,7 @@ export default function Backtesting() {
   const [laserPos, setLaserPos] = useState(null);
   const [showToolSettings, setShowToolSettings] = useState(false);
   const [drawings, setDrawings] = useState(() => {
+    if (guestPreview) return [];
     try {
       const saved = localStorage.getItem('backtest_drawings');
       return saved ? JSON.parse(saved) : [];
@@ -751,6 +770,8 @@ export default function Backtesting() {
       return [];
     }
   }); // [{ id, type, price, time, ... }]
+  const cloudDrawingsHydratedRef = useRef(false);
+  const cloudSyncTimerRef = useRef(null);
   const [renderTick, setRenderTick] = useState(0);
 
   // Crosshair hover candle inspector (full date & time display)
@@ -773,15 +794,57 @@ export default function Backtesting() {
     dragStateRef.current = dragState;
   }, [dragState]);
 
-  // Persist drawings (skip synchronous JSON serialization mid-drag to guarantee 60fps smooth stretching)
+  // Hydrate drawings from user's cloud preferences on login/reconnect so drawings survive logout/device switch
   useEffect(() => {
-    if (dragState) return;
+    if (guestPreview || !user?._id || cloudDrawingsHydratedRef.current) return;
+    cloudDrawingsHydratedRef.current = true;
+    const userKey = `backtest_drawings_${user._id}`;
+    const cloudList = Array.isArray(user?.preferences?.backtestDrawings)
+      ? user.preferences.backtestDrawings
+      : [];
+    let scopedLocal = [];
     try {
-      localStorage.setItem('backtest_drawings', JSON.stringify(drawings));
+      const rawScoped = localStorage.getItem(userKey);
+      if (rawScoped) scopedLocal = JSON.parse(rawScoped);
+    } catch {}
+
+    setDrawings((prev) => {
+      const base = scopedLocal.length > 0 ? scopedLocal : prev;
+      if (cloudList.length === 0) return base;
+      const byId = new Map();
+      for (const item of cloudList) {
+        if (item?.id) byId.set(item.id, item);
+      }
+      for (const item of base) {
+        if (item?.id) byId.set(item.id, item);
+      }
+      return Array.from(byId.values());
+    });
+  }, [guestPreview, user]);
+
+  // Persist drawings locally + debounced cloud sync (skip mid-drag to keep 60fps stretching)
+  useEffect(() => {
+    if (dragState || guestPreview) return;
+    try {
+      const payload = JSON.stringify(drawings);
+      localStorage.setItem('backtest_drawings', payload);
+      if (user?._id) {
+        localStorage.setItem(`backtest_drawings_${user._id}`, payload);
+      }
     } catch (e) {
       console.warn('Failed to save backtest drawings:', e);
     }
-  }, [drawings, dragState]);
+
+    if (user?._id && cloudDrawingsHydratedRef.current) {
+      if (cloudSyncTimerRef.current) clearTimeout(cloudSyncTimerRef.current);
+      cloudSyncTimerRef.current = setTimeout(() => {
+        userApi.updatePreferences({ backtestDrawings: drawings.slice(-300) }).catch(() => {});
+      }, 1200);
+    }
+    return () => {
+      if (cloudSyncTimerRef.current) clearTimeout(cloudSyncTimerRef.current);
+    };
+  }, [drawings, dragState, guestPreview, user]);
 
   // Account Capital & Realistic Trade Simulation ($10,000 initial balance)
   const [balance, setBalance] = useState(() => {
@@ -932,6 +995,10 @@ export default function Backtesting() {
       } catch (_e) {
         // ignore if chart unmounted
       }
+      // Re-sync SVG overlay after Lightweight Charts finishes recalculating price & time scales
+      requestAnimationFrame(() => {
+        setRenderTick((t) => (t + 1) % 1000000);
+      });
     });
   }, []);
 
@@ -959,14 +1026,34 @@ export default function Backtesting() {
 
         if (sorted.length > 0) {
           let newIdx = sorted.length;
+          let restoredCutIdx = 0;
           const keepReplayCursor =
             preserveCurrentTime &&
             (cutModeRef.current || replayIndexRef.current < allCandlesRef.current.length);
-          if (keepReplayCursor && curTimestamp) {
+
+          // Also restore persisted Replay Cut/Cursor on re-login when symbol matches
+          let savedReplayState = null;
+          if (!guestPreview && !preserveCurrentTime) {
+            try {
+              const rawState = localStorage.getItem('backtest_replay_state');
+              if (rawState) {
+                const parsed = JSON.parse(rawState);
+                if (parsed?.symbol === selectedPair.symbol && parsed?.replayTime) {
+                  savedReplayState = parsed;
+                }
+              }
+            } catch {}
+          }
+
+          const targetRestoreTime = keepReplayCursor && curTimestamp
+            ? curTimestamp
+            : savedReplayState?.replayTime || null;
+
+          if (targetRestoreTime) {
             let closestIdx = -1;
             let minDiff = Infinity;
             for (let i = 0; i < sorted.length; i++) {
-              const diff = Math.abs(sorted[i].time - curTimestamp);
+              const diff = Math.abs(sorted[i].time - targetRestoreTime);
               if (diff < minDiff) {
                 minDiff = diff;
                 closestIdx = i;
@@ -974,6 +1061,18 @@ export default function Backtesting() {
             }
             if (closestIdx !== -1 && minDiff < 86400 * 7) {
               newIdx = Math.max(15, closestIdx + 1);
+              if (savedReplayState?.cutTime) {
+                let cIdx = closestIdx;
+                let cMin = Infinity;
+                for (let i = 0; i < sorted.length; i++) {
+                  const d = Math.abs(sorted[i].time - savedReplayState.cutTime);
+                  if (d < cMin) {
+                    cMin = d;
+                    cIdx = i;
+                  }
+                }
+                restoredCutIdx = Math.max(15, cIdx + 1);
+              }
             } else {
               newIdx = sorted.length;
               setCutIndex(0);
@@ -982,6 +1081,7 @@ export default function Backtesting() {
             newIdx = sorted.length;
             setCutIndex(0);
           }
+          if (restoredCutIdx > 0) setCutIndex(restoredCutIdx);
           allCandlesRef.current = sorted;
           replayIndexRef.current = newIdx;
           setAllCandles(sorted);
@@ -1846,6 +1946,9 @@ export default function Backtesting() {
     sessionCountedRef.current = false;
     setCutMode(false);
     setCutIndex(0);
+    try {
+      localStorage.removeItem('backtest_replay_state');
+    } catch {}
     if (allCandlesRef.current.length > 0) {
       const len = allCandlesRef.current.length;
       replayIndexRef.current = len;
@@ -1869,6 +1972,28 @@ export default function Backtesting() {
       handleResetReplay();
     }
   };
+
+  // Persist active Replay Cut/Cursor timestamp so re-login lands on the exact same candle
+  useEffect(() => {
+    if (guestPreview || !allCandles.length || replayIndex <= 0) return;
+    if (replayIndex < allCandles.length || cutIndex > 0) {
+      const replayBar = allCandles[Math.min(allCandles.length - 1, replayIndex - 1)];
+      const cutBar = cutIndex > 0 ? allCandles[Math.min(allCandles.length - 1, cutIndex - 1)] : null;
+      if (replayBar?.time) {
+        try {
+          localStorage.setItem(
+            'backtest_replay_state',
+            JSON.stringify({
+              symbol: selectedPair.symbol,
+              timeframe,
+              replayTime: replayBar.time,
+              cutTime: cutBar?.time || replayBar.time,
+            })
+          );
+        } catch {}
+      }
+    }
+  }, [guestPreview, allCandles, replayIndex, cutIndex, selectedPair.symbol, timeframe]);
 
   // Replay play/pause ticker loop
   useEffect(() => {
@@ -2258,13 +2383,19 @@ export default function Backtesting() {
   const getBarIntervalSec = useCallback(() => {
     const TF_MAP = {
       M1: 60, '1m': 60,
+      M2: 120, '2m': 120,
+      M3: 180, '3m': 180,
       M5: 300, '5m': 300,
       M15: 900, '15m': 900,
       M30: 1800, '30m': 1800,
+      M45: 2700, '45m': 2700,
       H1: 3600, '1h': 3600,
+      H2: 7200, '2h': 7200,
+      H3: 10800, '3h': 10800,
       H4: 14400, '4h': 14400,
       D1: 86400, '1d': 86400,
       W1: 604800, '1w': 604800,
+      MN: 2592000, '1M': 2592000,
     };
     if (TF_MAP[timeframe]) return TF_MAP[timeframe];
     const bars = allCandlesRef.current;
@@ -2292,19 +2423,21 @@ export default function Backtesting() {
       let x = null;
       if (allCandlesRef.current.length > 0 && Number.isFinite(sec)) {
         const bars = allCandlesRef.current;
-        const maxVisIdx = Math.max(0, Math.min(bars.length - 1, (replayIndexRef.current || bars.length) - 1));
+        // Use the full loaded candles array (not just replayIndex) so drawings extended right of a Replay Cut
+        // never shift or collapse across weekends when Replay advances or after re-login.
+        const totalLastIdx = bars.length - 1;
         const firstT = Number(bars[0].time);
-        const lastT = Number(bars[maxVisIdx].time);
+        const lastT = Number(bars[totalLastIdx].time);
         const barSec = getBarIntervalSec();
 
         if (sec >= lastT) {
-          x = ts.logicalToCoordinate(maxVisIdx + (sec - lastT) / barSec);
+          x = ts.logicalToCoordinate(totalLastIdx + (sec - lastT) / barSec);
         } else if (sec <= firstT) {
           x = ts.logicalToCoordinate((sec - firstT) / barSec);
         } else {
           // Binary search bracketing bars [lo, lo+1] so weekend gaps never throw off horizontal alignment
           let lo = 0;
-          let hi = maxVisIdx;
+          let hi = totalLastIdx;
           while (lo + 1 < hi) {
             const mid = (lo + hi) >> 1;
             if (Number(bars[mid].time) <= sec) lo = mid;
@@ -2340,18 +2473,18 @@ export default function Backtesting() {
         if (magnetModeRef.current !== 'off') {
           logical = Math.round(logical);
         }
-        const maxVisIdx = Math.max(0, Math.min(bars.length - 1, (replayIndexRef.current || bars.length) - 1));
+        const totalLastIdx = bars.length - 1;
         const firstT = Number(bars[0].time);
-        const lastT = Number(bars[maxVisIdx].time);
+        const lastT = Number(bars[totalLastIdx].time);
         const barSec = getBarIntervalSec();
         let time;
-        if (logical >= maxVisIdx) {
-          time = lastT + (logical - maxVisIdx) * barSec;
+        if (logical >= totalLastIdx) {
+          time = lastT + (logical - totalLastIdx) * barSec;
         } else if (logical <= 0) {
           time = firstT + logical * barSec;
         } else {
           const lo = Math.floor(logical);
-          const hi = Math.min(maxVisIdx, lo + 1);
+          const hi = Math.min(totalLastIdx, lo + 1);
           const frac = logical - lo;
           const tLo = Number(bars[lo].time);
           const tHi = Number(bars[hi]?.time ?? tLo);
@@ -2793,11 +2926,46 @@ export default function Backtesting() {
   // so stretching never re-renders the entire Backtesting view.
   // Toolbar dragging is handled self-contained inside TradingViewDrawingToolbar.
 
+  const guestRefCode = typeof window !== 'undefined' ? (localStorage.getItem('ai_scanner_ref') || '') : '';
+  const guestRefQuery = guestRefCode ? `&ref=${encodeURIComponent(guestRefCode)}` : '';
+  const guestRedirectQuery = encodeURIComponent('/dashboard/backtesting');
+
   return (
     <div
       ref={chartWrapperRef}
       className="flex flex-col h-[100dvh] w-full bg-[#090d16] text-gray-200 select-none overflow-hidden"
     >
+      {/* Guest Preview Auth Top Bar (shown when opened via a shared Backtesting link) */}
+      {guestPreview && (
+        <div className="flex items-center justify-between gap-2 border-b border-cyan-500/25 bg-[#0b1224] px-3 py-2 text-xs shrink-0 z-40">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="font-black tracking-tight text-sm whitespace-nowrap">
+              <span className="text-white">AI</span>
+              <span className="text-emerald-400">Scanner</span>
+            </span>
+            <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-cyan-500/35 bg-cyan-500/10 px-2.5 py-0.5 text-[10px] font-bold text-cyan-300 truncate">
+              Backtesting &amp; Replay ×8 · Aperçu Live
+            </span>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <Link
+              to={`/login?redirect=${guestRedirectQuery}`}
+              onClick={() => savePostAuthRedirect('/dashboard/backtesting')}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-[11px] font-bold text-slate-200 hover:border-cyan-500/50 hover:text-white transition whitespace-nowrap"
+            >
+              {isEn ? 'Sign in' : 'Se connecter'}
+            </Link>
+            <Link
+              to={`/register?plan=free&redirect=${guestRedirectQuery}${guestRefQuery}`}
+              onClick={() => savePostAuthRedirect('/dashboard/backtesting')}
+              className="rounded-lg bg-gradient-to-r from-cyan-500 to-emerald-400 px-3 py-1.5 text-[11px] font-black text-slate-950 shadow-md hover:brightness-110 transition whitespace-nowrap"
+            >
+              {isEn ? 'Create free account' : 'Créer un compte gratuit'}
+            </Link>
+          </div>
+        </div>
+      )}
+
       {/* 1. TRADINGVIEW TOP NAVBAR (Backtesting Mode: includes Replay & Undo/Redo) */}
       <TradingViewNavbar
         mode="backtesting"
@@ -2878,6 +3046,7 @@ export default function Backtesting() {
         onDeleteAlert={(id) => setTvAlerts((prev) => prev.filter((x) => x.id !== id))}
         isReplayActive={cutMode}
         onToggleReplay={() => {
+          if (requireAuthForGuest('le découpage Replay')) return;
           setCutMode((prev) => !prev);
           if (!cutMode) {
             setIsPlaying(false);
@@ -2885,7 +3054,10 @@ export default function Backtesting() {
           }
         }}
         startDate={startDate}
-        onOpenStartDate={() => setShowDateRangeModal(true)}
+        onOpenStartDate={() => {
+          if (requireAuthForGuest('le choix de date de backtesting')) return;
+          setShowDateRangeModal(true);
+        }}
         canUndo={drawings.length > 0}
         canRedo={redoDrawings.length > 0}
         onUndo={() => {
@@ -2913,7 +3085,10 @@ export default function Backtesting() {
         rightSlot={
           <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
             <button
-              onClick={() => setShowDateRangeModal(true)}
+              onClick={() => {
+                if (requireAuthForGuest('le choix de date de backtesting')) return;
+                setShowDateRangeModal(true);
+              }}
               className="flex items-center gap-1 rounded-lg border border-gray-700 bg-gray-800/80 px-1.5 sm:px-2 py-1 text-[10px] sm:text-[11px] font-bold text-gray-200 hover:border-brand-500 transition shrink-0"
               title={isEn ? 'Backtest start date (Cut Replay)' : 'Date de début du Backtest (Cut Replay)'}
             >
@@ -2924,7 +3099,10 @@ export default function Backtesting() {
               </span>
             </button>
             <button
-              onClick={() => setActiveDrawer(activeDrawer === 'strategies' ? null : 'strategies')}
+              onClick={() => {
+                if (requireAuthForGuest('l’enregistrement de stratégies')) return;
+                setActiveDrawer(activeDrawer === 'strategies' ? null : 'strategies');
+              }}
               className={`flex items-center gap-1 rounded-lg border px-1.5 sm:px-2 py-1 text-[10px] sm:text-[11px] font-bold transition shrink-0 ${
                 activeDrawer === 'strategies'
                   ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
@@ -3007,6 +3185,9 @@ export default function Backtesting() {
             if (c === 'eraser') toast('Mode Gomme : cliquez sur un dessin pour le supprimer', { icon: '🧹' });
           }}
           onSelectTool={(toolId, label) => {
+            if (toolId !== 'none' && toolId !== 'zoom' && requireAuthForGuest('les outils de dessin et d’analyse')) {
+              return;
+            }
             if (multiPointRef.current) finishMultiPointPlacement(true);
             if (toolId === 'none') {
               setActiveDrawingTool('none');
@@ -3106,7 +3287,10 @@ export default function Backtesting() {
           topSlot={
             <>
               <button
-                onClick={() => setActiveDrawer(activeDrawer === 'order' ? null : 'order')}
+                onClick={() => {
+                  if (requireAuthForGuest('le passage d’ordres en backtesting')) return;
+                  setActiveDrawer(activeDrawer === 'order' ? null : 'order');
+                }}
                 className={`p-1.5 rounded-lg transition ${
                   activeDrawer === 'order' ? 'bg-blue-600 text-white' : 'text-slate-300 hover:bg-[#161f38] hover:text-blue-400'
                 }`}
@@ -3115,7 +3299,10 @@ export default function Backtesting() {
                 <PlusCircle className="h-4 w-4" />
               </button>
               <button
-                onClick={() => setActiveDrawer(activeDrawer === 'positions' ? null : 'positions')}
+                onClick={() => {
+                  if (requireAuthForGuest('le suivi des positions')) return;
+                  setActiveDrawer(activeDrawer === 'positions' ? null : 'positions');
+                }}
                 className={`p-1.5 rounded-lg transition relative ${
                   activeDrawer === 'positions' ? 'bg-emerald-600 text-white' : 'text-slate-300 hover:bg-[#161f38] hover:text-emerald-400'
                 }`}
@@ -3184,7 +3371,10 @@ export default function Backtesting() {
             {/* Floating Bottom Bar Replay Controls (moved slightly up above TradingViewBottomBar) */}
             <div className="absolute bottom-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 rounded-xl border border-[#26355c] bg-[#0f1629]/95 px-2.5 py-1 shadow-xl backdrop-blur-md text-slate-200">
             <button
-              onClick={() => setShowDateRangeModal(true)}
+              onClick={() => {
+                if (requireAuthForGuest('le choix de date de backtesting')) return;
+                setShowDateRangeModal(true);
+              }}
               className="p-1.5 rounded-lg text-cyan-300 hover:bg-gray-800 transition"
               title={isEn ? 'Choose Backtest Start Date' : 'Choisir la date de début (Cut automatique)'}
             >
@@ -3192,6 +3382,7 @@ export default function Backtesting() {
             </button>
             <button
               onClick={() => {
+                if (requireAuthForGuest('le découpage Cut Replay')) return;
                 setCutMode(!cutMode);
                 if (!cutMode) toast('Cliquez sur une bougie pour couper et démarrer le Replay.', { icon: '✂️' });
               }}
@@ -4112,6 +4303,50 @@ export default function Backtesting() {
                 reason={upgradeModal.reason}
                 onClose={() => setUpgradeModal(null)}
               />
+            </div>
+          </div>
+        )}
+
+        {/* GUEST AUTH MODAL (shown when a visitor interacts with Backtesting from a shared link) */}
+        {guestAuthModal && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+            <div className="w-full max-w-md rounded-2xl border border-cyan-500/40 bg-[#0d1428] p-6 text-slate-100 shadow-2xl">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-black uppercase text-emerald-300">
+                    Plan Gratuit &amp; Essai Gratuit Disponibles
+                  </span>
+                  <h3 className="mt-2 text-lg font-black text-white">
+                    Connectez-vous pour utiliser {guestAuthModal}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setGuestAuthModal(null)}
+                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <p className="mt-2 text-xs leading-relaxed text-slate-300">
+                Créez votre compte gratuit en quelques secondes (ou connectez-vous) pour utiliser le Replay historique ×8, tracer vos zones, enregistrer vos stratégies et passer vos ordres de backtesting. Vous serez ramené directement ici après connexion.
+              </p>
+              <div className="mt-5 flex flex-col gap-2.5 sm:flex-row">
+                <Link
+                  to={`/register?plan=free&redirect=${guestRedirectQuery}${guestRefQuery}`}
+                  onClick={() => savePostAuthRedirect('/dashboard/backtesting')}
+                  className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-500 to-emerald-400 px-4 py-2.5 text-xs font-black text-slate-950 shadow-lg hover:brightness-110 transition"
+                >
+                  Créer un compte gratuit
+                </Link>
+                <Link
+                  to={`/login?redirect=${guestRedirectQuery}`}
+                  onClick={() => savePostAuthRedirect('/dashboard/backtesting')}
+                  className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-4 py-2.5 text-xs font-bold text-white hover:border-cyan-500/50 transition"
+                >
+                  Se connecter
+                </Link>
+              </div>
             </div>
           </div>
         )}

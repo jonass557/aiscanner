@@ -152,6 +152,7 @@ const PREFERENCE_FIELDS = {
   favoriteMarkets: (v) => (Array.isArray(v) ? v.map(String).slice(0, 20) : undefined),
   favoriteTimeframes: (v) => (Array.isArray(v) ? v.map(String).slice(0, 20) : undefined),
   language: (v) => (['fr', 'en'].includes(v) ? v : undefined),
+  backtestDrawings: (v) => (Array.isArray(v) ? v.slice(0, 300) : undefined),
 };
 
 /**

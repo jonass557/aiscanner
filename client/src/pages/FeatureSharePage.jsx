@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, lazy, Suspense } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import {
@@ -14,10 +14,13 @@ import {
 } from 'lucide-react';
 import PublicNavbar from '../components/layout/PublicNavbar.jsx';
 import PublicFooter from '../components/layout/PublicFooter.jsx';
+import Spinner from '../components/ui/Spinner.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import { paymentApi } from '../services/endpoints.js';
 import { getFeatureBySlug, shareFeatureLink } from '../utils/featureCatalog.js';
 import { savePostAuthRedirect } from '../utils/authRedirect.js';
+
+const Backtesting = lazy(() => import('./dashboard/Backtesting.jsx'));
 
 /**
  * Public landing interface for any shared feature link (/feature/:slug).
@@ -83,6 +86,16 @@ export default function FeatureSharePage() {
         </main>
         <PublicFooter />
       </div>
+    );
+  }
+
+  // Shared Backtesting & Replay link lands directly on the live interactive chart & backtesting UI
+  // in guest preview mode (with Sign In / Create Free Account header bar).
+  if (feature.slug === 'backtesting' && !isAuthenticated) {
+    return (
+      <Suspense fallback={<Spinner />}>
+        <Backtesting guestPreview />
+      </Suspense>
     );
   }
 

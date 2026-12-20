@@ -182,6 +182,7 @@ const userSchema = new mongoose.Schema(
       favoriteMarkets: { type: [String], default: [] }, // ['forex','crypto',...] or symbols
       favoriteTimeframes: { type: [String], default: [] }, // ['H1','H4']
       language: { type: String, enum: ['fr', 'en'], default: 'fr' },
+      backtestDrawings: { type: [mongoose.Schema.Types.Mixed], default: [] },
     },
   },
   {

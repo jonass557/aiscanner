@@ -20,8 +20,18 @@ export default function WhatsAppButton() {
 
   if (!whatsappUrl || location.pathname.startsWith('/admin')) return null;
 
+  const isBacktestingView =
+    location.pathname.startsWith('/dashboard/backtesting') ||
+    location.pathname.startsWith('/feature/backtesting');
+
   return (
-    <div className="fixed bottom-6 right-6 z-50 flex items-center gap-3">
+    <div
+      className={`fixed z-50 flex items-center gap-3 transition-all ${
+        isBacktestingView
+          ? 'bottom-24 right-3 sm:bottom-24 sm:right-5'
+          : 'bottom-6 right-6'
+      }`}
+    >
       {/* Tooltip bubble */}
       <div
         className={`hidden sm:flex items-center gap-2 rounded-xl bg-slate-900/90 text-white px-3.5 py-2 text-xs font-semibold shadow-xl border border-slate-700/80 backdrop-blur-md transition-all duration-300 pointer-events-none ${
@@ -40,13 +50,15 @@ export default function WhatsAppButton() {
         onMouseEnter={() => setIsHovered(true)}
         onMouseLeave={() => setIsHovered(false)}
         aria-label="Contacter le support WhatsApp"
-        className="group relative flex h-14 w-14 items-center justify-center rounded-full bg-[#25D366] text-white shadow-lg shadow-emerald-500/30 hover:shadow-xl hover:shadow-emerald-500/40 hover:scale-105 active:scale-95 transition-all duration-300"
+        className={`group relative flex items-center justify-center rounded-full bg-[#25D366] text-white shadow-lg shadow-emerald-500/30 hover:shadow-xl hover:shadow-emerald-500/40 hover:scale-105 active:scale-95 transition-all duration-300 ${
+          isBacktestingView ? 'h-11 w-11 sm:h-12 sm:w-12' : 'h-14 w-14'
+        }`}
       >
         {/* Glow pulse ring */}
         <span className="absolute -inset-1 rounded-full bg-[#25D366] opacity-30 group-hover:opacity-60 animate-ping"></span>
 
         {/* WhatsApp Icon */}
-        <MessageCircle className="h-7 w-7 relative z-10 transition group-hover:scale-110" />
+        <MessageCircle className={`${isBacktestingView ? 'h-5 w-5 sm:h-6 sm:w-6' : 'h-7 w-7'} relative z-10 transition group-hover:scale-110`} />
 
         {/* Online Status Dot */}
         <span className="absolute top-1 right-1 h-3.5 w-3.5 rounded-full bg-white flex items-center justify-center">

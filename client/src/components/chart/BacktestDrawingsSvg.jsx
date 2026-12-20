@@ -184,6 +184,15 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
             if (h === 'body') {
               const startPrice = mainSeriesRef.current.coordinateToPrice(ds.startY - rect.top);
               const deltaP = currPrice - (startPrice || init.entry);
+              const dxPx = xUse - ds.startX;
+              const startCoord = getCoords(init.time, init.entry);
+              const endCoord = fallbackEndSec != null ? getCoords(fallbackEndSec, init.entry) : null;
+              const nextStartT = startCoord
+                ? toUnixSec(getPointFromCoords(startCoord.x + dxPx, pixelY)?.time)
+                : null;
+              const nextEndT = endCoord
+                ? toUnixSec(getPointFromCoords(endCoord.x + dxPx, pixelY)?.time)
+                : null;
               const startT = toUnixSec(getPointFromCoords(ds.startX - rect.left, ds.startY - rect.top)?.time);
               const deltaT = curT != null && startT != null ? curT - startT : 0;
               return {
@@ -191,8 +200,8 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
                 entry: Number((init.entry + deltaP).toFixed(dp)),
                 tp: Number((init.tp + deltaP).toFixed(dp)),
                 sl: Number((init.sl + deltaP).toFixed(dp)),
-                time: startSec != null ? startSec + deltaT : init.time,
-                time2: fallbackEndSec != null ? fallbackEndSec + deltaT : init.time2,
+                time: nextStartT ?? (startSec != null ? startSec + deltaT : init.time),
+                time2: nextEndT ?? (fallbackEndSec != null ? fallbackEndSec + deltaT : init.time2),
               };
             }
           }
@@ -252,13 +261,28 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
           if (h === 'body') {
             const startPrice = mainSeriesRef.current.coordinateToPrice(ds.startY - rect.top);
             const deltaP = currPrice - (startPrice || init.price);
+            const dxPx = xUse - ds.startX;
             const startT = toUnixSec(getPointFromCoords(ds.startX - rect.left, ds.startY - rect.top)?.time);
             const t1 = toUnixSec(init.time);
             const t2 = toUnixSec(init.time2);
             const deltaT = curT != null && startT != null ? curT - startT : 0;
+
+            // Shift each anchor via pixel X delta -> getPointFromCoords so dragging across weekend gaps never stretches/shifts tools
+            const shiftTimeByDx = (origTime, origPrice) => {
+              const c = getCoords(origTime, origPrice ?? init.price);
+              if (c) {
+                const mapped = toUnixSec(getPointFromCoords(c.x + dxPx, pixelY)?.time);
+                if (mapped != null) return mapped;
+              }
+              const sec = toUnixSec(origTime);
+              return sec != null ? sec + deltaT : origTime;
+            };
+
+            const nextT1 = t1 != null ? shiftTimeByDx(t1, init.price) : init.time;
+            const nextT2 = t2 != null && Number.isFinite(t2) ? shiftTimeByDx(t2, init.price2 ?? init.price) : init.time2;
             const shiftedPts = Array.isArray(init.points)
               ? init.points.map((pt) => ({
-                  time: (toUnixSec(pt.time) ?? pt.time) + deltaT,
+                  time: shiftTimeByDx(pt.time, pt.price),
                   price: Number((Number(pt.price) + deltaP).toFixed(dp)),
                 }))
               : undefined;
@@ -266,8 +290,8 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
               ...d,
               price: Number((init.price + deltaP).toFixed(dp)),
               price2: init.price2 != null ? Number((init.price2 + deltaP).toFixed(dp)) : init.price2,
-              time: t1 != null ? t1 + deltaT : init.time,
-              time2: t2 != null && Number.isFinite(t2) ? t2 + deltaT : init.time2,
+              time: nextT1,
+              time2: nextT2,
               ...(shiftedPts ? { points: shiftedPts } : {}),
             };
           }

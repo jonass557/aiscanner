@@ -7,6 +7,7 @@ import {
 
 const seriesCache = new Map();
 const CACHE_TTL_MS = 60 * 1000;
+const DEEP_HISTORY_CACHE_TTL_MS = 5 * 60 * 1000;
 
 const parseTwelveDataUtc = (datetimeStr) => {
   if (!datetimeStr) return null;
@@ -138,7 +139,8 @@ export class TwelveDataProvider extends BaseMarketProvider {
     const cached = seriesCache.get(cacheKey);
 
     let data;
-    if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+    const ttl = outputsize >= 500 ? DEEP_HISTORY_CACHE_TTL_MS : CACHE_TTL_MS;
+    if (cached && Date.now() - cached.timestamp < ttl) {
       data = cached.data;
     } else {
       data = await this._fetch(
