@@ -3892,28 +3892,6 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
             </BacktestErrorBoundary>
           )}
 
-          {/* Top-Left Live Candle Inspector HUD (Full date and exact hour of creation) */}
-          {(crosshairData || currentCandle) && (
-            <div className="absolute top-2 left-3 z-20 pointer-events-none flex items-center gap-2.5 bg-[#0d1322]/85 border border-gray-800/80 rounded-xl px-3 py-1.5 backdrop-blur text-xs font-mono shadow-xl">
-              <div className="flex items-center gap-1.5 text-blue-400 font-semibold">
-                <Clock className="h-3.5 w-3.5 text-blue-400" />
-                <span>
-                  {crosshairData
-                    ? crosshairData.fullDateTime
-                    : currentCandle
-                    ? `${new Date(currentCandle.time * 1000).toLocaleDateString(isEn ? 'en-US' : 'fr-FR', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })} ${isEn ? 'at' : 'à'} ${new Date(currentCandle.time * 1000).toLocaleTimeString(isEn ? 'en-US' : 'fr-FR')}`
-                    : '---'}
-                </span>
-              </div>
-              <div className="hidden sm:flex items-center gap-2 text-[11px] text-gray-300 border-l border-gray-700/60 pl-2.5">
-                <span>O: <strong className="text-gray-100">{crosshairData?.open ?? currentCandle?.open ?? '-'}</strong></span>
-                <span>H: <strong className="text-emerald-400">{crosshairData?.high ?? currentCandle?.high ?? '-'}</strong></span>
-                <span>L: <strong className="text-rose-400">{crosshairData?.low ?? currentCandle?.low ?? '-'}</strong></span>
-                <span>C: <strong className="text-cyan-300">{crosshairData?.close ?? currentCandle?.close ?? '-'}</strong></span>
-              </div>
-            </div>
-          )}
-
           {/* Lightweight Chart Container */}
           <div ref={chartContainerRef} className="h-full w-full" />
 

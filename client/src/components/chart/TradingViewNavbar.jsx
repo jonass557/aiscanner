@@ -367,20 +367,20 @@ export default function TradingViewNavbar({
           <button
             type="button"
             onClick={() => setOpenMenu(openMenu === 'symbol' ? null : 'symbol')}
-            className="flex items-center gap-1.5 rounded-full px-2.5 py-1 font-extrabold text-white hover:bg-[#1f2b4d] transition"
-            title="Changer de paire / Voir les fournisseurs"
+            className="flex items-center gap-1 sm:gap-1.5 rounded-full px-2 sm:px-2.5 py-1 font-extrabold text-white hover:bg-[#1f2b4d] transition min-w-0"
+            title={lang === 'en' ? 'Change pair / View providers' : 'Changer de paire / Voir les fournisseurs'}
           >
-            <Search className="h-3.5 w-3.5 text-slate-400" />
-            <span className="tracking-wide">{cleanSymbol}</span>
-            <span className="hidden md:inline text-[10px] font-semibold text-slate-400">
+            <Search className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+            <span className="tracking-wide truncate max-w-[84px] sm:max-w-none">{cleanSymbol}</span>
+            <span className="hidden md:inline text-[10px] font-semibold text-slate-400 shrink-0">
               {provider}
             </span>
           </button>
-          <div className="h-4 w-[1px] bg-[#26355c]" />
+          <div className="hidden sm:block h-4 w-[1px] bg-[#26355c]" />
           <button
             type="button"
             onClick={() => setOpenMenu(openMenu === 'switchData' ? null : 'switchData')}
-            className={`flex items-center justify-center rounded-full p-1.5 transition ${
+            className={`hidden sm:flex items-center justify-center rounded-full p-1.5 transition ${
               openMenu === 'switchData' || analysisModal
                 ? 'bg-indigo-600 text-white'
                 : 'text-slate-300 hover:bg-[#1f2b4d] hover:text-white'
@@ -391,30 +391,29 @@ export default function TradingViewNavbar({
           </button>
         </div>
 
-        {/* 2. PLUS (+) COMPARE / ADD SYMBOL */}
+        {/* 2. TIMEFRAME SELECTOR (always immediately visible next to pair on mobile & desktop) */}
+        <button
+          type="button"
+          onClick={() => setOpenMenu(openMenu === 'timeframe' ? null : 'timeframe')}
+          className={`flex items-center gap-0.5 rounded-lg border px-2 py-1 font-extrabold shrink-0 transition ${
+            openMenu === 'timeframe'
+              ? 'border-cyan-400 bg-cyan-500/25 text-white'
+              : 'border-cyan-500/35 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20 hover:text-white'
+          }`}
+          title={lang === 'en' ? 'Change Timeframe (M1, M5, M15, H1, H4, D1...)' : 'Changer le Timeframe (M1, M5, M15, H1, H4, D1...)'}
+        >
+          <span>{tfDisplay}</span>
+          <ChevronDown className="h-3 w-3 text-cyan-300" />
+        </button>
+
+        {/* 3. PLUS (+) COMPARE / ADD SYMBOL */}
         <button
           type="button"
           onClick={() => setOpenMenu(openMenu === 'compare' ? null : 'compare')}
           className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-[#26355c] bg-[#161f38] text-slate-200 hover:bg-[#1f2b4d] hover:text-white transition"
-          title="Comparer ou ajouter un symbole"
+          title={lang === 'en' ? 'Compare or add symbol' : 'Comparer ou ajouter un symbole'}
         >
           <Plus className="h-3.5 w-3.5" />
-        </button>
-
-        <div className="h-4 w-[1px] bg-[#1e2b4e] shrink-0 mx-0.5" />
-
-        {/* 3. TIMEFRAME SELECTOR */}
-        <button
-          type="button"
-          onClick={() => setOpenMenu(openMenu === 'timeframe' ? null : 'timeframe')}
-          className={`flex items-center gap-1 rounded-lg px-2 py-1 font-bold shrink-0 transition ${
-            openMenu === 'timeframe'
-              ? 'bg-[#1f2b4d] text-white'
-              : 'text-slate-200 hover:bg-[#161f38] hover:text-white'
-          }`}
-          title="Timeframes (Ticks, Secondes, Minutes, Heures, Jours)"
-        >
-          <span>{tfDisplay}</span>
         </button>
 
         <div className="h-4 w-[1px] bg-[#1e2b4e] shrink-0 mx-0.5" />
