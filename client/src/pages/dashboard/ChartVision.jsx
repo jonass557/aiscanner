@@ -43,6 +43,7 @@ import {
   computeStrategicOverlay,
   getDecimals,
 } from '../../utils/candleSanitizer.js';
+import { startLivePriceStream, applyLiveTickToBar } from '../../utils/liveTickStream.js';
 
 const CATEGORIES = [
   { id: 'forex', label: 'Forex Majeurs & Mineurs' },
@@ -686,7 +687,40 @@ export default function ChartVision() {
     toast.success(`Stratégie « ${stratObj.name} » appliquée immédiatement sur le graphique !`);
   };
 
-  const lastCandle = candles[candles.length - 1];
+  const [liveTickBar, setLiveTickBar] = useState(null);
+  const liveBarRef = useRef(null);
+
+  useEffect(() => {
+    if (!candles || candles.length === 0) {
+      liveBarRef.current = null;
+      setLiveTickBar(null);
+      return undefined;
+    }
+    liveBarRef.current = candles[candles.length - 1];
+    setLiveTickBar(null);
+
+    const stop = startLivePriceStream({
+      symbol: selectedPair.symbol,
+      getCurrentPrice: () => liveBarRef.current?.close,
+      onPrice: (nextPrice) => {
+        const curBar = liveBarRef.current;
+        if (!curBar) return;
+        const tick = applyLiveTickToBar(curBar, nextPrice, selectedTf);
+        if (!tick) return;
+        liveBarRef.current = tick.bar;
+        if (seriesRef.current) {
+          try {
+            seriesRef.current.update(tick.bar);
+          } catch {}
+        }
+        setLiveTickBar(tick.bar);
+      },
+    });
+
+    return () => stop();
+  }, [candles, selectedPair.symbol, selectedTf]);
+
+  const lastCandle = liveTickBar || candles[candles.length - 1];
 
   // Toggle drawer helper
   const handleToggleDrawer = (drawerName) => {

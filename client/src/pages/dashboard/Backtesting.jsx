@@ -69,6 +69,7 @@ import Spinner from '../../components/ui/Spinner.jsx';
 import { marketApi, strategyApi, userApi, shareApi } from '../../services/endpoints.js';
 import { formatPrice } from '../../utils/format.js';
 import { sanitizeCandles, generateRealisticCandles, getDecimals } from '../../utils/candleSanitizer.js';
+import { startLivePriceStream, applyLiveTickToBar } from '../../utils/liveTickStream.js';
 import { useLanguage } from '../../context/LanguageContext.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import UpgradeGate from '../../components/common/UpgradeGate.jsx';
@@ -1222,11 +1223,18 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
     return allCandles.slice(0, replayIndex);
   }, [allCandles, replayIndex]);
 
-  // Current replay bar price
+  // Real-time live candle override (instant WebSocket / micro-tick updates at live edge)
+  const [liveTickBar, setLiveTickBar] = useState(null);
+  const liveBarRef = useRef(null);
+
+  // Current replay or live-ticking bar price
   const currentCandle = useMemo(() => {
+    if (liveTickBar && !cutMode && !isPlaying && replayIndex >= allCandles.length) {
+      return liveTickBar;
+    }
     if (!visibleCandles.length) return null;
     return visibleCandles[visibleCandles.length - 1];
-  }, [visibleCandles]);
+  }, [liveTickBar, cutMode, isPlaying, replayIndex, allCandles.length, visibleCandles]);
 
   const currentPrice = currentCandle ? currentCandle.close : selectedPair.base;
 
@@ -2014,6 +2022,8 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
         markersPluginRef.current.setMarkers(markers);
       }
     } catch {}
+    liveBarRef.current = visibleData[visibleData.length - 1] || null;
+    setLiveTickBar(null);
   }, [
     replayIndex,
     allCandles,
@@ -2028,6 +2038,56 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
     activePositions,
     pendingOrders,
   ]);
+
+  // Real-Time Live Market Price Stream (Deriv WS for Synthetics/Forex/Metals/Indices, Binance WS for Crypto + MT5 micro-tick fallback)
+  // Streams live ticks continuously whenever the chart is at the live edge; pauses automatically during Cut/Replay playback.
+  useEffect(() => {
+    if (cutMode || isPlaying || loading || !allCandles.length || replayIndex < allCandles.length) {
+      return undefined;
+    }
+    if (sharedAnalysis?.replayTime) return undefined;
+
+    const tail = allCandles[allCandles.length - 1];
+    if (!tail) return undefined;
+    liveBarRef.current = tail;
+
+    const stop = startLivePriceStream({
+      symbol: selectedPair.symbol,
+      getCurrentPrice: () => liveBarRef.current?.close,
+      onPrice: (nextPrice) => {
+        const curBar = liveBarRef.current;
+        if (!curBar) return;
+        const tick = applyLiveTickToBar(curBar, nextPrice, timeframe);
+        if (!tick) return;
+
+        liveBarRef.current = tick.bar;
+
+        if (mainSeriesRef.current) {
+          try {
+            if (LINE_LIKE_CHART_TYPES.has(chartType)) {
+              mainSeriesRef.current.update({ time: tick.bar.time, value: tick.bar.close });
+            } else {
+              mainSeriesRef.current.update(tick.bar);
+            }
+          } catch {}
+        }
+
+        if (Array.isArray(allCandlesRef.current) && allCandlesRef.current.length > 0) {
+          if (tick.isNewBar) {
+            allCandlesRef.current = [...allCandlesRef.current, tick.bar];
+          } else {
+            allCandlesRef.current[allCandlesRef.current.length - 1] = tick.bar;
+          }
+        }
+
+        setLiveTickBar(tick.bar);
+      },
+    });
+
+    return () => {
+      stop();
+    };
+  }, [cutMode, isPlaying, loading, allCandles, replayIndex, selectedPair.symbol, timeframe, chartType, sharedAnalysis]);
 
   // Separate lightweight effect for horizontal drawing axis labels (never crashes on NaN & never resets candle series)
   useEffect(() => {

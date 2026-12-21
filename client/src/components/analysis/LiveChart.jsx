@@ -35,6 +35,7 @@ import {
   computeStrategicOverlay,
   getDecimals,
 } from '../../utils/candleSanitizer.js';
+import { startLivePriceStream, applyLiveTickToBar } from '../../utils/liveTickStream.js';
 import TradingViewNavbar from '../chart/TradingViewNavbar.jsx';
 import TradingViewLeftSidebar from '../chart/TradingViewLeftSidebar.jsx';
 import TradingViewStatusOverlay from '../chart/TradingViewStatusOverlay.jsx';
@@ -717,7 +718,41 @@ export default function LiveChart({
     }
   }, [candles, strategicOverlay, autoTrace, labelMode, getLineTitle, singleSignalMode, isEn]);
 
-  const lastBar = candles[candles.length - 1];
+  const [liveTickBar, setLiveTickBar] = useState(null);
+  const liveBarRef = useRef(null);
+
+  useEffect(() => {
+    if (!candles || candles.length === 0) {
+      liveBarRef.current = null;
+      setLiveTickBar(null);
+      return undefined;
+    }
+    liveBarRef.current = candles[candles.length - 1];
+    setLiveTickBar(null);
+
+    const stop = startLivePriceStream({
+      symbol: activeSymbol,
+      getCurrentPrice: () => liveBarRef.current?.close,
+      onPrice: (nextPrice) => {
+        const curBar = liveBarRef.current;
+        if (!curBar) return;
+        const tick = applyLiveTickToBar(curBar, nextPrice, activeTf);
+        if (!tick) return;
+        liveBarRef.current = tick.bar;
+        if (seriesRef.current) {
+          try {
+            const isLineLike = ['line', 'line_markers', 'step_line', 'area', 'hlc_area', 'baseline', 'columns'].includes(chartType);
+            seriesRef.current.update(isLineLike ? { time: tick.bar.time, value: tick.bar.close } : tick.bar);
+          } catch {}
+        }
+        setLiveTickBar(tick.bar);
+      },
+    });
+
+    return () => stop();
+  }, [candles, activeSymbol, activeTf, chartType]);
+
+  const lastBar = liveTickBar || candles[candles.length - 1];
 
   return (
     <div ref={chartWrapperRef} className="card overflow-hidden p-0 border border-gray-200 dark:border-gray-800 shadow-md">
