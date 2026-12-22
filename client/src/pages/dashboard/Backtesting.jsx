@@ -4084,7 +4084,98 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
         />
 
         {/* CENTRAL CHART CANVAS (SINGLE OR MULTI-CHART GRID) + BOTTOM BAR */}
-        <div className="flex-1 flex flex-col min-w-0 h-full bg-[#090d16] overflow-hidden">
+        <div className="relative flex-1 flex flex-col min-w-0 h-full bg-[#090d16] overflow-hidden">
+          {/* Floating TradingView Drawing Properties Toolbar (shared across ALL layout panes — never clipped by narrow cells) */}
+          {(selectedDrawing || activeDrawingTool !== 'none') && (
+            <BacktestErrorBoundary compact onRecover={() => setSelectedDrawingId(null)}>
+            <TradingViewDrawingToolbar
+              drawing={
+                selectedDrawing
+                  ? {
+                      ...selectedDrawing,
+                      price: selectedDrawing.price ?? selectedDrawing.entry,
+                      idx1:
+                        selectedDrawing.idx1 ??
+                        Math.max(
+                          0,
+                          visibleCandles.reduce(
+                            (bestIdx, c, idx, arr) =>
+                              Math.abs(c.time - (selectedDrawing.time ?? c.time)) <
+                              Math.abs(arr[bestIdx].time - (selectedDrawing.time ?? arr[bestIdx].time))
+                                ? idx
+                                : bestIdx,
+                            0
+                          )
+                        ),
+                      idx2:
+                        selectedDrawing.idx2 ??
+                        Math.max(
+                          0,
+                          visibleCandles.reduce(
+                            (bestIdx, c, idx, arr) =>
+                              Math.abs(c.time - (selectedDrawing.time2 ?? selectedDrawing.time ?? c.time)) <
+                              Math.abs(arr[bestIdx].time - (selectedDrawing.time2 ?? selectedDrawing.time ?? arr[bestIdx].time))
+                                ? idx
+                                : bestIdx,
+                            0
+                          )
+                        ),
+                    }
+                  : {
+                      ...draftToolConfig,
+                      type: activeDrawingTool,
+                    }
+              }
+              activeToolName={selectedToolMeta?.nameFr || activeDrawingTool}
+              symbol={selectedDrawing?.symbol || selectedPair.symbol}
+              timeframe={timeframe}
+              positionStyle={{ top: '52px', left: '50%', transform: 'translateX(-50%)' }}
+              onUpdateDrawing={(id, patch) => {
+                if (id === '__draft__') {
+                  setDraftToolConfig((prev) => ({ ...prev, ...patch }));
+                } else {
+                  const enriched = { ...patch };
+                  const isCoordEdit = Boolean(enriched._coordsEdited);
+                  delete enriched._coordsEdited;
+
+                  const existing = drawings.find((x) => x.id === id);
+                  const isPosTool = existing && ['long_position', 'short_position', 'long', 'short'].includes(existing.type);
+
+                  if (isPosTool) {
+                    if (enriched.entry != null && enriched.price == null) enriched.price = enriched.entry;
+                    if (enriched.price != null && enriched.entry == null) enriched.entry = enriched.price;
+                  }
+
+                  if (enriched.anchored === true) {
+                    if (existing && (existing.screenX == null || existing.screenY == null)) {
+                      const pt = getCoords(existing.time, existing.price);
+                      if (pt) {
+                        enriched.screenX = pt.x;
+                        enriched.screenY = pt.y;
+                      }
+                    }
+                  }
+                  if (isCoordEdit && enriched.idx1 != null && visibleCandles[enriched.idx1]) {
+                    enriched.time = visibleCandles[enriched.idx1].time;
+                  }
+                  if (isCoordEdit && enriched.idx2 != null && visibleCandles[enriched.idx2]) {
+                    enriched.time2 = visibleCandles[enriched.idx2].time;
+                  }
+                  updateDrawingProperty(id, enriched);
+                }
+              }}
+              onDeleteDrawing={handleDeleteDrawing}
+              onReorderDrawing={handleReorderDrawing}
+              onCloneDrawing={handleCloneDrawing}
+              onCopyDrawing={handleCopyDrawing}
+              onCreateAlert={(al) => setTvAlerts((prev) => [al, ...prev])}
+              onPlaceLimitOrder={(d) => {
+                setOrderType(d.type === 'long_position' || d.type === 'long' ? 'BUY' : 'SELL');
+                setActiveDrawer('order');
+              }}
+            />
+            </BacktestErrorBoundary>
+          )}
           <div
             className="flex-1 min-h-0 w-full grid overflow-hidden"
             style={{
@@ -4268,98 +4359,6 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
             </div>
           )}
 
-          {/* Floating TradingView Drawing Properties Toolbar (appears on Fib Retracement activation OR when any drawing is selected) */}
-          {(selectedDrawing || activeDrawingTool !== 'none') && (
-            <BacktestErrorBoundary compact onRecover={() => setSelectedDrawingId(null)}>
-            <TradingViewDrawingToolbar
-              drawing={
-                selectedDrawing
-                  ? {
-                      ...selectedDrawing,
-                      price: selectedDrawing.price ?? selectedDrawing.entry,
-                      idx1:
-                        selectedDrawing.idx1 ??
-                        Math.max(
-                          0,
-                          visibleCandles.reduce(
-                            (bestIdx, c, idx, arr) =>
-                              Math.abs(c.time - (selectedDrawing.time ?? c.time)) <
-                              Math.abs(arr[bestIdx].time - (selectedDrawing.time ?? arr[bestIdx].time))
-                                ? idx
-                                : bestIdx,
-                            0
-                          )
-                        ),
-                      idx2:
-                        selectedDrawing.idx2 ??
-                        Math.max(
-                          0,
-                          visibleCandles.reduce(
-                            (bestIdx, c, idx, arr) =>
-                              Math.abs(c.time - (selectedDrawing.time2 ?? selectedDrawing.time ?? c.time)) <
-                              Math.abs(arr[bestIdx].time - (selectedDrawing.time2 ?? selectedDrawing.time ?? arr[bestIdx].time))
-                                ? idx
-                                : bestIdx,
-                            0
-                          )
-                        ),
-                    }
-                  : {
-                      ...draftToolConfig,
-                      type: activeDrawingTool,
-                    }
-              }
-              activeToolName={selectedToolMeta?.nameFr || activeDrawingTool}
-              symbol={selectedPair.symbol}
-              timeframe={timeframe}
-              positionStyle={{ top: '52px', left: '50%', transform: 'translateX(-50%)' }}
-              onUpdateDrawing={(id, patch) => {
-                if (id === '__draft__') {
-                  setDraftToolConfig((prev) => ({ ...prev, ...patch }));
-                } else {
-                  const enriched = { ...patch };
-                  const isCoordEdit = Boolean(enriched._coordsEdited);
-                  delete enriched._coordsEdited;
-
-                  const existing = drawings.find((x) => x.id === id);
-                  const isPosTool = existing && ['long_position', 'short_position', 'long', 'short'].includes(existing.type);
-
-                  if (isPosTool) {
-                    if (enriched.entry != null && enriched.price == null) enriched.price = enriched.entry;
-                    if (enriched.price != null && enriched.entry == null) enriched.entry = enriched.price;
-                  }
-
-                  if (enriched.anchored === true) {
-                    if (existing && (existing.screenX == null || existing.screenY == null)) {
-                      const pt = getCoords(existing.time, existing.price);
-                      if (pt) {
-                        enriched.screenX = pt.x;
-                        enriched.screenY = pt.y;
-                      }
-                    }
-                  }
-                  if (isCoordEdit && enriched.idx1 != null && visibleCandles[enriched.idx1]) {
-                    enriched.time = visibleCandles[enriched.idx1].time;
-                  }
-                  if (isCoordEdit && enriched.idx2 != null && visibleCandles[enriched.idx2]) {
-                    enriched.time2 = visibleCandles[enriched.idx2].time;
-                  }
-                  updateDrawingProperty(id, enriched);
-                }
-              }}
-              onDeleteDrawing={handleDeleteDrawing}
-              onReorderDrawing={handleReorderDrawing}
-              onCloneDrawing={handleCloneDrawing}
-              onCopyDrawing={handleCopyDrawing}
-              onCreateAlert={(al) => setTvAlerts((prev) => [al, ...prev])}
-              onPlaceLimitOrder={(d) => {
-                setOrderType(d.type === 'long_position' || d.type === 'long' ? 'BUY' : 'SELL');
-                setActiveDrawer('order');
-              }}
-            />
-            </BacktestErrorBoundary>
-          )}
-
           {/* Lightweight Chart Container */}
           <div ref={chartContainerRef} className="h-full w-full" />
 
@@ -4495,6 +4494,7 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
               return (
                 <div key={paneCfg.id || `pane-${paneIdx}`} style={spanStyle} className="min-w-0 min-h-0 h-full w-full flex bg-[#090d16]">
                   <div className="flex-1 min-w-0 min-h-0 h-full w-full flex flex-col">
+                    <BacktestErrorBoundary compact>
                     <MultiChartPane
                       paneIndex={paneIdx}
                       symbol={layoutSync.symbol ? selectedPair.symbol : paneCfg.symbol}
@@ -4508,6 +4508,23 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
                       allSymbols={ALL_PAIRS}
                       syncDateRange={Boolean(layoutSync.dateRange)}
                       primaryReplayTime={replayIndex < allCandles.length ? currentCandle?.time ?? null : null}
+                      drawings={drawings}
+                      setDrawings={setDrawings}
+                      activeDrawingTool={activeDrawingTool}
+                      activeDrawingToolRef={activeDrawingToolRef}
+                      setActiveDrawingTool={setActiveDrawingTool}
+                      selectedDrawingId={selectedDrawingId}
+                      setSelectedDrawingId={setSelectedDrawingId}
+                      cursorMode={cursorMode}
+                      magnetModeRef={magnetModeRef}
+                      keepDrawingRef={keepDrawingRef}
+                      lockState={lockState}
+                      lockStateRef={lockStateRef}
+                      hideState={hideState}
+                      draftToolConfigRef={draftToolConfigRef}
+                      tryConsumeDrawingToolQuota={tryConsumeDrawingToolQuota}
+                      TEXT_TOOL_TYPES={TEXT_TOOL_TYPES}
+                      formatPrice={formatPrice}
                       onFocus={(i) => setActivePaneIndex(i)}
                       onChangeSymbol={(i, nextSym) => {
                         if (layoutSync.symbol) {
@@ -4548,6 +4565,7 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
                         setActivePaneIndex(0);
                       }}
                     />
+                    </BacktestErrorBoundary>
                   </div>
                 </div>
               );
