@@ -1,0 +1,21 @@
+{
+  "name": "AIScanner — AI Chart Scanner & Backtesting Replay",
+  "short_name": "AIScanner",
+  "description": "Analyse IA de graphiques de trading, Multi-Chart Layout et Backtesting & Replay ×8 (Forex, Or, Crypto, Deriv).",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#090d16",
+  "theme_color": "#090d16",
+  "icons": [
+    {
+      "src": "/aiscanner-logo.jpg",
+      "sizes": "192x192",
+      "type": "image/jpeg"
+    },
+    {
+      "src": "/aiscanner-logo.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg"
+    }
+  ]
+}

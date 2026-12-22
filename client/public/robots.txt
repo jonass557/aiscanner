@@ -1,0 +1,11 @@
+User-agent: *
+Allow: /
+Allow: /tools
+Allow: /plans
+Allow: /feature/
+Allow: /share/chart/
+Disallow: /dashboard/
+Disallow: /admin/
+Disallow: /api/
+
+Sitemap: https://chartscanner.online/sitemap.xml

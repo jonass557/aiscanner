@@ -80,14 +80,16 @@ export const injectOpenGraphMeta = (html, { title, description, image, url, imag
   const safeUrl = escapeHtmlAttr(url || '');
   const safeAlt = escapeHtmlAttr(imageAlt || title || 'AIScanner Trading Chart');
 
-  // Remove existing og: / twitter: / description tags so crawlers never read stale defaults
+  // Remove existing og: / twitter: / description / canonical tags so crawlers never read stale defaults
   let out = html
     .replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`)
     .replace(/<meta\s+[^>]*property=["']og:[^"']+["'][^>]*>\s*/gi, '')
     .replace(/<meta\s+[^>]*name=["']twitter:[^"']+["'][^>]*>\s*/gi, '')
-    .replace(/<meta\s+[^>]*name=["']description["'][^>]*>\s*/gi, '');
+    .replace(/<meta\s+[^>]*name=["']description["'][^>]*>\s*/gi, '')
+    .replace(/<link\s+[^>]*rel=["']canonical["'][^>]*>\s*/gi, '');
 
   const metaBlock = [
+    safeUrl ? `    <link rel="canonical" href="${safeUrl}" />` : '',
     `    <meta name="description" content="${safeDesc}" />`,
     `    <meta property="og:site_name" content="AIScanner" />`,
     `    <meta property="og:type" content="website" />`,

@@ -167,10 +167,11 @@ const PREFERENCE_FIELDS = {
     const num = parseFloat(raw);
     return Number.isFinite(num) ? Math.min(20, Math.max(0.5, num)) : undefined;
   },
-  favoriteMarkets: (v) => (Array.isArray(v) ? v.map(String).slice(0, 20) : undefined),
+  favoriteMarkets: (v) => (Array.isArray(v) ? v.map((s) => String(s).trim().slice(0, 60)).filter(Boolean).slice(0, 60) : undefined),
   favoriteTimeframes: (v) => (Array.isArray(v) ? v.map(String).slice(0, 20) : undefined),
   language: (v) => (['fr', 'en'].includes(v) ? v : undefined),
   backtestDrawings: (v) => (Array.isArray(v) ? v.slice(0, 300) : undefined),
+  chartLayouts: (v) => (Array.isArray(v) ? v.slice(0, 30) : undefined),
 };
 
 /**

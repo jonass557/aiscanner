@@ -37,6 +37,8 @@ import {
   BarChart2,
   Layers,
   Calendar,
+  Star,
+  Save,
 } from 'lucide-react';
 import {
   DATA_PROVIDERS,
@@ -49,6 +51,33 @@ import {
 } from './tradingViewConstants.js';
 import TradingViewSettingsModal from './TradingViewSettingsModal.jsx';
 import { useLanguage } from '../../context/LanguageContext.jsx';
+import {
+  LAYOUT_GRID_ROWS,
+  getLayoutPresetById,
+  formatRelativeTime,
+} from '../../utils/chartLayouts.js';
+
+function LayoutGridThumb({ preset, active = false, size = 22 }) {
+  const rects = preset?.rects || [[0, 0, 100, 100]];
+  const strokeColor = active ? '#10b981' : 'currentColor';
+  return (
+    <svg width={size} height={size} viewBox="0 0 100 100" className="shrink-0">
+      {rects.map(([x, y, w, h], idx) => (
+        <rect
+          key={idx}
+          x={x + 4}
+          y={y + 4}
+          width={Math.max(4, w - 8)}
+          height={Math.max(4, h - 8)}
+          rx="6"
+          fill={active ? 'rgba(16, 185, 129, 0.14)' : 'transparent'}
+          stroke={strokeColor}
+          strokeWidth="7"
+        />
+      ))}
+    </svg>
+  );
+}
 
 export default function TradingViewNavbar({
   mode = 'chart', // 'backtesting' | 'chart'
@@ -85,12 +114,29 @@ export default function TradingViewNavbar({
   onSelectBroker,
   activeBroker = 'aiscanner_paper',
   onOpenOrderPanel,
+  favoriteSymbols = [],
+  onToggleFavorite,
+  layoutPresetId = '1x1',
+  onSelectLayoutPreset,
+  layoutSync = { symbol: false, interval: false, dateRange: false, crosshair: false },
+  onToggleLayoutSync,
+  activeLayoutName = 'My Layout',
+  activeLayoutSavedAt = null,
+  savedLayouts = [],
+  onSaveLayout,
+  onSaveLayoutAs,
+  onLoadLayout,
+  onDeleteSavedLayout,
   rightSlot = null,
 }) {
   const { lang } = useLanguage();
+  const isEn = lang === 'en';
   const isBacktesting = mode === 'backtesting';
-  const [openMenu, setOpenMenu] = useState(null); // 'symbol' | 'switchData' | 'compare' | 'timeframe' | 'chartType' | 'indicators' | 'alert' | 'layout' | 'quickSearch' | 'settings' | 'shareIdea' | 'trade'
+  const [openMenu, setOpenMenu] = useState(null); // 'symbol' | 'switchData' | 'compare' | 'timeframe' | 'chartType' | 'indicators' | 'alert' | 'layoutGrid' | 'layoutMenu' | 'quickSearch' | 'settings' | 'shareIdea' | 'trade'
   const [analysisModal, setAnalysisModal] = useState(null); // null | 'technicals' | 'seasonals' | 'news' | 'community'
+  const [saveAsOpen, setSaveAsOpen] = useState(false);
+  const [saveAsInput, setSaveAsInput] = useState('');
+  const [loadLayoutModalOpen, setLoadLayoutModalOpen] = useState(false);
 
   // Symbol Search state
   const [symQuery, setSymQuery] = useState('');
@@ -206,15 +252,28 @@ export default function TradingViewNavbar({
     });
   }, [symQuery, cleanSymbol, symbolLabel, symSourceFilter]);
 
+  const normalizedFavSet = useMemo(
+    () => new Set((favoriteSymbols || []).map((f) => String(f).replace('/', '').toUpperCase())),
+    [favoriteSymbols]
+  );
+
+  const isSymbolFavorited = (sym) => normalizedFavSet.has(String(sym || '').replace('/', '').toUpperCase());
+
   const filteredCatalog = useMemo(() => {
     const q = symQuery.trim().toLowerCase();
     return TV_RECENT_SYMBOLS.filter((s) => {
-      if (symCategory !== 'All' && s.category !== symCategory.toUpperCase()) return false;
+      if (symCategory === 'Favorites') {
+        if (!normalizedFavSet.has(String(s.symbol).replace('/', '').toUpperCase())) return false;
+      } else if (symCategory !== 'All' && s.category !== symCategory.toUpperCase()) {
+        return false;
+      }
       if (symSourceFilter !== 'All sources' && s.provider !== symSourceFilter) return false;
       if (!q) return true;
       return s.symbol.toLowerCase().includes(q) || s.name.toLowerCase().includes(q);
     });
-  }, [symQuery, symCategory, symSourceFilter]);
+  }, [symQuery, symCategory, symSourceFilter, normalizedFavSet]);
+
+  const activePreset = useMemo(() => getLayoutPresetById(layoutPresetId), [layoutPresetId]);
 
   const handleDownloadChartData = () => {
     if (!candles || candles.length === 0) {
@@ -342,12 +401,13 @@ export default function TradingViewNavbar({
     (symQuery.trim().length > 0 && symQuery.trim().toUpperCase() === cleanSymbol);
 
   const CATEGORY_DISPLAY_LABELS = {
-    All: 'Toutes les Paires & Marchés',
-    Forex: 'Paires Forex (Majeures, Mineures & Exotiques)',
-    Index: 'Indices Boursiers Mondiaux',
-    Commodity: 'Métaux & Matières Premières',
-    Crypto: 'Crypto-Monnaies',
-    Synthetic: 'Indices Synthétiques (Deriv)',
+    Favorites: isEn ? 'My Favorite Pairs' : 'Mes Paires Favorites',
+    All: isEn ? 'All Pairs & Markets' : 'Toutes les Paires & Marchés',
+    Forex: isEn ? 'Forex Pairs (Majors, Minors & Exotics)' : 'Paires Forex (Majeures, Mineures & Exotiques)',
+    Index: isEn ? 'Global Stock Indices' : 'Indices Boursiers Mondiaux',
+    Commodity: isEn ? 'Metals & Commodities' : 'Métaux & Matières Premières',
+    Crypto: isEn ? 'Cryptocurrencies' : 'Crypto-Monnaies',
+    Synthetic: isEn ? 'Synthetic Indices (Deriv)' : 'Indices Synthétiques (Deriv)',
   };
 
   return (
@@ -376,6 +436,31 @@ export default function TradingViewNavbar({
               {provider}
             </span>
           </button>
+          {onToggleFavorite && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleFavorite(symbol);
+              }}
+              className="flex items-center justify-center rounded-full p-1 text-slate-400 hover:text-amber-400 transition shrink-0"
+              title={
+                isSymbolFavorited(symbol)
+                  ? isEn
+                    ? 'Remove from favorites'
+                    : 'Retirer des favoris'
+                  : isEn
+                  ? 'Add to favorites'
+                  : 'Ajouter aux favoris'
+              }
+            >
+              <Star
+                className={`h-3.5 w-3.5 ${
+                  isSymbolFavorited(symbol) ? 'fill-amber-400 text-amber-400' : ''
+                }`}
+              />
+            </button>
+          )}
           <div className="hidden sm:block h-4 w-[1px] bg-[#26355c]" />
           <button
             type="button"
@@ -530,21 +615,38 @@ export default function TradingViewNavbar({
 
         <div className="h-4 w-[1px] bg-[#1e2b4e] shrink-0 mx-0.5" />
 
-        {/* 9. LAYOUT (ANONYME ▾) */}
-        <button
-          type="button"
-          onClick={() => setOpenMenu(openMenu === 'layout' ? null : 'layout')}
-          className={`flex items-center gap-1.5 rounded-lg px-2 py-1 font-semibold shrink-0 transition ${
-            openMenu === 'layout'
-              ? 'bg-[#1f2b4d] text-white'
-              : 'text-slate-200 hover:bg-[#161f38] hover:text-white'
-          }`}
-          title="Gérer les layouts du graphique"
-        >
-          <LayoutTemplate className="h-3.5 w-3.5 text-slate-400" />
-          <span className="max-w-[90px] truncate">{layoutName}</span>
-          <ChevronDown className="h-3 w-3 text-slate-400" />
-        </button>
+        {/* 9. MY LAYOUT — GRID PICKER ICON [□] + "My Layout • ▾" MENU */}
+        <div className="flex items-center gap-0.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setOpenMenu(openMenu === 'layoutGrid' ? null : 'layoutGrid')}
+            className={`flex items-center justify-center rounded-lg border p-1 transition shrink-0 ${
+              openMenu === 'layoutGrid' || activePreset.count > 1
+                ? 'border-emerald-500/70 bg-emerald-500/15 text-emerald-300'
+                : 'border-[#26355c] bg-[#161f38] text-slate-200 hover:bg-[#1f2b4d] hover:text-white'
+            }`}
+            title={isEn ? 'Select chart layout grid (1 to 16 charts)' : 'Choisir la grille multi-graphiques (1 à 16 graphiques)'}
+          >
+            <LayoutGridThumb preset={activePreset} active={openMenu === 'layoutGrid' || activePreset.count > 1} size={18} />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSaveAsOpen(false);
+              setOpenMenu(openMenu === 'layoutMenu' ? null : 'layoutMenu');
+            }}
+            className={`flex items-center gap-1.5 rounded-lg px-2 py-1 font-semibold shrink-0 transition ${
+              openMenu === 'layoutMenu'
+                ? 'bg-[#1f2b4d] text-white'
+                : 'text-slate-200 hover:bg-[#161f38] hover:text-white'
+            }`}
+            title={isEn ? 'Save, rename or load chart layouts' : 'Enregistrer ou charger un layout de graphiques'}
+          >
+            <span className="max-w-[92px] truncate">{activeLayoutName || 'My Layout'}</span>
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />
+            <ChevronDown className="h-3 w-3 text-slate-400 shrink-0" />
+          </button>
+        </div>
 
         <div className="h-4 w-[1px] bg-[#1e2b4e] shrink-0 mx-0.5" />
 
@@ -658,18 +760,31 @@ export default function TradingViewNavbar({
 
             {/* Filters */}
             <div className="flex flex-wrap items-center gap-2 border-b border-[#1e2b4e] px-4 py-2.5 bg-[#0b1120]">
-              {['All', 'Forex', 'Index', 'Commodity', 'Crypto', 'Synthetic'].map((cat) => (
+              {['Favorites', 'All', 'Forex', 'Index', 'Commodity', 'Crypto', 'Synthetic'].map((cat) => (
                 <button
                   key={cat}
                   type="button"
                   onClick={() => setSymCategory(cat)}
-                  className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                  className={`flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold transition ${
                     symCategory === cat
-                      ? 'bg-white text-slate-900 font-bold'
+                      ? cat === 'Favorites'
+                        ? 'bg-amber-400 text-slate-950 font-black'
+                        : 'bg-white text-slate-900 font-bold'
+                      : cat === 'Favorites'
+                      ? 'bg-amber-500/15 border border-amber-500/40 text-amber-300 hover:bg-amber-500/25'
                       : 'bg-[#161f38] text-slate-300 hover:bg-[#1f2b4d]'
                   }`}
                 >
-                  {cat}
+                  {cat === 'Favorites' ? (
+                    <>
+                      <Star className="h-3 w-3 fill-current" />
+                      <span>
+                        {isEn ? 'Favorites' : 'Favoris'} ({favoriteSymbols.length})
+                      </span>
+                    </>
+                  ) : (
+                    cat
+                  )}
                 </button>
               ))}
               <select
@@ -697,38 +812,66 @@ export default function TradingViewNavbar({
                   Aucun symbole trouvé pour cette recherche dans « {symCategory} ».
                 </div>
               ) : (
-                filteredCatalog.map((item) => (
-                  <button
-                    key={`${item.symbol}-cat`}
-                    type="button"
-                    onClick={() => {
-                      onSelectSymbol?.(item.symbol, item.provider);
-                      setOpenMenu(null);
-                    }}
-                    className={`flex w-full items-center justify-between px-4 py-2.5 hover:bg-[#182342] transition text-left ${
-                      item.symbol.toUpperCase() === cleanSymbol ? 'bg-[#162244]/70' : ''
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span
-                        className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[9px] font-black text-white"
-                        style={{ backgroundColor: item.badgeColor }}
+                filteredCatalog.map((item) => {
+                  const starred = isSymbolFavorited(item.symbol);
+                  return (
+                    <div
+                      key={`${item.symbol}-cat`}
+                      className={`flex w-full items-center justify-between px-4 py-2.5 hover:bg-[#182342] transition ${
+                        item.symbol.toUpperCase() === cleanSymbol ? 'bg-[#162244]/70' : ''
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectSymbol?.(item.symbol, item.provider);
+                          setOpenMenu(null);
+                        }}
+                        className="flex flex-1 items-center gap-3 min-w-0 text-left"
                       >
-                        {item.badgeText || item.symbol.slice(0, 3)}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-bold text-blue-400 truncate">{item.symbol}</span>
-                          <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-semibold text-slate-400 shrink-0">
-                            {item.category}
-                          </span>
+                        <span
+                          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[9px] font-black text-white"
+                          style={{ backgroundColor: item.badgeColor }}
+                        >
+                          {item.badgeText || item.symbol.slice(0, 3)}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-bold text-blue-400 truncate">{item.symbol}</span>
+                            <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] font-semibold text-slate-400 shrink-0">
+                              {item.category}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-400 truncate">{item.name}</div>
                         </div>
-                        <div className="text-[11px] text-slate-400 truncate">{item.name}</div>
+                      </button>
+                      <div className="flex items-center gap-2 shrink-0 ml-2">
+                        <span className="text-xs text-slate-400">{item.provider}</span>
+                        {onToggleFavorite && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onToggleFavorite(item.symbol);
+                            }}
+                            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-amber-400 transition"
+                            title={
+                              starred
+                                ? isEn
+                                  ? 'Remove from favorites'
+                                  : 'Retirer des favoris'
+                                : isEn
+                                ? 'Add to favorites'
+                                : 'Ajouter aux favoris'
+                            }
+                          >
+                            <Star className={`h-4 w-4 ${starred ? 'fill-amber-400 text-amber-400' : ''}`} />
+                          </button>
+                        )}
                       </div>
                     </div>
-                    <span className="text-xs text-slate-400 shrink-0 ml-2">{item.provider}</span>
-                  </button>
-                ))
+                  );
+                })
               )}
 
               {showProviderSection && (
@@ -1263,182 +1406,241 @@ export default function TradingViewNavbar({
         </div>
       )}
 
-      {/* 8. LAYOUT DROPDOWN (ANONYME) */}
-      {openMenu === 'layout' && (
-        <div className="fixed inset-x-2 top-12 w-auto max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto sm:absolute sm:inset-x-auto sm:right-40 sm:top-full sm:mt-1 sm:w-64 rounded-xl border border-[#26355c] bg-[#0f1629] p-1.5 shadow-2xl z-[130] text-xs">
+      {/* 8A. LAYOUT GRID PICKER POPOVER (1 to 16 charts + SYNC IN LAYOUT — Screenshot 1) */}
+      {openMenu === 'layoutGrid' && (
+        <div className="fixed inset-x-2 top-12 w-auto max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto sm:absolute sm:inset-x-auto sm:right-24 sm:top-full sm:mt-1 sm:w-80 rounded-xl border border-[#26355c] bg-[#0b0f19] p-2 shadow-2xl z-[130] text-xs">
+          <div className="divide-y divide-[#1a2234]">
+            {LAYOUT_GRID_ROWS.map((row) => (
+              <div key={row.count} className="flex items-center gap-2.5 py-1.5 px-1">
+                <span className="w-5 text-center text-[11px] font-bold text-slate-400 shrink-0">
+                  {row.count}
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {row.presets.map((preset) => {
+                    const isSelected = preset.id === activePreset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => {
+                          onSelectLayoutPreset?.(preset.id);
+                          setOpenMenu(null);
+                        }}
+                        title={preset.label}
+                        className={`flex h-7 w-7 items-center justify-center rounded-md border transition ${
+                          isSelected
+                            ? 'border-emerald-500 bg-emerald-500/15 text-emerald-400 shadow-[0_0_8px_rgba(16,185,129,0.25)]'
+                            : 'border-transparent text-slate-400 hover:border-[#26355c] hover:bg-[#161f38] hover:text-white'
+                        }`}
+                      >
+                        <LayoutGridThumb preset={preset} active={isSelected} size={20} />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* SYNC IN LAYOUT toggles */}
+          <div className="mt-2 border-t border-[#1e2b4e] pt-2.5 px-1 space-y-2">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+              SYNC IN LAYOUT
+            </div>
+            {[
+              { key: 'symbol', label: 'Symbol' },
+              { key: 'interval', label: 'Interval' },
+              { key: 'dateRange', label: 'Date range' },
+              { key: 'crosshair', label: 'Crosshair' },
+            ].map((item) => {
+              const checked = Boolean(layoutSync?.[item.key]);
+              return (
+                <div key={item.key} className="flex items-center justify-between py-0.5 text-slate-200">
+                  <span className="text-xs font-medium">{item.label}</span>
+                  <button
+                    type="button"
+                    onClick={() => onToggleLayoutSync?.(item.key)}
+                    className={`h-5 w-9 rounded-full p-0.5 transition ${
+                      checked ? 'bg-emerald-500' : 'bg-slate-700'
+                    }`}
+                  >
+                    <div
+                      className={`h-4 w-4 rounded-full bg-white shadow transition ${
+                        checked ? 'translate-x-4' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* 8B. MY LAYOUT ARROW DROPDOWN (Save layout, Save layout as..., Active Layout card, Load chart layout... — Screenshot 2) */}
+      {openMenu === 'layoutMenu' && (
+        <div className="fixed inset-x-2 top-12 w-auto max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto sm:absolute sm:inset-x-auto sm:right-16 sm:top-full sm:mt-1 sm:w-64 rounded-xl border border-[#26355c] bg-[#0b0f19] p-1.5 shadow-2xl z-[130] text-xs">
           <button
             type="button"
             onClick={() => {
-              localStorage.setItem('tv_layout_name', layoutName);
-              toast.success(`Layout "${layoutName}" sauvegardé`);
+              onSaveLayout?.();
               setOpenMenu(null);
             }}
-            className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-slate-200 hover:bg-[#182342]"
+            className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-slate-100 hover:bg-[#161f38] transition"
           >
-            <span>Save layout</span>
-            <span className="text-[10px] text-slate-500">Ctrl + S</span>
+            <Save className="h-4 w-4 text-slate-400" />
+            <span className="font-medium">Save layout</span>
           </button>
 
-          <div className="flex items-center justify-between rounded-lg px-3 py-2 text-slate-200">
-            <span>Autosave</span>
+          {!saveAsOpen ? (
             <button
               type="button"
               onClick={() => {
-                setAutosave((v) => !v);
-                setOpenMenu(null);
+                setSaveAsInput(activeLayoutName || 'My Layout');
+                setSaveAsOpen(true);
               }}
-              className={`h-4 w-8 rounded-full p-0.5 transition ${
-                autosave ? 'bg-emerald-500' : 'bg-slate-700'
-              }`}
+              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-slate-100 hover:bg-[#161f38] transition"
             >
-              <div
-                className={`h-3 w-3 rounded-full bg-white transition ${
-                  autosave ? 'translate-x-4' : 'translate-x-0'
-                }`}
-              />
-            </button>
-          </div>
-
-          <div className="flex items-center justify-between rounded-lg px-3 py-2 text-slate-200">
-            <span>Share layout</span>
-            <button
-              type="button"
-              onClick={() => {
-                setShareLayout((v) => !v);
-                if (!shareLayout) {
-                  navigator.clipboard?.writeText(window.location.href);
-                  toast.success('Lien du layout copié');
-                }
-                setOpenMenu(null);
-              }}
-              className={`h-4 w-8 rounded-full p-0.5 transition ${
-                shareLayout ? 'bg-emerald-500' : 'bg-slate-700'
-              }`}
-            >
-              <div
-                className={`h-3 w-3 rounded-full bg-white transition ${
-                  shareLayout ? 'translate-x-4' : 'translate-x-0'
-                }`}
-              />
-            </button>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              const copyName = `${layoutName} (Copy)`;
-              setLayoutName(copyName);
-              setRecentLayouts((prev) => [{ name: copyName, info: `${cleanSymbol}, ${tfDisplay}` }, ...prev]);
-              toast.success(`Copie "${copyName}" créée`);
-              setOpenMenu(null);
-            }}
-            className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-slate-200 hover:bg-[#182342]"
-          >
-            <Copy className="h-3.5 w-3.5 text-slate-400" />
-            <span>Make a copy...</span>
-          </button>
-
-          {!renameMode ? (
-            <button
-              type="button"
-              onClick={() => {
-                setRenameInput(layoutName);
-                setRenameMode(true);
-              }}
-              className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-slate-200 hover:bg-[#182342]"
-            >
-              <Pencil className="h-3.5 w-3.5 text-slate-400" />
-              <span>Rename...</span>
+              <Copy className="h-4 w-4 text-slate-400" />
+              <span className="font-medium">Save layout as...</span>
             </button>
           ) : (
-            <div className="flex items-center gap-1 px-2 py-1">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const clean = saveAsInput.trim();
+                if (!clean) return;
+                onSaveLayoutAs?.(clean);
+                setSaveAsOpen(false);
+                setOpenMenu(null);
+              }}
+              className="flex items-center gap-1.5 px-2 py-1.5"
+            >
               <input
                 type="text"
                 autoFocus
-                value={renameInput}
-                onChange={(e) => setRenameInput(e.target.value)}
-                className="flex-1 rounded border border-slate-700 bg-[#0b1120] px-2 py-1 text-xs text-white"
+                value={saveAsInput}
+                onChange={(e) => setSaveAsInput(e.target.value)}
+                placeholder="Layout name..."
+                className="flex-1 rounded-lg border border-cyan-500/50 bg-[#0f1629] px-2.5 py-1.5 text-xs text-white focus:outline-none"
               />
               <button
-                type="button"
-                onClick={() => {
-                  if (renameInput.trim()) {
-                    setLayoutName(renameInput.trim());
-                    localStorage.setItem('tv_layout_name', renameInput.trim());
-                  }
-                  setRenameMode(false);
-                }}
-                className="rounded bg-indigo-600 px-2 py-1 text-[10px] font-bold text-white"
+                type="submit"
+                className="rounded-lg bg-emerald-500 px-2.5 py-1.5 text-[11px] font-black text-slate-950 hover:bg-emerald-400 transition"
               >
                 OK
               </button>
-            </div>
+            </form>
           )}
 
-          <button
-            type="button"
-            onClick={handleDownloadChartData}
-            className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-slate-200 hover:bg-[#182342]"
-          >
-            <Download className="h-3.5 w-3.5 text-slate-400" />
-            <span>Download chart data...</span>
-          </button>
+          <div className="my-1.5 border-t border-[#1e2b4e]" />
 
-          <div className="my-1 border-t border-[#1e2b4e]" />
-
-          <button
-            type="button"
-            onClick={() => {
-              const newName = `Layout ${recentLayouts.length + 1}`;
-              setLayoutName(newName);
-              const next = [{ name: newName, info: `${cleanSymbol}, ${tfDisplay}` }, ...recentLayouts];
-              setRecentLayouts(next);
-              localStorage.setItem('tv_recent_layouts', JSON.stringify(next));
-              toast.success(`Nouveau layout "${newName}" créé`);
-              setOpenMenu(null);
-            }}
-            className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-slate-200 hover:bg-[#182342]"
-          >
-            <Plus className="h-3.5 w-3.5 text-slate-400" />
-            <span>Create new layout...</span>
-          </button>
-
-          <div className="my-1 border-t border-[#1e2b4e]" />
           <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-            RECENTLY USED
+            CHART LAYOUTS
           </div>
-          {recentLayouts.slice(0, 3).map((rl, idx) => (
-            <button
-              key={`${rl.name}-${idx}`}
-              type="button"
-              onClick={() => {
-                setLayoutName(rl.name);
-                setOpenMenu(null);
-              }}
-              className="flex w-full flex-col rounded-lg bg-white px-3 py-2 text-left text-slate-900 mb-1"
-            >
-              <span className="font-bold">{rl.name}</span>
-              <span className="text-[10px] text-slate-600">
-                {cleanSymbol}, {tfDisplay}
-              </span>
-            </button>
-          ))}
 
-          <div className="my-1 border-t border-[#1e2b4e]" />
+          {/* Active Layout Highlight Card (emerald green matching Screenshot 2) */}
+          <div className="mx-1 my-1 rounded-lg bg-emerald-600/85 px-3 py-2.5 text-white shadow-inner">
+            <div className="text-sm font-bold truncate">{activeLayoutName || 'My Layout'}</div>
+            <div className="text-[11px] text-emerald-100/90 mt-0.5">
+              {activePreset.label} · {formatRelativeTime(activeLayoutSavedAt, isEn)}
+            </div>
+          </div>
+
+          <div className="my-1.5 border-t border-[#1e2b4e]" />
+
           <button
             type="button"
             onClick={() => {
-              toast.success('Tous vos layouts sont synchronisés');
               setOpenMenu(null);
+              setLoadLayoutModalOpen(true);
             }}
-            className="flex w-full items-center justify-between rounded-lg px-3 py-2 text-slate-200 hover:bg-[#182342]"
+            className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-slate-100 hover:bg-[#161f38] transition"
           >
-            <span className="flex items-center gap-2">
-              <FolderOpen className="h-3.5 w-3.5 text-slate-400" />
-              <span>Open layout...</span>
-            </span>
-            <span className="text-[10px] text-slate-500">Dot</span>
+            <FolderOpen className="h-4 w-4 text-slate-400" />
+            <span className="font-medium">Load chart layout...</span>
           </button>
+        </div>
+      )}
+
+      {/* 8C. LOAD CHART LAYOUT MODAL */}
+      {loadLayoutModalOpen && (
+        <div
+          className="fixed inset-0 z-[140] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          onClick={() => setLoadLayoutModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-[#26355c] bg-[#0d1322] p-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[#1e2b4e] pb-3">
+              <div className="flex items-center gap-2">
+                <FolderOpen className="h-4 w-4 text-emerald-400" />
+                <h3 className="text-sm font-black text-white">
+                  {isEn ? 'Load Chart Layout' : 'Charger un Layout'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLoadLayoutModalOpen(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-3 max-h-72 overflow-y-auto space-y-2">
+              {savedLayouts.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-[#26355c] py-8 px-4 text-center text-xs text-slate-400">
+                  {isEn
+                    ? 'No saved layouts yet. Use "Save layout" or "Save layout as..." to store your favorite multi-chart grids.'
+                    : 'Aucun layout enregistré pour l’instant. Utilisez « Save layout » ou « Save layout as... » pour sauvegarder vos grilles.'}
+                </div>
+              ) : (
+                savedLayouts.map((lay) => {
+                  const p = getLayoutPresetById(lay.presetId);
+                  const isCurrent = lay.name === activeLayoutName;
+                  return (
+                    <div
+                      key={lay.id}
+                      className={`flex items-center justify-between gap-2 rounded-xl border p-2.5 transition ${
+                        isCurrent
+                          ? 'border-emerald-500/60 bg-emerald-500/15'
+                          : 'border-[#1e2b4e] bg-[#131b31] hover:border-cyan-500/40'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onLoadLayout?.(lay);
+                          setLoadLayoutModalOpen(false);
+                        }}
+                        className="flex flex-1 items-center gap-2.5 min-w-0 text-left"
+                      >
+                        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#0b1120] border border-[#26355c] text-emerald-400 shrink-0">
+                          <LayoutGridThumb preset={p} active={isCurrent} size={18} />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-white truncate">{lay.name}</div>
+                          <div className="text-[10px] text-slate-400 truncate">
+                            {p.label} · {Array.isArray(lay.panes) ? lay.panes.map((x) => x.symbol).slice(0, 3).join(', ') : ''} · {formatRelativeTime(lay.updatedAt, isEn)}
+                          </div>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteSavedLayout?.(lay.id)}
+                        className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/15 hover:text-rose-400 transition shrink-0"
+                        title={isEn ? 'Delete layout' : 'Supprimer le layout'}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
         </div>
       )}
 

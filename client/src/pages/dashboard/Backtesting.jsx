@@ -62,6 +62,8 @@ import {
   ArrowLeft,
   Share2,
   Bookmark,
+  Star,
+  Search,
 } from 'lucide-react';
 import Button from '../../components/ui/Button.jsx';
 import Badge from '../../components/ui/Badge.jsx';
@@ -86,6 +88,16 @@ import TradingViewSettingsModal from '../../components/chart/TradingViewSettings
 import { DEFAULT_TV_SETTINGS, TV_RECENT_SYMBOLS } from '../../components/chart/tradingViewConstants.js';
 import { ADVANCED_1PT_TOOLS, ADVANCED_LINE_TYPES, MULTI_POINT_PATTERNS } from '../../components/chart/SharedAdvancedDrawings.jsx';
 import BacktestDrawingsSvg from '../../components/chart/BacktestDrawingsSvg.jsx';
+import MultiChartPane from '../../components/chart/MultiChartPane.jsx';
+import {
+  getLayoutPresetById,
+  DEFAULT_SECONDARY_SYMBOLS,
+  loadFavoritePairs,
+  saveFavoritePairs,
+  loadSavedLayouts,
+  saveSavedLayouts,
+  ACTIVE_LAYOUT_STORAGE_KEY,
+} from '../../utils/chartLayouts.js';
 
 const INITIAL_CAPITAL = 10000;
 
@@ -736,6 +748,290 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
   const [alwaysRemoveDrawings, setAlwaysRemoveDrawings] = useState(false);
   const [activeRange, setActiveRange] = useState('1Y');
   const [rightPanel, setRightPanel] = useState(null);
+  const [watchlistSearch, setWatchlistSearch] = useState('');
+
+  // Persistent Favorite Pairs (synced with localStorage + MongoDB user.preferences.favoriteMarkets)
+  const [favoriteSymbols, setFavoriteSymbols] = useState(() => loadFavoritePairs());
+  const favHydratedRef = useRef(false);
+
+  useEffect(() => {
+    if (guestPreview || !user?._id || favHydratedRef.current) return;
+    favHydratedRef.current = true;
+    const cloudFavs = Array.isArray(user?.preferences?.favoriteMarkets)
+      ? user.preferences.favoriteMarkets.filter(Boolean)
+      : [];
+    if (cloudFavs.length > 0) {
+      setFavoriteSymbols(cloudFavs);
+      saveFavoritePairs(cloudFavs);
+    }
+  }, [guestPreview, user]);
+
+  const handleToggleFavoriteSymbol = useCallback(
+    (sym) => {
+      const clean = String(sym || '').trim();
+      if (!clean) return;
+      const norm = clean.replace('/', '').toUpperCase();
+      setFavoriteSymbols((prev) => {
+        const exists = prev.some((x) => String(x).replace('/', '').toUpperCase() === norm);
+        const next = exists
+          ? prev.filter((x) => String(x).replace('/', '').toUpperCase() !== norm)
+          : [clean, ...prev].slice(0, 60);
+        saveFavoritePairs(next);
+        if (!guestPreview && user?._id) {
+          userApi.updatePreferences({ favoriteMarkets: next }).catch(() => {});
+        }
+        toast.success(
+          exists
+            ? isEn
+              ? `${clean} removed from favorites`
+              : `${clean} retiré des favoris`
+            : isEn
+            ? `${clean} added to favorites ★`
+            : `${clean} ajouté aux favoris ★`
+        );
+        return next;
+      });
+    },
+    [guestPreview, user, isEn]
+  );
+
+  // Persistent Multi-Chart "My Layout" state (Grid preset, secondary panes, Sync toggles, Save/Save As/Load)
+  const [layoutPresetId, setLayoutPresetId] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(ACTIVE_LAYOUT_STORAGE_KEY) || 'null');
+      return saved?.presetId || '1x1';
+    } catch {
+      return '1x1';
+    }
+  });
+  const [activeLayoutName, setActiveLayoutName] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(ACTIVE_LAYOUT_STORAGE_KEY) || 'null');
+      return saved?.name || 'My Layout';
+    } catch {
+      return 'My Layout';
+    }
+  });
+  const [activeLayoutSavedAt, setActiveLayoutSavedAt] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(ACTIVE_LAYOUT_STORAGE_KEY) || 'null');
+      return saved?.updatedAt || Date.now();
+    } catch {
+      return Date.now();
+    }
+  });
+  const [layoutSync, setLayoutSync] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(ACTIVE_LAYOUT_STORAGE_KEY) || 'null');
+      return saved?.sync || { symbol: false, interval: false, dateRange: false, crosshair: false };
+    } catch {
+      return { symbol: false, interval: false, dateRange: false, crosshair: false };
+    }
+  });
+  const [secondaryPanes, setSecondaryPanes] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(ACTIVE_LAYOUT_STORAGE_KEY) || 'null');
+      if (Array.isArray(saved?.panes) && saved.panes.length > 0) return saved.panes;
+    } catch {}
+    return DEFAULT_SECONDARY_SYMBOLS.slice(1).map((sym, i) => ({
+      id: `pane-${i + 1}`,
+      symbol: sym,
+      timeframe: '1h',
+    }));
+  });
+  const [activePaneIndex, setActivePaneIndex] = useState(0);
+  const [savedLayouts, setSavedLayouts] = useState(() => loadSavedLayouts());
+  const layoutsHydratedRef = useRef(false);
+
+  const activeLayoutPreset = useMemo(() => getLayoutPresetById(layoutPresetId), [layoutPresetId]);
+
+  useEffect(() => {
+    if (guestPreview || !user?._id || layoutsHydratedRef.current) return;
+    layoutsHydratedRef.current = true;
+    const cloudLayouts = Array.isArray(user?.preferences?.chartLayouts)
+      ? user.preferences.chartLayouts
+      : [];
+    if (cloudLayouts.length > 0) {
+      setSavedLayouts((prev) => {
+        const byId = new Map();
+        cloudLayouts.forEach((l) => l?.id && byId.set(l.id, l));
+        prev.forEach((l) => l?.id && byId.set(l.id, l));
+        const merged = Array.from(byId.values()).slice(0, 30);
+        saveSavedLayouts(merged);
+        return merged;
+      });
+    }
+  }, [guestPreview, user]);
+
+  // Persist active layout configuration locally whenever grid/panes/sync change
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        ACTIVE_LAYOUT_STORAGE_KEY,
+        JSON.stringify({
+          name: activeLayoutName,
+          presetId: layoutPresetId,
+          sync: layoutSync,
+          panes: secondaryPanes,
+          updatedAt: activeLayoutSavedAt,
+        })
+      );
+    } catch {}
+  }, [activeLayoutName, layoutPresetId, layoutSync, secondaryPanes, activeLayoutSavedAt]);
+
+  const handleSelectLayoutPreset = useCallback(
+    (presetId) => {
+      const preset = getLayoutPresetById(presetId);
+      setLayoutPresetId(preset.id);
+      setActivePaneIndex(0);
+      if (preset.count > 1) {
+        setSecondaryPanes((prev) => {
+          const needed = preset.count - 1;
+          const next = [...prev];
+          const pool = [
+            ...favoriteSymbols.filter((s) => s !== selectedPair.symbol),
+            ...DEFAULT_SECONDARY_SYMBOLS.filter((s) => s !== selectedPair.symbol),
+          ];
+          while (next.length < needed) {
+            const pick = pool[next.length % pool.length] || 'GBPJPY';
+            next.push({
+              id: `pane-${next.length + 1}`,
+              symbol: layoutSync.symbol ? selectedPair.symbol : pick,
+              timeframe: layoutSync.interval ? timeframe : '15m',
+            });
+          }
+          return next;
+        });
+      }
+      toast.success(
+        isEn ? `Layout switched to ${preset.label}` : `Grille activée : ${preset.label}`
+      );
+    },
+    [favoriteSymbols, selectedPair.symbol, layoutSync.symbol, layoutSync.interval, timeframe, isEn]
+  );
+
+  const handleToggleLayoutSync = useCallback(
+    (key) => {
+      setLayoutSync((prev) => {
+        const nextVal = !prev[key];
+        const next = { ...prev, [key]: nextVal };
+        if (key === 'symbol' && nextVal) {
+          setSecondaryPanes((panes) => panes.map((p) => ({ ...p, symbol: selectedPair.symbol })));
+        }
+        if (key === 'interval' && nextVal) {
+          setSecondaryPanes((panes) => panes.map((p) => ({ ...p, timeframe })));
+        }
+        return next;
+      });
+    },
+    [selectedPair.symbol, timeframe]
+  );
+
+  const persistLayoutsToCloud = useCallback(
+    (list) => {
+      saveSavedLayouts(list);
+      if (!guestPreview && user?._id) {
+        userApi.updatePreferences({ chartLayouts: list }).catch(() => {});
+      }
+    },
+    [guestPreview, user]
+  );
+
+  const buildCurrentLayoutSnapshot = useCallback(
+    (nameOverride) => ({
+      id: `lay_${Date.now().toString(36)}`,
+      name: (nameOverride || activeLayoutName || 'My Layout').trim(),
+      presetId: layoutPresetId,
+      sync: layoutSync,
+      panes: [
+        { id: 'pane-0', symbol: selectedPair.symbol, timeframe },
+        ...secondaryPanes.slice(0, Math.max(0, activeLayoutPreset.count - 1)),
+      ],
+      updatedAt: Date.now(),
+    }),
+    [activeLayoutName, layoutPresetId, layoutSync, selectedPair.symbol, timeframe, secondaryPanes, activeLayoutPreset.count]
+  );
+
+  const handleSaveCurrentLayout = useCallback(() => {
+    const snap = buildCurrentLayoutSnapshot(activeLayoutName);
+    setActiveLayoutSavedAt(snap.updatedAt);
+    setSavedLayouts((prev) => {
+      const idx = prev.findIndex((l) => l.name.toLowerCase() === snap.name.toLowerCase());
+      const next =
+        idx >= 0
+          ? prev.map((l, i) => (i === idx ? { ...snap, id: l.id } : l))
+          : [snap, ...prev].slice(0, 30);
+      persistLayoutsToCloud(next);
+      return next;
+    });
+    toast.success(
+      isEn ? `Layout "${snap.name}" saved!` : `Layout « ${snap.name} » sauvegardé !`
+    );
+  }, [buildCurrentLayoutSnapshot, activeLayoutName, persistLayoutsToCloud, isEn]);
+
+  const handleSaveLayoutAs = useCallback(
+    (newName) => {
+      const clean = String(newName || '').trim();
+      if (!clean) return;
+      const snap = buildCurrentLayoutSnapshot(clean);
+      setActiveLayoutName(clean);
+      setActiveLayoutSavedAt(snap.updatedAt);
+      setSavedLayouts((prev) => {
+        const filtered = prev.filter((l) => l.name.toLowerCase() !== clean.toLowerCase());
+        const next = [snap, ...filtered].slice(0, 30);
+        persistLayoutsToCloud(next);
+        return next;
+      });
+      toast.success(
+        isEn ? `Layout saved as "${clean}"!` : `Layout enregistré sous « ${clean} » !`
+      );
+    },
+    [buildCurrentLayoutSnapshot, persistLayoutsToCloud, isEn]
+  );
+
+  const handleLoadSavedLayout = useCallback(
+    (layoutObj) => {
+      if (!layoutObj) return;
+      const preset = getLayoutPresetById(layoutObj.presetId);
+      setActiveLayoutName(layoutObj.name || 'My Layout');
+      setActiveLayoutSavedAt(layoutObj.updatedAt || Date.now());
+      setLayoutPresetId(preset.id);
+      if (layoutObj.sync) setLayoutSync(layoutObj.sync);
+      if (Array.isArray(layoutObj.panes) && layoutObj.panes.length > 0) {
+        const primary = layoutObj.panes[0];
+        if (primary?.symbol) {
+          const found = ALL_PAIRS.find((p) => p.symbol === primary.symbol);
+          if (found) {
+            setSelectedCategory(found.category);
+            setSelectedPair(found);
+          }
+        }
+        if (primary?.timeframe) {
+          setTimeframe(primary.timeframe);
+        }
+        if (layoutObj.panes.length > 1) {
+          setSecondaryPanes(layoutObj.panes.slice(1));
+        }
+      }
+      setActivePaneIndex(0);
+      toast.success(
+        isEn ? `Loaded layout "${layoutObj.name}"` : `Layout « ${layoutObj.name} » chargé`
+      );
+    },
+    [isEn]
+  );
+
+  const handleDeleteSavedLayout = useCallback(
+    (id) => {
+      setSavedLayouts((prev) => {
+        const next = prev.filter((l) => l.id !== id);
+        persistLayoutsToCloud(next);
+        return next;
+      });
+      toast.success(isEn ? 'Layout deleted' : 'Layout supprimé');
+    },
+    [persistLayoutsToCloud, isEn]
+  );
   const [copiedDrawing, setCopiedDrawing] = useState(null);
   const [contextMenu, setContextMenu] = useState({ open: false, x: 0, y: 0, price: 0, time: null });
   const [lockVerticalCursor, setLockVerticalCursor] = useState(false);
@@ -3335,6 +3631,12 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
             VOL75: 'Volatility 75 Index',
           };
           const normSym = aliasMap[sym] || sym;
+          if (activeLayoutPreset.count > 1 && activePaneIndex > 0 && !layoutSync.symbol) {
+            setSecondaryPanes((prev) =>
+              prev.map((p, idx) => (idx === activePaneIndex - 1 ? { ...p, symbol: normSym } : p))
+            );
+            return;
+          }
           const found = ALL_PAIRS.find((p) => p.symbol === normSym || p.symbol === sym);
           if (found) {
             setSelectedCategory(found.category);
@@ -3368,10 +3670,24 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
               base: catalogHit?.base || currentPrice || 1.0,
             });
           }
+          if (layoutSync.symbol) {
+            setSecondaryPanes((prev) => prev.map((p) => ({ ...p, symbol: normSym })));
+          }
           if (prov) setActiveProvider(prov);
         }}
         timeframe={timeframe}
-        onSelectTimeframe={(tf) => handleTimeframeChange(tf)}
+        onSelectTimeframe={(tf) => {
+          if (activeLayoutPreset.count > 1 && activePaneIndex > 0 && !layoutSync.interval) {
+            setSecondaryPanes((prev) =>
+              prev.map((p, idx) => (idx === activePaneIndex - 1 ? { ...p, timeframe: tf } : p))
+            );
+            return;
+          }
+          handleTimeframeChange(tf);
+          if (layoutSync.interval) {
+            setSecondaryPanes((prev) => prev.map((p) => ({ ...p, timeframe: tf })));
+          }
+        }}
         chartType={chartType}
         onSelectChartType={(ct) => setChartType(ct)}
         activeIndicators={{
@@ -3434,8 +3750,35 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
         activeBroker={activeBroker}
         onSelectBroker={(id) => setActiveBroker(id)}
         onOpenOrderPanel={() => setActiveDrawer('order')}
+        favoriteSymbols={favoriteSymbols}
+        onToggleFavorite={handleToggleFavoriteSymbol}
+        layoutPresetId={layoutPresetId}
+        onSelectLayoutPreset={handleSelectLayoutPreset}
+        layoutSync={layoutSync}
+        onToggleLayoutSync={handleToggleLayoutSync}
+        activeLayoutName={activeLayoutName}
+        activeLayoutSavedAt={activeLayoutSavedAt}
+        savedLayouts={savedLayouts}
+        onSaveLayout={handleSaveCurrentLayout}
+        onSaveLayoutAs={handleSaveLayoutAs}
+        onLoadLayout={handleLoadSavedLayout}
+        onDeleteSavedLayout={handleDeleteSavedLayout}
         rightSlot={
           <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setRightPanel((p) => (p === 'watchlist' ? null : 'watchlist'))}
+              className={`flex items-center gap-1 rounded-lg border px-1.5 sm:px-2 py-1 text-[10px] sm:text-[11px] font-bold transition shrink-0 ${
+                rightPanel === 'watchlist'
+                  ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                  : 'border-amber-500/35 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20'
+              }`}
+              title={isEn ? 'My Favorite Pairs (Watchlist)' : 'Mes Paires Favorites (Watchlist)'}
+            >
+              <Star className="h-3 w-3 fill-amber-400 text-amber-400 shrink-0" />
+              <span className="hidden xl:inline">{isEn ? 'Favorites' : 'Favoris'}</span>
+              <span className="font-mono text-[10px]">{favoriteSymbols.length}</span>
+            </button>
             <button
               onClick={() => {
                 if (requireAuthForGuest('le choix de date de backtesting')) return;
@@ -3692,10 +4035,27 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
           }
         />
 
-        {/* CENTRAL CHART CANVAS + BOTTOM BAR */}
+        {/* CENTRAL CHART CANVAS (SINGLE OR MULTI-CHART GRID) + BOTTOM BAR */}
         <div className="flex-1 flex flex-col min-w-0 h-full bg-[#090d16] overflow-hidden">
           <div
-            className="flex-1 relative h-full w-full bg-[#090d16] overflow-hidden"
+            className="flex-1 min-h-0 w-full grid overflow-hidden"
+            style={{
+              gridTemplateColumns: `repeat(${activeLayoutPreset.cols || 1}, minmax(0, 1fr))`,
+              gridTemplateRows: `repeat(${activeLayoutPreset.rows || 1}, minmax(0, 1fr))`,
+              gap: activeLayoutPreset.count > 1 ? '2px' : '0px',
+              backgroundColor: activeLayoutPreset.count > 1 ? '#1e2b4e' : '#090d16',
+            }}
+          >
+          <div
+            onClick={() => setActivePaneIndex(0)}
+            style={activeLayoutPreset.spans?.[0] || undefined}
+            className={`relative h-full w-full min-w-0 min-h-0 bg-[#090d16] overflow-hidden ${
+              activeLayoutPreset.count > 1
+                ? activePaneIndex === 0
+                  ? 'border border-cyan-500/80 ring-1 ring-cyan-500/30'
+                  : 'border border-[#1e2b4e]'
+                : ''
+            }`}
             onContextMenu={(e) => {
               e.preventDefault();
               if (!chartContainerRef.current) return;
@@ -4074,6 +4434,76 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
 
           </div>
 
+          {/* Secondary Live Multi-Chart Panes when a 2..16 chart layout is active */}
+          {activeLayoutPreset.count > 1 &&
+            Array.from({ length: activeLayoutPreset.count - 1 }, (_, idx) => {
+              const paneIdx = idx + 1;
+              const paneCfg = secondaryPanes[idx] || {
+                id: `pane-${paneIdx}`,
+                symbol: DEFAULT_SECONDARY_SYMBOLS[paneIdx % DEFAULT_SECONDARY_SYMBOLS.length] || 'GBPJPY',
+                timeframe: '15m',
+              };
+              const spanStyle = activeLayoutPreset.spans?.[paneIdx] || undefined;
+              return (
+                <div key={paneCfg.id || `pane-${paneIdx}`} style={spanStyle} className="min-w-0 min-h-0 h-full w-full flex">
+                  <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+                    <MultiChartPane
+                      paneIndex={paneIdx}
+                      symbol={layoutSync.symbol ? selectedPair.symbol : paneCfg.symbol}
+                      timeframe={layoutSync.interval ? timeframe : paneCfg.timeframe}
+                      provider={activeProvider}
+                      isActive={activePaneIndex === paneIdx}
+                      chartBg={chartBg}
+                      upColor={upColor}
+                      downColor={downColor}
+                      favoriteSymbols={favoriteSymbols}
+                      allSymbols={ALL_PAIRS}
+                      onFocus={(i) => setActivePaneIndex(i)}
+                      onChangeSymbol={(i, nextSym) => {
+                        if (layoutSync.symbol) {
+                          const found = ALL_PAIRS.find((p) => p.symbol === nextSym);
+                          if (found) {
+                            setSelectedCategory(found.category);
+                            setSelectedPair(found);
+                          }
+                          setSecondaryPanes((prev) => prev.map((p) => ({ ...p, symbol: nextSym })));
+                        } else {
+                          setSecondaryPanes((prev) =>
+                            prev.map((p, k) => (k === i - 1 ? { ...p, symbol: nextSym } : p))
+                          );
+                        }
+                      }}
+                      onChangeTimeframe={(i, nextTf) => {
+                        if (layoutSync.interval) {
+                          handleTimeframeChange(nextTf);
+                          setSecondaryPanes((prev) => prev.map((p) => ({ ...p, timeframe: nextTf })));
+                        } else {
+                          setSecondaryPanes((prev) =>
+                            prev.map((p, k) => (k === i - 1 ? { ...p, timeframe: nextTf } : p))
+                          );
+                        }
+                      }}
+                      onToggleFavorite={handleToggleFavoriteSymbol}
+                      onMaximize={(i) => {
+                        const target = secondaryPanes[i - 1];
+                        if (target?.symbol) {
+                          const found = ALL_PAIRS.find((p) => p.symbol === target.symbol);
+                          if (found) {
+                            setSelectedCategory(found.category);
+                            setSelectedPair(found);
+                          }
+                        }
+                        if (target?.timeframe) setTimeframe(target.timeframe);
+                        setLayoutPresetId('1x1');
+                        setActivePaneIndex(0);
+                      }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
           <TradingViewBottomBar
             activeRange={activeRange}
             onSelectRange={(r) => {
@@ -4101,6 +4531,154 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
           }}
           alertsCount={tvAlerts.length}
         />
+
+        {/* MY WATCHLIST / FAVORITE PAIRS SIDEBAR PANEL (works on desktop & mobile) */}
+        {rightPanel === 'watchlist' && (
+          <aside className="absolute top-0 right-0 sm:right-11 bottom-0 w-72 max-w-[88vw] border-l border-[#1e2b4e] bg-[#0b101d] shadow-2xl z-40 flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between border-b border-[#1e2b4e] px-3.5 py-2.5 bg-[#0d1322]">
+              <div className="flex items-center gap-2">
+                <Star className="h-4 w-4 fill-amber-400 text-amber-400" />
+                <h3 className="text-xs font-black text-white">
+                  {isEn ? 'My Watchlist (Favorites)' : 'Mes Paires Favorites'}
+                </h3>
+                <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
+                  {favoriteSymbols.length}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRightPanel(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Quick Add / Search Pair to Favorite */}
+            <div className="border-b border-[#1e2b4e] p-2.5 bg-[#0d1322]/60">
+              <div className="flex items-center gap-2 rounded-lg border border-[#26355c] bg-[#090d16] px-2.5 py-1.5">
+                <Search className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                <input
+                  type="text"
+                  value={watchlistSearch}
+                  onChange={(e) => setWatchlistSearch(e.target.value)}
+                  placeholder={isEn ? 'Add pair to favorites...' : 'Ajouter une paire aux favoris...'}
+                  className="w-full bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none"
+                />
+                {watchlistSearch && (
+                  <button type="button" onClick={() => setWatchlistSearch('')} className="text-slate-400 hover:text-white">
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto divide-y divide-[#162038]">
+              {watchlistSearch.trim() ? (
+                <>
+                  <div className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-cyan-300 bg-[#0d1322]/80">
+                    {isEn ? 'Click ★ to add/remove' : 'Cliquez sur ★ pour ajouter / retirer'}
+                  </div>
+                  {ALL_PAIRS.filter(
+                    (p) =>
+                      p.symbol.toLowerCase().includes(watchlistSearch.trim().toLowerCase()) ||
+                      p.label.toLowerCase().includes(watchlistSearch.trim().toLowerCase())
+                  )
+                    .slice(0, 25)
+                    .map((p) => {
+                      const starred = favoriteSymbols.some(
+                        (f) => String(f).replace('/', '').toUpperCase() === p.symbol.replace('/', '').toUpperCase()
+                      );
+                      return (
+                        <div
+                          key={`wl-search-${p.symbol}`}
+                          className="flex items-center justify-between gap-2 px-3 py-2 hover:bg-[#141d34] transition"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedCategory(p.category);
+                              setSelectedPair(p);
+                              if (layoutSync.symbol) {
+                                setSecondaryPanes((prev) => prev.map((sp) => ({ ...sp, symbol: p.symbol })));
+                              }
+                            }}
+                            className="flex-1 min-w-0 text-left"
+                          >
+                            <div className="text-xs font-bold text-white truncate">{p.symbol}</div>
+                            <div className="text-[10px] text-slate-400 truncate">{p.label}</div>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleFavoriteSymbol(p.symbol)}
+                            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-amber-400 transition shrink-0"
+                          >
+                            <Star className={`h-4 w-4 ${starred ? 'fill-amber-400 text-amber-400' : ''}`} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                </>
+              ) : favoriteSymbols.length === 0 ? (
+                <div className="p-6 text-center text-xs text-slate-400">
+                  {isEn
+                    ? 'No favorite pairs yet. Search above or tap ★ next to any pair to pin it here.'
+                    : 'Aucune paire favorite. Recherchez ci-dessus ou cliquez sur ★ à côté d’une paire pour l’épingler ici.'}
+                </div>
+              ) : (
+                favoriteSymbols.map((favSym) => {
+                  const p = ALL_PAIRS.find(
+                    (item) => item.symbol.replace('/', '').toUpperCase() === String(favSym).replace('/', '').toUpperCase()
+                  ) || { symbol: favSym, label: favSym, category: 'forex', base: 1.0 };
+                  const isCurrent =
+                    selectedPair.symbol.replace('/', '').toUpperCase() === p.symbol.replace('/', '').toUpperCase();
+                  return (
+                    <div
+                      key={`wl-fav-${p.symbol}`}
+                      className={`flex items-center justify-between gap-2 px-3 py-2.5 transition ${
+                        isCurrent ? 'bg-cyan-500/15 border-l-2 border-cyan-400' : 'hover:bg-[#141d34]'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (activeLayoutPreset.count > 1 && activePaneIndex > 0 && !layoutSync.symbol) {
+                            setSecondaryPanes((prev) =>
+                              prev.map((sp, k) => (k === activePaneIndex - 1 ? { ...sp, symbol: p.symbol } : sp))
+                            );
+                          } else {
+                            setSelectedCategory(p.category);
+                            setSelectedPair(p);
+                            if (layoutSync.symbol) {
+                              setSecondaryPanes((prev) => prev.map((sp) => ({ ...sp, symbol: p.symbol })));
+                            }
+                          }
+                        }}
+                        className="flex flex-1 items-center gap-2.5 min-w-0 text-left"
+                      >
+                        <span className="flex h-7 w-7 items-center justify-center rounded-full bg-indigo-600/25 border border-indigo-500/40 text-[10px] font-black text-cyan-300 shrink-0">
+                          {p.symbol.slice(0, 3).toUpperCase()}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-xs font-extrabold text-white truncate">{p.symbol}</div>
+                          <div className="text-[10px] text-slate-400 truncate">{p.label}</div>
+                        </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleFavoriteSymbol(p.symbol)}
+                        className="rounded-lg p-1.5 text-amber-400 hover:bg-rose-500/15 hover:text-rose-400 transition shrink-0"
+                        title={isEn ? 'Remove from favorites' : 'Retirer des favoris'}
+                      >
+                        <Star className="h-3.5 w-3.5 fill-current" />
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </aside>
+        )}
 
         {/* 3. SIDE OVERLAY DRAWERS (Order Placement, Positions, History, Tools, Indicators) */}
 

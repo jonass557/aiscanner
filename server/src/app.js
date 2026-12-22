@@ -96,6 +96,82 @@ const createApp = () => {
     });
   });
 
+  // Dynamic SEO robots.txt & sitemap.xml for Google / Bing indexing
+  app.get('/robots.txt', (req, res) => {
+    const proto = (req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+    const host = (req.headers['x-forwarded-host'] || req.get('host') || 'chartscanner.online').split(',')[0].trim();
+    const origin = `${proto}://${host}`;
+    res.type('text/plain').send(
+      [
+        'User-agent: *',
+        'Allow: /',
+        'Allow: /tools',
+        'Allow: /plans',
+        'Allow: /feature/',
+        'Allow: /share/chart/',
+        'Disallow: /dashboard/',
+        'Disallow: /admin/',
+        'Disallow: /api/',
+        '',
+        `Sitemap: ${origin}/sitemap.xml`,
+      ].join('\n')
+    );
+  });
+
+  app.get('/sitemap.xml', async (req, res) => {
+    const proto = (req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+    const host = (req.headers['x-forwarded-host'] || req.get('host') || 'chartscanner.online').split(',')[0].trim();
+    const origin = `${proto}://${host}`;
+    const today = new Date().toISOString().slice(0, 10);
+
+    const urls = [
+      { loc: `${origin}/`, changefreq: 'daily', priority: '1.0', lastmod: today },
+      { loc: `${origin}/tools`, changefreq: 'weekly', priority: '0.9', lastmod: today },
+      { loc: `${origin}/plans`, changefreq: 'weekly', priority: '0.9', lastmod: today },
+      { loc: `${origin}/register`, changefreq: 'monthly', priority: '0.7', lastmod: today },
+      { loc: `${origin}/login`, changefreq: 'monthly', priority: '0.6', lastmod: today },
+      ...Object.keys(FEATURE_OG_CATALOG).map((slug) => ({
+        loc: `${origin}/feature/${slug}`,
+        changefreq: 'weekly',
+        priority: slug === 'backtesting' ? '0.95' : '0.85',
+        lastmod: today,
+      })),
+    ];
+
+    if (mongoose.connection.readyState === 1) {
+      try {
+        const recentShares = await SharedChart.find({})
+          .sort({ createdAt: -1 })
+          .limit(100)
+          .select('shareId updatedAt createdAt')
+          .lean();
+        for (const s of recentShares) {
+          if (!s?.shareId) continue;
+          const lm = (s.updatedAt || s.createdAt || new Date()).toISOString().slice(0, 10);
+          urls.push({
+            loc: `${origin}/share/chart/${s.shareId}`,
+            changefreq: 'weekly',
+            priority: '0.7',
+            lastmod: lm,
+          });
+        }
+      } catch {}
+    }
+
+    const xml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+      ...urls.map(
+        (u) =>
+          `  <url>\n    <loc>${u.loc}</loc>\n    <lastmod>${u.lastmod}</lastmod>\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`
+      ),
+      '</urlset>',
+    ].join('\n');
+
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.type('application/xml').send(xml);
+  });
+
   // API routes
   app.use('/api/v1', routes);
 
