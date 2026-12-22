@@ -4091,7 +4091,7 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
               gridTemplateColumns: `repeat(${activeLayoutPreset.cols || 1}, minmax(0, 1fr))`,
               gridTemplateRows: `repeat(${activeLayoutPreset.rows || 1}, minmax(0, 1fr))`,
               gap: activeLayoutPreset.count > 1 ? '2px' : '0px',
-              backgroundColor: activeLayoutPreset.count > 1 ? '#1e2b4e' : '#090d16',
+              backgroundColor: '#090d16',
             }}
           >
           <div
@@ -4493,8 +4493,8 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
               };
               const spanStyle = activeLayoutPreset.spans?.[paneIdx] || undefined;
               return (
-                <div key={paneCfg.id || `pane-${paneIdx}`} style={spanStyle} className="min-w-0 min-h-0 h-full w-full flex">
-                  <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+                <div key={paneCfg.id || `pane-${paneIdx}`} style={spanStyle} className="min-w-0 min-h-0 h-full w-full flex bg-[#090d16]">
+                  <div className="flex-1 min-w-0 min-h-0 h-full w-full flex flex-col">
                     <MultiChartPane
                       paneIndex={paneIdx}
                       symbol={layoutSync.symbol ? selectedPair.symbol : paneCfg.symbol}
@@ -4506,6 +4506,8 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
                       downColor={downColor}
                       favoriteSymbols={favoriteSymbols}
                       allSymbols={ALL_PAIRS}
+                      syncDateRange={Boolean(layoutSync.dateRange)}
+                      primaryReplayTime={replayIndex < allCandles.length ? currentCandle?.time ?? null : null}
                       onFocus={(i) => setActivePaneIndex(i)}
                       onChangeSymbol={(i, nextSym) => {
                         if (layoutSync.symbol) {
