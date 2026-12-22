@@ -206,7 +206,7 @@ export default function TradingViewNavbar({
     const handleOutside = (e) => {
       if (navRef.current && !navRef.current.contains(e.target)) {
         if (
-          ['switchData', 'timeframe', 'chartType', 'indicators', 'alert', 'layout'].includes(
+          ['switchData', 'timeframe', 'chartType', 'indicators', 'alert', 'layout', 'layoutGrid', 'layoutMenu'].includes(
             openMenu
           )
         ) {
@@ -223,13 +223,17 @@ export default function TradingViewNavbar({
     const handleKey = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        localStorage.setItem('tv_layout_name', layoutName);
-        toast.success(`Layout "${layoutName}" sauvegardé`);
+        if (typeof onSaveLayout === 'function') {
+          onSaveLayout();
+        } else {
+          localStorage.setItem('tv_layout_name', layoutName);
+          toast.success(`Layout "${layoutName}" sauvegardé`);
+        }
       }
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [layoutName]);
+  }, [layoutName, onSaveLayout]);
 
   const cleanSymbol = (symbol || 'EURUSD').replace('/', '').toUpperCase();
 
@@ -615,41 +619,6 @@ export default function TradingViewNavbar({
 
         <div className="h-4 w-[1px] bg-[#1e2b4e] shrink-0 mx-0.5" />
 
-        {/* 9. MY LAYOUT — GRID PICKER ICON [□] + "My Layout • ▾" MENU */}
-        <div className="flex items-center gap-0.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setOpenMenu(openMenu === 'layoutGrid' ? null : 'layoutGrid')}
-            className={`flex items-center justify-center rounded-lg border p-1 transition shrink-0 ${
-              openMenu === 'layoutGrid' || activePreset.count > 1
-                ? 'border-emerald-500/70 bg-emerald-500/15 text-emerald-300'
-                : 'border-[#26355c] bg-[#161f38] text-slate-200 hover:bg-[#1f2b4d] hover:text-white'
-            }`}
-            title={isEn ? 'Select chart layout grid (1 to 16 charts)' : 'Choisir la grille multi-graphiques (1 à 16 graphiques)'}
-          >
-            <LayoutGridThumb preset={activePreset} active={openMenu === 'layoutGrid' || activePreset.count > 1} size={18} />
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setSaveAsOpen(false);
-              setOpenMenu(openMenu === 'layoutMenu' ? null : 'layoutMenu');
-            }}
-            className={`flex items-center gap-1.5 rounded-lg px-2 py-1 font-semibold shrink-0 transition ${
-              openMenu === 'layoutMenu'
-                ? 'bg-[#1f2b4d] text-white'
-                : 'text-slate-200 hover:bg-[#161f38] hover:text-white'
-            }`}
-            title={isEn ? 'Save, rename or load chart layouts' : 'Enregistrer ou charger un layout de graphiques'}
-          >
-            <span className="max-w-[92px] truncate">{activeLayoutName || 'My Layout'}</span>
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />
-            <ChevronDown className="h-3 w-3 text-slate-400 shrink-0" />
-          </button>
-        </div>
-
-        <div className="h-4 w-[1px] bg-[#1e2b4e] shrink-0 mx-0.5" />
-
         {/* 10. QUICK SEARCH */}
         <button
           type="button"
@@ -715,8 +684,45 @@ export default function TradingViewNavbar({
         </button>
       </div>
 
+      {/* PINNED MY LAYOUT CONTROL (ALWAYS VISIBLE — NEVER CLIPPED BY HORIZONTAL SCROLL) */}
+      {(onSelectLayoutPreset || onSaveLayout) && (
+      <div className="flex items-center gap-0.5 shrink-0 pl-1 border-l border-[#1e2b4e]">
+        <button
+          type="button"
+          onClick={() => setOpenMenu(openMenu === 'layoutGrid' ? null : 'layoutGrid')}
+          className={`flex items-center justify-center rounded-lg border p-1 transition shrink-0 ${
+            openMenu === 'layoutGrid' || activePreset.count > 1
+              ? 'border-emerald-500/80 bg-emerald-500/20 text-emerald-300 shadow-[0_0_8px_rgba(16,185,129,0.2)]'
+              : 'border-[#2b3c66] bg-[#161f38] text-slate-100 hover:border-emerald-500/50 hover:bg-[#1f2b4d] hover:text-white'
+          }`}
+          title={isEn ? 'Select chart layout grid (1 to 16 charts)' : 'Choisir la grille multi-graphiques (1 à 16 graphiques)'}
+          aria-label="Select chart layout grid"
+        >
+          <LayoutGridThumb preset={activePreset} active={openMenu === 'layoutGrid' || activePreset.count > 1} size={18} />
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setSaveAsOpen(false);
+            setOpenMenu(openMenu === 'layoutMenu' ? null : 'layoutMenu');
+          }}
+          className={`flex items-center gap-1 rounded-lg border px-1.5 sm:px-2 py-1 font-bold shrink-0 transition ${
+            openMenu === 'layoutMenu'
+              ? 'border-emerald-500/70 bg-[#1f2b4d] text-white'
+              : 'border-[#26355c] bg-[#131b30] text-slate-100 hover:border-emerald-500/40 hover:bg-[#1a2542] hover:text-white'
+          }`}
+          title={isEn ? 'Save, rename or load chart layouts' : 'Enregistrer ou charger un layout de graphiques'}
+        >
+          <span className="hidden sm:inline max-w-[84px] truncate">{activeLayoutName || 'My Layout'}</span>
+          <span className="sm:hidden text-[10px]">Layout</span>
+          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />
+          <ChevronDown className="h-3 w-3 text-slate-300 shrink-0" />
+        </button>
+      </div>
+      )}
+
       {/* OPTIONAL RIGHT SLOT (Balance/Equity on Backtesting or Live Badge on Chart) */}
-      {rightSlot && <div className="flex items-center gap-1.5 shrink-0">{rightSlot}</div>}
+      {rightSlot && <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">{rightSlot}</div>}
 
       {/* ==================== DROPDOWNS & MODALS ==================== */}
 

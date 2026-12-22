@@ -10,6 +10,7 @@ import {
   attachChartSyncPrimitive,
   simulatePositionExecution,
 } from '../../utils/drawingTextLayout.jsx';
+import { inferBarIntervalSec, normalizePositionTimes } from '../../utils/chartCoords.js';
 
 /**
  * Isolated memoized SVG overlay for Backtesting drawings:
@@ -96,7 +97,9 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
         const refP = selectedPair?.base || currentPrice || 1;
         const p1Y = series ? series.priceToCoordinate(refP) : 0;
         const p2Y = series ? series.priceToCoordinate(refP * 1.05) : 0;
-        return `${lr?.from?.toFixed(4) ?? ''}|${lr?.to?.toFixed(4) ?? ''}|${p1Y?.toFixed(2) ?? ''}|${p2Y?.toFixed(2) ?? ''}|${container.clientWidth}x${container.clientHeight}|${visibleCandles.length}`;
+        const firstBarT = visibleCandles[0]?.time ?? '';
+        const lastBarT = visibleCandles[visibleCandles.length - 1]?.time ?? '';
+        return `${lr?.from?.toFixed(4) ?? ''}|${lr?.to?.toFixed(4) ?? ''}|${p1Y?.toFixed(2) ?? ''}|${p2Y?.toFixed(2) ?? ''}|${container.clientWidth}x${container.clientHeight}|${visibleCandles.length}|${timeframe}|${firstBarT}|${lastBarT}`;
       },
       onSync: () => setViewportTick((t) => (t + 1) % 1000000),
     });
@@ -157,26 +160,33 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
             if (h === 'tp') return { ...d, tp: rPrice };
             if (h === 'sl') return { ...d, sl: rPrice };
             if (h === 'top') return { ...d, ...setTopPrice(rPrice) };
+            const barSec = inferBarIntervalSec(visibleCandles, timeframe);
             if (h === 'bottom') return { ...d, ...setBotPrice(rPrice) };
             if (h === 'left') {
-              return { ...d, time: curT ?? init.time, time2: fallbackEndSec ?? init.time2 };
+              const norm = normalizePositionTimes(curT ?? init.time, fallbackEndSec ?? init.time2, barSec);
+              return { ...d, ...norm };
             }
             if (h === 'right' || h === 'width') {
               const sCoord = getCoords(d.time, d.entry);
               const nextW = sCoord ? Math.round(Math.max(40, pixelX - sCoord.x)) : d.boxW;
-              return { ...d, time2: curT ?? fallbackEndSec, boxW: nextW };
+              const norm = normalizePositionTimes(d.time, curT ?? fallbackEndSec, barSec);
+              return { ...d, ...norm, boxW: nextW };
             }
             if (h === 'tl') {
-              return { ...d, time: curT ?? init.time, time2: fallbackEndSec ?? init.time2, ...setTopPrice(rPrice) };
+              const norm = normalizePositionTimes(curT ?? init.time, fallbackEndSec ?? init.time2, barSec);
+              return { ...d, ...norm, ...setTopPrice(rPrice) };
             }
             if (h === 'tr') {
-              return { ...d, time2: curT ?? fallbackEndSec, ...setTopPrice(rPrice) };
+              const norm = normalizePositionTimes(d.time, curT ?? fallbackEndSec, barSec);
+              return { ...d, ...norm, ...setTopPrice(rPrice) };
             }
             if (h === 'bl') {
-              return { ...d, time: curT ?? init.time, time2: fallbackEndSec ?? init.time2, ...setBotPrice(rPrice) };
+              const norm = normalizePositionTimes(curT ?? init.time, fallbackEndSec ?? init.time2, barSec);
+              return { ...d, ...norm, ...setBotPrice(rPrice) };
             }
             if (h === 'br') {
-              return { ...d, time2: curT ?? fallbackEndSec, ...setBotPrice(rPrice) };
+              const norm = normalizePositionTimes(d.time, curT ?? fallbackEndSec, barSec);
+              return { ...d, ...norm, ...setBotPrice(rPrice) };
             }
             if (h === 'entry') {
               return { ...d, entry: rPrice };

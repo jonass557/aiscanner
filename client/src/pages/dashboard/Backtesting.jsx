@@ -98,6 +98,19 @@ import {
   saveSavedLayouts,
   ACTIVE_LAYOUT_STORAGE_KEY,
 } from '../../utils/chartLayouts.js';
+import {
+  toUnixSec as toUnixSecPure,
+  inferBarIntervalSec,
+  timeToLogical,
+  logicalToTime,
+  normalizePositionTimes,
+  loadReplayStateForSymbol,
+  saveReplayStateForSymbol,
+  clearReplayStateForSymbol,
+  loadViewportState,
+  saveViewportState,
+  resolveLogicalRangeFromViewport,
+} from '../../utils/chartCoords.js';
 
 const INITIAL_CAPITAL = 10000;
 
@@ -1358,6 +1371,7 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
   }, [dragState]);
 
   // Hydrate drawings from user's cloud preferences on login/reconnect so drawings survive logout/device switch
+  // IMPORTANT: Never resurrect locally-deleted or older cloud drawings over fresh local state on F5 refresh.
   useEffect(() => {
     if (guestPreview || !user?._id || cloudDrawingsHydratedRef.current) return;
     cloudDrawingsHydratedRef.current = true;
@@ -1365,20 +1379,34 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
     const cloudList = Array.isArray(user?.preferences?.backtestDrawings)
       ? user.preferences.backtestDrawings
       : [];
+    let hasScopedLocal = false;
     let scopedLocal = [];
     try {
       const rawScoped = localStorage.getItem(userKey);
-      if (rawScoped) scopedLocal = JSON.parse(rawScoped);
+      if (rawScoped !== null) {
+        hasScopedLocal = true;
+        const parsed = JSON.parse(rawScoped);
+        if (Array.isArray(parsed)) scopedLocal = parsed;
+      }
     } catch {}
 
     setDrawings((prev) => {
-      const base = scopedLocal.length > 0 ? scopedLocal : prev;
-      if (cloudList.length === 0) return base;
+      // If this browser already has authoritative user-scoped drawings (including edits/deletions),
+      // preserve them verbatim so F5 refresh never resurrects stale/deleted cloud items.
+      if (hasScopedLocal) {
+        if (scopedLocal.length > 0) return scopedLocal;
+        // Local scoped array is empty: only hydrate from cloud if user hasn't explicitly cleared locally
+        const localMetaRaw = localStorage.getItem(`backtest_drawings_meta_${user._id}`);
+        if (localMetaRaw) return scopedLocal;
+        return cloudList.length > 0 ? cloudList : prev;
+      }
+      // First login on a fresh browser/device: merge cloud drawings with any pre-existing local drawings
+      if (cloudList.length === 0) return prev;
       const byId = new Map();
       for (const item of cloudList) {
         if (item?.id) byId.set(item.id, item);
       }
-      for (const item of base) {
+      for (const item of prev) {
         if (item?.id) byId.set(item.id, item);
       }
       return Array.from(byId.values());
@@ -1393,6 +1421,7 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
       localStorage.setItem('backtest_drawings', payload);
       if (user?._id) {
         localStorage.setItem(`backtest_drawings_${user._id}`, payload);
+        localStorage.setItem(`backtest_drawings_meta_${user._id}`, String(Date.now()));
       }
     } catch (e) {
       console.warn('Failed to save backtest drawings:', e);
@@ -1402,7 +1431,7 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
       if (cloudSyncTimerRef.current) clearTimeout(cloudSyncTimerRef.current);
       cloudSyncTimerRef.current = setTimeout(() => {
         userApi.updatePreferences({ backtestDrawings: drawings.slice(-300) }).catch(() => {});
-      }, 1200);
+      }, 450);
     }
     return () => {
       if (cloudSyncTimerRef.current) clearTimeout(cloudSyncTimerRef.current);
@@ -1500,6 +1529,12 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
   const allCandlesRef = useRef([]);
   useEffect(() => { allCandlesRef.current = allCandles; }, [allCandles]);
 
+  const selectedPairSymbolRef = useRef(selectedPair.symbol);
+  useEffect(() => { selectedPairSymbolRef.current = selectedPair.symbol; }, [selectedPair.symbol]);
+
+  const timeframeRef = useRef(timeframe);
+  useEffect(() => { timeframeRef.current = timeframe; }, [timeframe]);
+
   const cutModeRef = useRef(false);
   useEffect(() => { cutModeRef.current = cutMode; }, [cutMode]);
 
@@ -1545,9 +1580,9 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
 
   const fetchRequestIdRef = useRef(0);
 
-  // Ensure the chart scales prices automatically and focuses cleanly on targetIdx
-  // (prevents blank viewport when switching pairs with fewer bars or resetting after replay)
-  const focusChartAtIndex = useCallback((targetIdx) => {
+  // Ensure the chart scales prices automatically and focuses cleanly on targetIdx or a preserved viewport
+  // (prevents blank viewport when switching pairs with fewer bars AND preserves user's analysis view on F5/TF switch)
+  const focusChartAtIndex = useCallback((targetIdx, restoredLogicalRange = null) => {
     const chart = chartInstanceRef.current;
     if (!chart || !targetIdx || targetIdx <= 0) return;
     try {
@@ -1558,10 +1593,19 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
     requestAnimationFrame(() => {
       try {
         const ts = chartInstanceRef.current?.timeScale();
-        ts?.setVisibleLogicalRange({
-          from: Math.max(0, targetIdx - 65),
-          to: targetIdx + 5,
-        });
+        if (
+          restoredLogicalRange &&
+          Number.isFinite(restoredLogicalRange.from) &&
+          Number.isFinite(restoredLogicalRange.to) &&
+          restoredLogicalRange.to > restoredLogicalRange.from
+        ) {
+          ts?.setVisibleLogicalRange(restoredLogicalRange);
+        } else {
+          ts?.setVisibleLogicalRange({
+            from: Math.max(0, targetIdx - 65),
+            to: targetIdx + 5,
+          });
+        }
       } catch (_e) {
         // ignore if chart unmounted
       }
@@ -1572,15 +1616,35 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
     });
   }, []);
 
-  // Load candle data from server or clean continuous generator with timeframe persistence
+  // Load candle data from server or clean continuous generator with timeframe & viewport persistence
   const fetchCandles = useCallback(
-    async (preserveCurrentTime = false) => {
+    async (preserveCurrentTime = false, { restoreViewport = true } = {}) => {
       const reqId = ++fetchRequestIdRef.current;
       setLoading(true);
       setIsPlaying(false);
       if (!preserveCurrentTime) {
         setCutMode(false);
       }
+
+      // Capture the user's current visible time window BEFORE async fetch so timeframe switches
+      // and in-place refreshes keep the user's drawn analysis centered on screen.
+      let capturedViewport = null;
+      if (restoreViewport && chartInstanceRef.current && allCandlesRef.current.length > 0) {
+        try {
+          const ts = chartInstanceRef.current.timeScale();
+          const lr = ts.getVisibleLogicalRange?.();
+          if (lr && Number.isFinite(lr.from) && Number.isFinite(lr.to) && lr.to > lr.from) {
+            const curBars = allCandlesRef.current;
+            const curBarSec = inferBarIntervalSec(curBars, timeframe);
+            const fromTime = logicalToTime(lr.from, curBars, curBarSec);
+            const toTime = logicalToTime(lr.to, curBars, curBarSec);
+            if (fromTime != null && toTime != null && toTime > fromTime) {
+              capturedViewport = { fromTime, toTime };
+            }
+          }
+        } catch {}
+      }
+
       try {
         const curTimestamp = allCandlesRef.current[replayIndexRef.current - 1]?.time || null;
         const snap = await marketApi.snapshot(selectedPair.symbol, timeframe, candleLimit);
@@ -1601,19 +1665,11 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
             preserveCurrentTime &&
             (cutModeRef.current || replayIndexRef.current < allCandlesRef.current.length);
 
-          // Also restore persisted Replay Cut/Cursor on re-login when symbol matches
-          let savedReplayState = null;
-          if (!guestPreview && !preserveCurrentTime) {
-            try {
-              const rawState = localStorage.getItem('backtest_replay_state');
-              if (rawState) {
-                const parsed = JSON.parse(rawState);
-                if (parsed?.symbol === selectedPair.symbol && parsed?.replayTime) {
-                  savedReplayState = parsed;
-                }
-              }
-            } catch {}
-          }
+          // Also restore persisted Replay Cut/Cursor per-symbol on page reload / re-login
+          const savedReplayState =
+            !guestPreview && !preserveCurrentTime
+              ? loadReplayStateForSymbol(selectedPair.symbol)
+              : null;
 
           const targetRestoreTime =
             sharedAnalysis?.replayTime && Number.isFinite(Number(sharedAnalysis.replayTime))
@@ -1661,6 +1717,7 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
           setReplayIndex(newIdx);
 
           if (mainSeriesRef.current) {
+            const visibleSlice = sorted.slice(0, newIdx);
             const dp = getDecimals(sorted[sorted.length - 1]?.close || selectedPair.base);
             mainSeriesRef.current.applyOptions({
               priceFormat: {
@@ -1669,8 +1726,21 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
                 minMove: Math.pow(10, -dp),
               },
             });
-            setSeriesCandles(mainSeriesRef.current, sorted.slice(0, newIdx), chartType);
-            focusChartAtIndex(newIdx);
+            setSeriesCandles(mainSeriesRef.current, visibleSlice, chartType);
+            // Restore preserved viewport on timeframe switch or browser F5 refresh so drawings stay centered
+            const savedVp =
+              !restoreViewport || sharedAnalysis
+                ? null
+                : preserveCurrentTime && capturedViewport
+                ? capturedViewport
+                : !guestPreview
+                ? loadViewportState(selectedPair.symbol)
+                : null;
+            const nextBarSec = inferBarIntervalSec(visibleSlice, timeframe);
+            const restoredRange = savedVp
+              ? resolveLogicalRangeFromViewport(savedVp, visibleSlice, nextBarSec)
+              : null;
+            focusChartAtIndex(newIdx, restoredRange);
           }
         }
       } catch (err) {
@@ -1700,7 +1770,7 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
         }
       }
     },
-    [selectedPair, timeframe, candleLimit, chartType, focusChartAtIndex]
+    [selectedPair, timeframe, candleLimit, chartType, focusChartAtIndex, guestPreview, sharedAnalysis]
   );
 
   // Timeframe change without losing backtest progress
@@ -2007,18 +2077,64 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
 
       // Pan/zoom viewport sync lives directly inside isolated BacktestDrawingsSvg
       // so panning never re-renders the entire 4,200-line Backtesting component.
+      // Persist visible time window (debounced) per symbol so F5 refresh lands on the exact same analysis view.
+      let vpSaveTimer = null;
+      const handleViewportPersist = () => {
+        if (guestPreview || sharedAnalysis) return;
+        if (vpSaveTimer) clearTimeout(vpSaveTimer);
+        vpSaveTimer = setTimeout(() => {
+          const bars = allCandlesRef.current;
+          const visCount = Math.min(bars.length, replayIndexRef.current || bars.length);
+          if (!bars.length || visCount < 5 || !chartInstanceRef.current) return;
+          try {
+            const lr = chartInstanceRef.current.timeScale().getVisibleLogicalRange?.();
+            if (!lr || !Number.isFinite(lr.from) || !Number.isFinite(lr.to) || lr.to <= lr.from) return;
+            const visibleSlice = bars.slice(0, visCount);
+            const bSec = inferBarIntervalSec(visibleSlice, timeframeRef.current);
+            const fromTime = logicalToTime(lr.from, visibleSlice, bSec);
+            const toTime = logicalToTime(lr.to, visibleSlice, bSec);
+            if (fromTime != null && toTime != null && toTime > fromTime) {
+              saveViewportState(selectedPairSymbolRef.current, {
+                fromTime,
+                toTime,
+                rightMarginBars: Math.max(0, lr.to - (visCount - 1)),
+              });
+            }
+          } catch {}
+        }, 350);
+      };
+      chart.timeScale().subscribeVisibleLogicalRangeChange(handleViewportPersist);
 
       const handleResize = () => {
         if (chartContainerRef.current && chartInstanceRef.current) {
-          chartInstanceRef.current.applyOptions({
-            width: chartContainerRef.current.clientWidth,
-            height: chartContainerRef.current.clientHeight || 740,
-          });
+          const nextW = chartContainerRef.current.clientWidth;
+          const nextH = chartContainerRef.current.clientHeight || 740;
+          if (nextW > 0 && nextH > 0) {
+            chartInstanceRef.current.applyOptions({
+              width: nextW,
+              height: nextH,
+            });
+            setRenderTick((t) => (t + 1) % 1000000);
+          }
         }
       };
       window.addEventListener('resize', handleResize);
+      const containerRo =
+        typeof ResizeObserver !== 'undefined' && chartContainerRef.current
+          ? new ResizeObserver(() => {
+              requestAnimationFrame(handleResize);
+            })
+          : null;
+      if (containerRo && chartContainerRef.current) {
+        containerRo.observe(chartContainerRef.current);
+      }
 
       return () => {
+        if (vpSaveTimer) clearTimeout(vpSaveTimer);
+        try {
+          chart.timeScale().unsubscribeVisibleLogicalRangeChange(handleViewportPersist);
+        } catch {}
+        containerRo?.disconnect();
         window.removeEventListener('resize', handleResize);
         if (chartInstanceRef.current) {
           chartInstanceRef.current.remove();
@@ -2566,23 +2682,28 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
     setReplayIndex((prev) => (prev > 15 ? prev - 1 : prev));
   }, []);
 
-  // Reset full chart history (cancel cut and reload clean live chart at real time)
+  // Reset full chart history (cancel cut if active, or reload live candles in-place without displacing drawings/view)
   const handleResetReplay = () => {
+    const wasInReplayCut = cutModeRef.current || cutIndex > 0 || replayIndexRef.current < allCandlesRef.current.length;
     setIsPlaying(false);
     sessionCountedRef.current = false;
     setCutMode(false);
     setCutIndex(0);
-    try {
-      localStorage.removeItem('backtest_replay_state');
-    } catch {}
-    if (allCandlesRef.current.length > 0) {
-      const len = allCandlesRef.current.length;
-      replayIndexRef.current = len;
-      setReplayIndex(len);
-      focusChartAtIndex(len);
+    clearReplayStateForSymbol(selectedPair.symbol);
+    if (wasInReplayCut) {
+      if (allCandlesRef.current.length > 0) {
+        const len = allCandlesRef.current.length;
+        replayIndexRef.current = len;
+        setReplayIndex(len);
+        focusChartAtIndex(len);
+      }
+      fetchCandles(false, { restoreViewport: false });
+      toast.success(isEn ? 'Chart reset: full history restored.' : 'Graphique réinitialisé : graphique initial rétabli.');
+    } else {
+      // Already at live chart: reload candles while preserving exact user viewport & anchored drawings
+      fetchCandles(true, { restoreViewport: true });
+      toast.success(isEn ? 'Chart refreshed — your analysis stays locked in place.' : 'Graphique actualisé — votre analyse reste intacte.');
     }
-    fetchCandles(false);
-    toast.success(isEn ? 'Chart reset: full history restored.' : 'Graphique réinitialisé : graphique initial rétabli.');
   };
 
   // Jump back to cut point (never reset to empty index 0)
@@ -2599,24 +2720,18 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
     }
   };
 
-  // Persist active Replay Cut/Cursor timestamp so re-login lands on the exact same candle
+  // Persist active Replay Cut/Cursor timestamp per symbol so F5 / re-login lands on the exact same candle
   useEffect(() => {
     if (guestPreview || !allCandles.length || replayIndex <= 0) return;
     if (replayIndex < allCandles.length || cutIndex > 0) {
       const replayBar = allCandles[Math.min(allCandles.length - 1, replayIndex - 1)];
       const cutBar = cutIndex > 0 ? allCandles[Math.min(allCandles.length - 1, cutIndex - 1)] : null;
       if (replayBar?.time) {
-        try {
-          localStorage.setItem(
-            'backtest_replay_state',
-            JSON.stringify({
-              symbol: selectedPair.symbol,
-              timeframe,
-              replayTime: replayBar.time,
-              cutTime: cutBar?.time || replayBar.time,
-            })
-          );
-        } catch {}
+        saveReplayStateForSymbol(selectedPair.symbol, {
+          timeframe,
+          replayTime: replayBar.time,
+          cutTime: cutBar?.time || replayBar.time,
+        });
       }
     }
   }, [guestPreview, allCandles, replayIndex, cutIndex, selectedPair.symbol, timeframe]);
@@ -2750,9 +2865,12 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
     const range = currentPrice * 0.008;
     const curTime = currentCandle?.time || Math.floor(Date.now() / 1000);
 
+    const barSec = inferBarIntervalSec(allCandlesRef.current, timeframe);
+
     if (type === 'horizontal') {
       const d = {
         id,
+        symbol: selectedPair.symbol,
         type: 'horizontal',
         price: Number(currentPrice.toFixed(dp)),
         time: curTime,
@@ -2767,6 +2885,7 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
     } else if (type === 'vertical') {
       const d = {
         id,
+        symbol: selectedPair.symbol,
         type: 'vertical',
         price: Number(currentPrice.toFixed(dp)),
         time: curTime,
@@ -2784,11 +2903,14 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
       const sl = Number((currentPrice - delta * 0.5).toFixed(dp));
       const d = {
         id,
+        symbol: selectedPair.symbol,
         type: 'long_position',
         entry: Number(currentPrice.toFixed(dp)),
         tp,
         sl,
         time: curTime,
+        time2: curTime + barSec * 18,
+        boxW: 220,
         color: '#10b981',
         lineWidth: 1,
         lineStyle: 'solid',
@@ -2802,11 +2924,14 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
       const sl = Number((currentPrice + delta * 0.5).toFixed(dp));
       const d = {
         id,
+        symbol: selectedPair.symbol,
         type: 'short_position',
         entry: Number(currentPrice.toFixed(dp)),
         tp,
         sl,
         time: curTime,
+        time2: curTime + barSec * 18,
+        boxW: 220,
         color: '#ef4444',
         lineWidth: 1,
         lineStyle: 'solid',
@@ -2816,13 +2941,13 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
       toast.success('Position Courte configurée avec suivi du prix en direct');
     } else {
       // Trendline, Ray, Fibonacci, Gann box, Fib channel
-      const tfSec = 3600;
       const d = {
         id,
+        symbol: selectedPair.symbol,
         type,
-        time: curTime - tfSec * 15,
+        time: curTime - barSec * 15,
         price: Number((currentPrice - range).toFixed(dp)),
-        time2: curTime + tfSec * 10,
+        time2: curTime + barSec * 10,
         price2: Number((currentPrice + range).toFixed(dp)),
         color: type === 'fibonacci' ? '#2962ff' : type === 'rectangle' ? '#6366f1' : '#3b82f6',
         lineWidth: 2,
@@ -2997,47 +3122,13 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
   }, [activeDrawingTool]);
 
   // Safe timestamp parser to numeric Unix-seconds (preserves fractional sub-bar precision for 0px drag alignment)
-  const toUnixSec = useCallback((t) => {
-    if (t == null) return null;
-    if (typeof t === 'number') return t > 1e11 ? t / 1000 : t;
-    if (typeof t === 'object' && t.year) {
-      return Math.floor(Date.UTC(t.year, (t.month || 1) - 1, t.day || 1) / 1000);
-    }
-    const ms = new Date(t).getTime();
-    return Number.isFinite(ms) ? ms / 1000 : null;
-  }, []);
+  const toUnixSec = useCallback((t) => toUnixSecPure(t), []);
 
-  // Exact timeframe bar spacing in seconds (prevents 48h weekend gaps from distorting extrapolation)
-  const getBarIntervalSec = useCallback(() => {
-    const TF_MAP = {
-      M1: 60, '1m': 60,
-      M2: 120, '2m': 120,
-      M3: 180, '3m': 180,
-      M5: 300, '5m': 300,
-      M15: 900, '15m': 900,
-      M30: 1800, '30m': 1800,
-      M45: 2700, '45m': 2700,
-      H1: 3600, '1h': 3600,
-      H2: 7200, '2h': 7200,
-      H3: 10800, '3h': 10800,
-      H4: 14400, '4h': 14400,
-      D1: 86400, '1d': 86400,
-      W1: 604800, '1w': 604800,
-      MN: 2592000, '1M': 2592000,
-    };
-    if (TF_MAP[timeframe]) return TF_MAP[timeframe];
-    const bars = allCandlesRef.current;
-    if (bars && bars.length >= 3) {
-      let minDiff = Infinity;
-      const limit = Math.min(bars.length - 1, 25);
-      for (let i = 1; i <= limit; i++) {
-        const d = Number(bars[i].time) - Number(bars[i - 1].time);
-        if (d > 0 && d < minDiff) minDiff = d;
-      }
-      if (Number.isFinite(minDiff) && minDiff > 0) return minDiff;
-    }
-    return 3600;
-  }, [timeframe]);
+  // Exact timeframe bar spacing inferred from the ACTUALLY loaded bars first (prevents TF switch race corruption)
+  const getBarIntervalSec = useCallback(
+    () => inferBarIntervalSec(allCandlesRef.current, timeframe),
+    [timeframe]
+  );
 
   // Coordinate mapper for drawings overlay (exact binary search inside bars + smooth extrapolation outside)
   const getCoords = useCallback((time, price) => {
@@ -3049,34 +3140,12 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
       if (y == null || isNaN(y)) return null;
 
       let x = null;
-      if (allCandlesRef.current.length > 0 && Number.isFinite(sec)) {
-        const bars = allCandlesRef.current;
-        // Use the full loaded candles array (not just replayIndex) so drawings extended right of a Replay Cut
-        // never shift or collapse across weekends when Replay advances or after re-login.
-        const totalLastIdx = bars.length - 1;
-        const firstT = Number(bars[0].time);
-        const lastT = Number(bars[totalLastIdx].time);
-        const barSec = getBarIntervalSec();
-
-        if (sec >= lastT) {
-          x = ts.logicalToCoordinate(totalLastIdx + (sec - lastT) / barSec);
-        } else if (sec <= firstT) {
-          x = ts.logicalToCoordinate((sec - firstT) / barSec);
-        } else {
-          // Binary search bracketing bars [lo, lo+1] so weekend gaps never throw off horizontal alignment
-          let lo = 0;
-          let hi = totalLastIdx;
-          while (lo + 1 < hi) {
-            const mid = (lo + hi) >> 1;
-            if (Number(bars[mid].time) <= sec) lo = mid;
-            else hi = mid;
-          }
-          const tLo = Number(bars[lo].time);
-          const tHi = Number(bars[hi].time);
-          const rawSpan = tHi > tLo ? tHi - tLo : barSec;
-          const effSpan = rawSpan > barSec * 2 ? barSec : rawSpan;
-          const frac = Math.max(0, Math.min(1, (sec - tLo) / effSpan));
-          x = ts.logicalToCoordinate(lo + frac);
+      const bars = allCandlesRef.current;
+      if (bars.length > 0 && Number.isFinite(sec)) {
+        const barSec = inferBarIntervalSec(bars, timeframeRef.current);
+        const logical = timeToLogical(sec, bars, barSec);
+        if (logical != null && Number.isFinite(logical)) {
+          x = ts.logicalToCoordinate(logical);
         }
       } else if (Number.isInteger(sec)) {
         x = ts.timeToCoordinate(sec);
@@ -3086,7 +3155,7 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
     } catch {
       return null;
     }
-  }, [toUnixSec, getBarIntervalSec]);
+  }, [toUnixSec]);
 
   // Inverse mapper: exact 0px-offset continuous inverse of getCoords (supports whitespace & weekend gaps)
   const getPointFromCoords = useCallback((pixelX, pixelY) => {
@@ -3097,37 +3166,20 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
       const bars = allCandlesRef.current;
       let logical = ts.coordinateToLogical(pixelX);
 
-      if (logical != null && bars.length > 0) {
+      if (logical != null && Number.isFinite(logical) && bars.length > 0) {
         if (magnetModeRef.current !== 'off') {
           logical = Math.round(logical);
         }
-        const totalLastIdx = bars.length - 1;
-        const firstT = Number(bars[0].time);
-        const lastT = Number(bars[totalLastIdx].time);
-        const barSec = getBarIntervalSec();
-        let time;
-        if (logical >= totalLastIdx) {
-          time = lastT + (logical - totalLastIdx) * barSec;
-        } else if (logical <= 0) {
-          time = firstT + logical * barSec;
-        } else {
-          const lo = Math.floor(logical);
-          const hi = Math.min(totalLastIdx, lo + 1);
-          const frac = logical - lo;
-          const tLo = Number(bars[lo].time);
-          const tHi = Number(bars[hi]?.time ?? tLo);
-          const rawSpan = tHi > tLo ? tHi - tLo : barSec;
-          const effSpan = rawSpan > barSec * 2 ? barSec : rawSpan;
-          time = tLo + frac * effSpan;
-        }
-        return { time, price };
+        const barSec = inferBarIntervalSec(bars, timeframeRef.current);
+        const time = logicalToTime(logical, bars, barSec);
+        if (time != null) return { time, price };
       }
       const time = ts.coordinateToTime(pixelX);
       return { time, price };
     } catch {
       return null;
     }
-  }, [getBarIntervalSec]);
+  }, []);
 
   // Snap price to nearest OHLC candle level when magnet mode is enabled
   const snapBacktestPrice = useCallback((rawPrice, timeSec) => {
@@ -3722,10 +3774,6 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
           }
         }}
         startDate={startDate}
-        onOpenStartDate={() => {
-          if (requireAuthForGuest('le choix de date de backtesting')) return;
-          setShowDateRangeModal(true);
-        }}
         canUndo={drawings.length > 0}
         canRedo={redoDrawings.length > 0}
         onUndo={() => {
@@ -3764,7 +3812,7 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
         onLoadLayout={handleLoadSavedLayout}
         onDeleteSavedLayout={handleDeleteSavedLayout}
         rightSlot={
-          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={() => setRightPanel((p) => (p === 'watchlist' ? null : 'watchlist'))}
@@ -3776,7 +3824,7 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
               title={isEn ? 'My Favorite Pairs (Watchlist)' : 'Mes Paires Favorites (Watchlist)'}
             >
               <Star className="h-3 w-3 fill-amber-400 text-amber-400 shrink-0" />
-              <span className="hidden xl:inline">{isEn ? 'Favorites' : 'Favoris'}</span>
+              <span className="hidden 2xl:inline">{isEn ? 'Favorites' : 'Favoris'}</span>
               <span className="font-mono text-[10px]">{favoriteSymbols.length}</span>
             </button>
             <button
@@ -3788,8 +3836,8 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
               title={isEn ? 'Backtest start date (Cut Replay)' : 'Date de début du Backtest (Cut Replay)'}
             >
               <Calendar className="h-3 w-3 text-brand-400 shrink-0" />
-              <span className="font-mono whitespace-nowrap">
-                <span className="hidden sm:inline">{isEn ? 'Start: ' : 'Début : '}</span>
+              <span className="hidden lg:inline font-mono whitespace-nowrap">
+                <span className="hidden 2xl:inline">{isEn ? 'Start: ' : 'Début : '}</span>
                 {startDate}
               </span>
             </button>
@@ -3806,7 +3854,7 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
               title={isEn ? 'Saved Strategies' : 'Mes stratégies enregistrées'}
             >
               <Bookmark className="h-3 w-3 text-emerald-400 shrink-0" />
-              <span className="hidden md:inline">
+              <span className="hidden xl:inline">
                 {isFreePlan ? `Stratégie (${personalStrategies.length}/1)` : 'Stratégies'}
               </span>
             </button>
@@ -3844,7 +3892,7 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
               title={isEn ? 'Share Backtesting' : 'Partager le Backtesting'}
             >
               <Share2 className="h-3 w-3" />
-              <span className="hidden xl:inline">{isEn ? 'Share' : 'Partager'}</span>
+              <span className="hidden 2xl:inline">{isEn ? 'Share' : 'Partager'}</span>
             </button>
             <button
               onClick={() => navigate('/dashboard')}
@@ -3852,9 +3900,9 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
               title={isEn ? 'Back to Dashboard' : 'Retour au Dashboard'}
             >
               <ArrowLeft className="h-3 w-3" />
-              <span className="hidden sm:inline">Dashboard</span>
+              <span className="hidden lg:inline">Dashboard</span>
             </button>
-            <div className="hidden lg:flex items-center gap-1.5">
+            <div className="hidden 2xl:flex items-center gap-1.5">
             <div className="flex items-center gap-1 rounded-lg bg-gray-900/90 px-2 py-1 border border-gray-800 text-[11px]">
               <Wallet className="h-3 w-3 text-brand-400" />
               <span className="font-mono font-bold text-white">${balance.toLocaleString()}</span>
