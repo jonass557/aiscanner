@@ -1,5 +1,6 @@
 import {
   Bookmark,
+  BookOpen,
   AlarmClock,
   Layers,
   Sparkles,
@@ -15,9 +16,12 @@ export default function TradingViewRightSidebar({
   activePanel = null,
   onSelectPanel,
   alertsCount = 0,
+  orderflowActive = false,
+  onToggleOrderbook,
 }) {
   const items = [
     { id: 'watchlist', icon: Bookmark, title: 'Watchlist & Details' },
+    { id: 'orderbook', icon: BookOpen, title: 'Orderbook, Volume, Heatmap & Footprint (Orderflow)' },
     { id: 'alerts', icon: AlarmClock, title: 'Alerts', badge: alertsCount > 0 ? alertsCount : null },
     { id: 'objects', icon: Layers, title: 'Object Tree' },
     { id: 'divider1', divider: true },
@@ -37,15 +41,23 @@ export default function TradingViewRightSidebar({
             return <div key={it.id} className="my-1.5 h-[1px] w-6 bg-[#1e2b4e]" />;
           }
           const Icon = it.icon;
-          const active = activePanel === it.id;
+          const active = it.id === 'orderbook' ? orderflowActive : activePanel === it.id;
           return (
             <button
               key={it.id}
               type="button"
-              onClick={() => onSelectPanel?.(active ? null : it.id)}
+              onClick={() => {
+                if (it.id === 'orderbook' && onToggleOrderbook) {
+                  onToggleOrderbook();
+                } else {
+                  onSelectPanel?.(active ? null : it.id);
+                }
+              }}
               className={`relative flex h-9 w-9 items-center justify-center rounded-lg transition ${
                 active
-                  ? 'bg-[#1f2b4d] text-indigo-400'
+                  ? it.id === 'orderbook'
+                    ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
+                    : 'bg-[#1f2b4d] text-indigo-400'
                   : 'text-slate-300 hover:bg-[#161f38] hover:text-white'
               }`}
               title={it.title}

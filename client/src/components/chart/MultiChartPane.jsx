@@ -24,9 +24,10 @@ import {
 } from '../../utils/chartCoords.js';
 import { ADVANCED_1PT_TOOLS, MULTI_POINT_PATTERNS } from './SharedAdvancedDrawings.jsx';
 import BacktestDrawingsSvg from './BacktestDrawingsSvg.jsx';
+import OrderflowOverlay from './OrderflowOverlay.jsx';
 
 const PANE_TIMEFRAMES = ['1m', '5m', '15m', '30m', '1h', '2h', '4h', '1d'];
-const REPLAY_SPEEDS = [1, 2, 4, 8];
+const REPLAY_SPEEDS = [1, 2, 4, 8, 15];
 const DEFAULT_TEXT_TOOL_TYPES = [
   'text',
   'anchored_text',
@@ -77,6 +78,7 @@ export default function MultiChartPane({
   tryConsumeDrawingToolQuota,
   TEXT_TOOL_TYPES = DEFAULT_TEXT_TOOL_TYPES,
   formatPrice: formatPriceProp,
+  orderflowTools = {},
   onFocus,
   onChangeSymbol,
   onChangeTimeframe,
@@ -1246,6 +1248,23 @@ export default function MultiChartPane({
         {/* Full-bleed Lightweight Charts Mount */}
         <div ref={containerRef} className="absolute inset-0 h-full w-full" />
 
+        {/* Institutional Orderflow Overlay (Volume, Liquidity Heatmap, Liquidity Footprint) */}
+        {(orderflowTools?.volume || orderflowTools?.liquidityHeatmap || orderflowTools?.liquidityFootprint) && (
+          <OrderflowOverlay
+            showVolume={Boolean(orderflowTools.volume)}
+            showHeatmap={Boolean(orderflowTools.liquidityHeatmap)}
+            showFootprint={Boolean(orderflowTools.liquidityFootprint)}
+            visibleCandles={visibleCandles}
+            currentPrice={currentPrice}
+            timeframe={timeframe}
+            symbol={symbol}
+            chartContainerRef={containerRef}
+            chartInstanceRef={chartRef}
+            mainSeriesRef={seriesRef}
+            renderTick={renderTick}
+          />
+        )}
+
         {/* Full Interactive TradingView SVG Drawings Overlay (EVERY tool works seamlessly on this pane!) */}
         {setDrawings && (
           <BacktestDrawingsSvg
@@ -1419,7 +1438,7 @@ export default function MultiChartPane({
               setPlaybackSpeed((s) => REPLAY_SPEEDS[(REPLAY_SPEEDS.indexOf(s) + 1) % REPLAY_SPEEDS.length])
             }
             className="px-1.5 py-0.5 rounded-lg text-[10px] font-black text-gray-200 hover:bg-gray-800 transition"
-            title="Vitesse du Replay (1x / 2x / 4x / 8x)"
+            title="Vitesse du Replay (1x / 2x / 4x / 8x / 15x)"
           >
             {playbackSpeed}x
           </button>

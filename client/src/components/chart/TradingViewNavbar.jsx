@@ -127,6 +127,8 @@ export default function TradingViewNavbar({
   onSaveLayoutAs,
   onLoadLayout,
   onDeleteSavedLayout,
+  orderflowTools = {},
+  onToggleOrderflowTool,
   rightSlot = null,
 }) {
   const { lang } = useLanguage();
@@ -417,25 +419,22 @@ export default function TradingViewNavbar({
   return (
     <div
       ref={navRef}
-      className={`relative shrink-0 w-full min-h-[44px] flex items-center justify-between border-b border-[#1e2b4e] bg-[#0d1322] px-2 sm:px-3 py-1.5 gap-1.5 text-xs text-slate-200 select-none ${
+      className={`relative shrink-0 w-full min-h-[44px] flex items-center justify-between border-b border-[#1e2b4e] bg-[#0d1322] px-1.5 sm:px-3 py-1.5 gap-1 sm:gap-1.5 text-xs text-slate-200 select-none ${
         openMenu || analysisModal ? 'z-[120]' : 'z-40'
       }`}
     >
-      {/* LEFT + CENTER TRADINGVIEW TOOLS */}
-      <div
-        className="flex flex-1 items-center gap-1 sm:gap-1.5 overflow-x-auto touch-pan-x min-w-0"
-        style={{ scrollbarWidth: 'none' }}
-      >
+      {/* PINNED PAIR + TIMEFRAME (ALWAYS 100% VISIBLE & TAPPABLE ON EVERY MOBILE PHONE & DESKTOP) */}
+      <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
         {/* 1. PAIR PILL + SWITCH DATA ICON */}
         <div className="flex items-center rounded-full bg-[#161f38] border border-[#26355c] p-0.5 shrink-0">
           <button
             type="button"
             onClick={() => setOpenMenu(openMenu === 'symbol' ? null : 'symbol')}
-            className="flex items-center gap-1 sm:gap-1.5 rounded-full px-2 sm:px-2.5 py-1 font-extrabold text-white hover:bg-[#1f2b4d] transition min-w-0"
+            className="flex items-center gap-1 sm:gap-1.5 rounded-full px-1.5 sm:px-2.5 py-1 font-extrabold text-white hover:bg-[#1f2b4d] transition min-w-0"
             title={lang === 'en' ? 'Change pair / View providers' : 'Changer de paire / Voir les fournisseurs'}
           >
-            <Search className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-            <span className="tracking-wide truncate max-w-[84px] sm:max-w-none">{cleanSymbol}</span>
+            <Search className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-slate-400 shrink-0" />
+            <span className="tracking-wide truncate max-w-[58px] sm:max-w-none text-[11px] sm:text-xs">{cleanSymbol}</span>
             <span className="hidden md:inline text-[10px] font-semibold text-slate-400 shrink-0">
               {provider}
             </span>
@@ -447,7 +446,7 @@ export default function TradingViewNavbar({
                 e.stopPropagation();
                 onToggleFavorite(symbol);
               }}
-              className="flex items-center justify-center rounded-full p-1 text-slate-400 hover:text-amber-400 transition shrink-0"
+              className="hidden sm:flex items-center justify-center rounded-full p-1 text-slate-400 hover:text-amber-400 transition shrink-0"
               title={
                 isSymbolFavorited(symbol)
                   ? isEn
@@ -480,20 +479,27 @@ export default function TradingViewNavbar({
           </button>
         </div>
 
-        {/* 2. TIMEFRAME SELECTOR (always immediately visible next to pair on mobile & desktop) */}
+        {/* 2. TIMEFRAME SELECTOR (pinned outside horizontal scroll so mobile users can ALWAYS change timeframe!) */}
         <button
           type="button"
           onClick={() => setOpenMenu(openMenu === 'timeframe' ? null : 'timeframe')}
-          className={`flex items-center gap-0.5 rounded-lg border px-2 py-1 font-extrabold shrink-0 transition ${
+          className={`flex items-center gap-0.5 rounded-lg border px-1.5 sm:px-2 py-1 font-extrabold text-[11px] sm:text-xs shrink-0 transition ${
             openMenu === 'timeframe'
               ? 'border-cyan-400 bg-cyan-500/25 text-white'
-              : 'border-cyan-500/35 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20 hover:text-white'
+              : 'border-cyan-500/45 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25 hover:text-white'
           }`}
           title={lang === 'en' ? 'Change Timeframe (M1, M5, M15, H1, H4, D1...)' : 'Changer le Timeframe (M1, M5, M15, H1, H4, D1...)'}
         >
           <span>{tfDisplay}</span>
           <ChevronDown className="h-3 w-3 text-cyan-300" />
         </button>
+      </div>
+
+      {/* CENTER SCROLLABLE TRADINGVIEW TOOLS */}
+      <div
+        className="flex flex-1 items-center gap-1 sm:gap-1.5 overflow-x-auto touch-pan-x min-w-0"
+        style={{ scrollbarWidth: 'none' }}
+      >
 
         {/* 3. PLUS (+) COMPARE / ADD SYMBOL */}
         <button
@@ -714,7 +720,6 @@ export default function TradingViewNavbar({
           title={isEn ? 'Save, rename or load chart layouts' : 'Enregistrer ou charger un layout de graphiques'}
         >
           <span className="hidden sm:inline max-w-[84px] truncate">{activeLayoutName || 'My Layout'}</span>
-          <span className="sm:hidden text-[10px]">Layout</span>
           <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />
           <ChevronDown className="h-3 w-3 text-slate-300 shrink-0" />
         </button>
@@ -1200,7 +1205,70 @@ export default function TradingViewNavbar({
                   className="w-full bg-transparent text-xs text-white placeholder-slate-500 focus:outline-none"
                 />
               </div>
-              <div className="max-h-[50dvh] sm:max-h-64 overflow-y-auto space-y-1">
+              <div className="max-h-[55dvh] sm:max-h-72 overflow-y-auto space-y-1">
+                {onToggleOrderflowTool && (
+                  <div className="mb-2 pb-2 border-b border-[#1e2b4e] space-y-1">
+                    <div className="px-1 py-1 text-[10px] font-black uppercase tracking-wider text-cyan-400">
+                      {isEn ? 'ORDERFLOW & LIQUIDITY (PRO)' : 'ORDERFLOW & LIQUIDITÉ (PRO)'}
+                    </div>
+                    {[
+                      {
+                        id: 'orderbook',
+                        name: isEn ? 'Orderbook & Time & Sales (DOM)' : 'Orderbook & Time & Sales (Carnet d’ordres)',
+                        badge: 'DOM',
+                      },
+                      {
+                        id: 'volume',
+                        name: isEn ? 'Volume & Delta Histogram' : 'Volume & Delta (Histogramme)',
+                        badge: 'VOL',
+                      },
+                      {
+                        id: 'liquidityHeatmap',
+                        name: isEn ? 'Liquidity Heatmap (Resting Walls)' : 'Liquidity Heatmap (Zones de Liquidité)',
+                        badge: 'HEAT',
+                      },
+                      {
+                        id: 'liquidityFootprint',
+                        name: isEn ? 'Liquidity Footprint (Bid × Ask Clusters)' : 'Liquidity Footprint (Clusters Bid × Ask)',
+                        badge: 'FP',
+                      },
+                    ]
+                      .filter(
+                        (item) =>
+                          !indSearch.trim() ||
+                          item.name.toLowerCase().includes(indSearch.toLowerCase()) ||
+                          item.id.toLowerCase().includes(indSearch.toLowerCase())
+                      )
+                      .map((item) => {
+                        const isOn = Boolean(orderflowTools?.[item.id]);
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            onClick={() => {
+                              onToggleOrderflowTool(item.id);
+                            }}
+                            className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs transition ${
+                              isOn
+                                ? 'bg-emerald-600/20 text-emerald-200 border border-emerald-500/45 font-bold'
+                                : 'text-slate-200 hover:bg-[#182342]'
+                            }`}
+                          >
+                            <span className="truncate">{item.name}</span>
+                            <span className="flex items-center gap-1.5 shrink-0">
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[9px] font-black ${
+                                  isOn ? 'bg-emerald-500 text-slate-950' : 'bg-[#161f38] text-cyan-300'
+                                }`}
+                              >
+                                {isOn ? 'ON' : item.badge}
+                              </span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                  </div>
+                )}
                 <div className="px-1 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400">
                   FAVORITE INDICATORS
                 </div>

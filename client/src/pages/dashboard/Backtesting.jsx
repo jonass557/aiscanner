@@ -89,6 +89,8 @@ import { DEFAULT_TV_SETTINGS, TV_RECENT_SYMBOLS } from '../../components/chart/t
 import { ADVANCED_1PT_TOOLS, ADVANCED_LINE_TYPES, MULTI_POINT_PATTERNS } from '../../components/chart/SharedAdvancedDrawings.jsx';
 import BacktestDrawingsSvg from '../../components/chart/BacktestDrawingsSvg.jsx';
 import MultiChartPane from '../../components/chart/MultiChartPane.jsx';
+import OrderflowOverlay from '../../components/chart/OrderflowOverlay.jsx';
+import OrderbookPanel from '../../components/chart/OrderbookPanel.jsx';
 import {
   getLayoutPresetById,
   DEFAULT_SECONDARY_SYMBOLS,
@@ -749,6 +751,53 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
   const [showSMA20, setShowSMA20] = useState(false);
   const [showSMA50, setShowSMA50] = useState(false);
   const [showBollinger, setShowBollinger] = useState(false);
+  // 4 Institutional Orderflow Tools (Orderbook, Volume, Liquidity Heatmap, Liquidity Footprint)
+  const [orderflowTools, setOrderflowTools] = useState(() => {
+    try {
+      const raw = localStorage.getItem('backtest_orderflow_tools_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          return {
+            orderbook: Boolean(parsed.orderbook),
+            volume: Boolean(parsed.volume),
+            liquidityHeatmap: Boolean(parsed.liquidityHeatmap),
+            liquidityFootprint: Boolean(parsed.liquidityFootprint),
+          };
+        }
+      }
+    } catch {}
+    return {
+      orderbook: false,
+      volume: false,
+      liquidityHeatmap: false,
+      liquidityFootprint: false,
+    };
+  });
+  const [showOrderflowMenu, setShowOrderflowMenu] = useState(false);
+
+  const handleToggleOrderflowTool = useCallback(
+    (toolKey) => {
+      setOrderflowTools((prev) => {
+        const nextVal = !prev[toolKey];
+        const next = { ...prev, [toolKey]: nextVal };
+        try {
+          localStorage.setItem('backtest_orderflow_tools_v1', JSON.stringify(next));
+        } catch {}
+        const labels = {
+          orderbook: isEn ? 'Orderbook & Time & Sales' : 'Orderbook & Time & Sales',
+          volume: isEn ? 'Volume & Delta' : 'Volume & Delta',
+          liquidityHeatmap: 'Liquidity Heatmap',
+          liquidityFootprint: 'Liquidity Footprint',
+        };
+        toast.success(
+          `${labels[toolKey] || toolKey} ${nextVal ? (isEn ? 'enabled' : 'activé') : isEn ? 'disabled' : 'désactivé'}`
+        );
+        return next;
+      });
+    },
+    [isEn]
+  );
   const [activeProvider, setActiveProvider] = useState('ICE');
   const [activeBroker, setActiveBroker] = useState('aiscanner_paper');
   const [tvAlerts, setTvAlerts] = useState([]);
@@ -1689,18 +1738,27 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
               }
             }
             if (closestIdx !== -1 && minDiff < 86400 * 7) {
-              newIdx = Math.max(15, closestIdx + 1);
-              if (savedReplayState?.cutTime) {
-                let cIdx = closestIdx;
-                let cMin = Infinity;
-                for (let i = 0; i < sorted.length; i++) {
-                  const d = Math.abs(sorted[i].time - savedReplayState.cutTime);
-                  if (d < cMin) {
-                    cMin = d;
-                    cIdx = i;
+              const candidateIdx = Math.max(15, closestIdx + 1);
+              // If restored replay point is already at (or within 2 bars of) the live edge,
+              // resume full Live mode so live price ticks & candle oscillation activate immediately.
+              if (!keepReplayCursor && !sharedAnalysis?.replayTime && sorted.length - candidateIdx <= 2) {
+                newIdx = sorted.length;
+                setCutIndex(0);
+                clearReplayStateForSymbol(selectedPair.symbol);
+              } else {
+                newIdx = candidateIdx;
+                if (savedReplayState?.cutTime) {
+                  let cIdx = closestIdx;
+                  let cMin = Infinity;
+                  for (let i = 0; i < sorted.length; i++) {
+                    const d = Math.abs(sorted[i].time - savedReplayState.cutTime);
+                    if (d < cMin) {
+                      cMin = d;
+                      cIdx = i;
+                    }
                   }
+                  restoredCutIdx = Math.max(15, cIdx + 1);
                 }
-                restoredCutIdx = Math.max(15, cIdx + 1);
               }
             } else {
               newIdx = sorted.length;
@@ -3811,6 +3869,8 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
         onSaveLayoutAs={handleSaveLayoutAs}
         onLoadLayout={handleLoadSavedLayout}
         onDeleteSavedLayout={handleDeleteSavedLayout}
+        orderflowTools={orderflowTools}
+        onToggleOrderflowTool={handleToggleOrderflowTool}
         rightSlot={
           <div className="flex items-center gap-1 shrink-0">
             <button
@@ -4362,6 +4422,106 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
           {/* Lightweight Chart Container */}
           <div ref={chartContainerRef} className="h-full w-full" />
 
+          {/* Institutional Orderflow Overlay (Volume, Liquidity Heatmap, Liquidity Footprint) */}
+          {(orderflowTools.volume || orderflowTools.liquidityHeatmap || orderflowTools.liquidityFootprint) && (
+            <BacktestErrorBoundary compact>
+              <OrderflowOverlay
+                showVolume={orderflowTools.volume}
+                showHeatmap={orderflowTools.liquidityHeatmap}
+                showFootprint={orderflowTools.liquidityFootprint}
+                visibleCandles={visibleCandles}
+                currentPrice={currentPrice}
+                timeframe={timeframe}
+                symbol={selectedPair.symbol}
+                chartContainerRef={chartContainerRef}
+                chartInstanceRef={chartInstanceRef}
+                mainSeriesRef={mainSeriesRef}
+                renderTick={renderTick}
+              />
+            </BacktestErrorBoundary>
+          )}
+
+          {/* Compact Top-Right Orderflow Quick Selector Pill (1-click access on desktop & mobile) */}
+          <div className="absolute top-2 right-[72px] z-20 flex flex-col items-end">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowOrderflowMenu((v) => !v);
+              }}
+              className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-black shadow-md backdrop-blur transition ${
+                orderflowTools.orderbook ||
+                orderflowTools.volume ||
+                orderflowTools.liquidityHeatmap ||
+                orderflowTools.liquidityFootprint
+                  ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-200'
+                  : 'border-[#26355c] bg-[#0d1322]/90 text-slate-300 hover:border-cyan-500/50 hover:text-white'
+              }`}
+              title={isEn ? 'Orderflow tools: Orderbook, Volume, Liquidity Heatmap & Footprint' : 'Outils Orderflow : Orderbook, Volume, Liquidity Heatmap & Footprint'}
+            >
+              <span>Orderflow</span>
+              {(orderflowTools.orderbook ||
+                orderflowTools.volume ||
+                orderflowTools.liquidityHeatmap ||
+                orderflowTools.liquidityFootprint) && (
+                <span className="rounded-full bg-emerald-400 px-1 text-[9px] text-slate-950 font-black">
+                  {[
+                    orderflowTools.orderbook,
+                    orderflowTools.volume,
+                    orderflowTools.liquidityHeatmap,
+                    orderflowTools.liquidityFootprint,
+                  ].filter(Boolean).length}
+                </span>
+              )}
+            </button>
+            {showOrderflowMenu && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="mt-1.5 w-56 rounded-xl border border-[#26355c] bg-[#0d1322]/95 p-2 shadow-2xl backdrop-blur-md space-y-1 text-xs"
+              >
+                <div className="flex items-center justify-between px-1.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-cyan-400">
+                  <span>Orderflow &amp; Liquidité</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowOrderflowMenu(false)}
+                    className="text-slate-400 hover:text-white"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+                {[
+                  { key: 'orderbook', label: 'Orderbook & Time/Sales', tag: 'DOM' },
+                  { key: 'volume', label: 'Volume & Delta', tag: 'VOL' },
+                  { key: 'liquidityHeatmap', label: 'Liquidity Heatmap', tag: 'HEAT' },
+                  { key: 'liquidityFootprint', label: 'Liquidity Footprint', tag: 'FP' },
+                ].map((item) => {
+                  const active = Boolean(orderflowTools[item.key]);
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => handleToggleOrderflowTool(item.key)}
+                      className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-[11px] font-bold transition ${
+                        active
+                          ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-500/45'
+                          : 'bg-[#131b30] text-slate-300 border border-transparent hover:border-[#26355c] hover:text-white'
+                      }`}
+                    >
+                      <span className="truncate">{item.label}</span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[9px] font-black ${
+                          active ? 'bg-emerald-400 text-slate-950' : 'bg-[#0b101d] text-cyan-300'
+                        }`}
+                      >
+                        {active ? 'ON' : item.tag}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
           <BacktestErrorBoundary
             onRecover={() => {
               setActiveDrawingTool('none');
@@ -4525,6 +4685,7 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
                       tryConsumeDrawingToolQuota={tryConsumeDrawingToolQuota}
                       TEXT_TOOL_TYPES={TEXT_TOOL_TYPES}
                       formatPrice={formatPrice}
+                      orderflowTools={orderflowTools}
                       onFocus={(i) => setActivePaneIndex(i)}
                       onChangeSymbol={(i, nextSym) => {
                         if (layoutSync.symbol) {
@@ -4590,6 +4751,20 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
           />
         </div>
 
+        {/* LIVE INSTITUTIONAL ORDERBOOK & TIME/SALES PANEL (when enabled) */}
+        {orderflowTools.orderbook && (
+          <BacktestErrorBoundary compact onRecover={() => handleToggleOrderflowTool('orderbook')}>
+            <OrderbookPanel
+              symbol={selectedPair.symbol}
+              currentPrice={currentPrice}
+              orderflowTools={orderflowTools}
+              onToggleOrderflowTool={handleToggleOrderflowTool}
+              onClose={() => handleToggleOrderflowTool('orderbook')}
+              isEn={isEn}
+            />
+          </BacktestErrorBoundary>
+        )}
+
         <TradingViewRightSidebar
           activePanel={rightPanel}
           onSelectPanel={(p) => {
@@ -4598,6 +4773,13 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
             else if (p === 'alerts') toast(`${tvAlerts.length} alerte(s) active(s)`);
           }}
           alertsCount={tvAlerts.length}
+          orderflowActive={
+            orderflowTools.orderbook ||
+            orderflowTools.volume ||
+            orderflowTools.liquidityHeatmap ||
+            orderflowTools.liquidityFootprint
+          }
+          onToggleOrderbook={() => handleToggleOrderflowTool('orderbook')}
         />
 
         {/* MY WATCHLIST / FAVORITE PAIRS SIDEBAR PANEL (works on desktop & mobile) */}
@@ -5180,7 +5362,7 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
             <span className="text-[10px] uppercase font-bold text-gray-400 block px-2 py-1">
               Vitesse de Replay
             </span>
-            {[0.2, 0.5, 1, 2, 3, 5, 8].map((s) => (
+            {[0.2, 0.5, 1, 2, 3, 5, 8, 10, 15].map((s) => (
               <button
                 key={s}
                 onClick={() => {
@@ -5196,8 +5378,10 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
                   ? '(Normal 1s)'
                   : s < 1
                   ? `(Lent ${1 / s}s)`
-                  : s === 8
-                  ? '(Ultra Rapide 8 bougies/s)'
+                  : s === 15
+                  ? '(Turbo Max 15 bougies/s)'
+                  : s >= 8
+                  ? `(Ultra Rapide ${s} bougies/s)`
                   : `(Rapide ${s} bougies/s)`}
               </button>
             ))}

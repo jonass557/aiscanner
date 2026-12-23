@@ -218,31 +218,32 @@ export const applyLiveTickToBar = (lastBar, nextPrice, timeframe, nowSec = Math.
 const computeMicroStep = (symbol, price) => {
   const s = String(symbol || '').toUpperCase();
   if (/VOLATILITY|BOOM|CRASH|JUMP|STEP|V75|VOL75|R_/.test(s)) {
-    return price * 0.00018; // realistic synthetic tick (~14 pts on 80,500)
+    return price * 0.00022; // realistic synthetic tick (~18 pts on 80,500)
   }
   if (/BTC|ETH|SOL|BNB|XRP|ADA|DOGE/.test(s)) {
-    return price * 0.00014;
+    return price * 0.00018;
   }
   if (/US30|NAS100|SPX|GER40|UK100|FRA40|JPN225|XAU|XAG|OIL/.test(s)) {
-    return price * 0.00009;
+    return price * 0.00011;
   }
-  // Forex 5-decimal / JPY 3-decimal (0.2 to 1.2 pips per tick)
+  // Forex 5-decimal / JPY 3-decimal (0.3 to 0.9 pips per tick so price badge visibly oscillates)
   const dp = getDecimals(price);
-  return Math.pow(10, -dp) * (dp >= 4 ? 3 : 2);
+  return Math.pow(10, -dp) * (dp >= 4 ? 5 : 3);
 };
 
 /**
  * Starts a real-time price tick stream for any symbol.
- * Calls `onPrice(nextPrice, { source: 'ws' | 'micro' })` at sub-second / ~650ms cadence.
+ * Calls `onPrice(nextPrice, { source: 'ws' | 'micro' })` at sub-second / ~550ms cadence.
  * Returns a cleanup `stop()` function.
  */
-export const startLivePriceStream = ({ symbol, getCurrentPrice, onPrice, intervalMs = 650 }) => {
+export const startLivePriceStream = ({ symbol, getCurrentPrice, onPrice, intervalMs = 550 }) => {
   let stopped = false;
   let ws = null;
   let pingTimer = null;
   let reconnectTimer = null;
   let microTimer = null;
-  let lastWsTickAt = 0;
+  let lastWsMoveAt = 0;
+  let lastEmittedPrice = null;
   let lastWsRawQuote = null;
   let anchorPrice = null;
 
@@ -253,7 +254,6 @@ export const startLivePriceStream = ({ symbol, getCurrentPrice, onPrice, interva
     const cur = Number(getCurrentPrice?.());
     if (!Number.isFinite(cur) || cur <= 0) return;
 
-    lastWsTickAt = Date.now();
     const relDiff = Math.abs(rawQuote - cur) / cur;
 
     let nextPrice;
@@ -275,7 +275,14 @@ export const startLivePriceStream = ({ symbol, getCurrentPrice, onPrice, interva
 
     lastWsRawQuote = rawQuote;
     const dp = getDecimals(nextPrice);
-    onPrice?.(Number(nextPrice.toFixed(dp)), { source: 'ws', rawQuote });
+    const rounded = Number(nextPrice.toFixed(dp));
+    // Only suppress micro-tick heartbeat when WS actually delivers a CHANGED quote
+    // (prevents frozen price bar during quiet FX sessions or repeated identical ticks)
+    if (rounded !== lastEmittedPrice) {
+      lastWsMoveAt = Date.now();
+      lastEmittedPrice = rounded;
+      onPrice?.(rounded, { source: 'ws', rawQuote });
+    }
   };
 
   const connectWs = () => {
@@ -354,11 +361,11 @@ export const startLivePriceStream = ({ symbol, getCurrentPrice, onPrice, interva
 
   connectWs();
 
-  // Continuous MT5/TradingView live micro-tick heartbeat whenever WS is silent (>1100ms)
+  // Continuous MT5/TradingView live micro-tick heartbeat whenever WS is silent or static (>1100ms)
   microTimer = setInterval(() => {
     if (stopped) return;
     if (typeof document !== 'undefined' && document.hidden) return;
-    if (Date.now() - lastWsTickAt < 1100) return; // Real WS is actively streaming
+    if (Date.now() - lastWsMoveAt < 1100) return; // Real WS is actively moving
 
     const cur = Number(getCurrentPrice?.());
     if (!Number.isFinite(cur) || cur <= 0) return;
@@ -368,18 +375,19 @@ export const startLivePriceStream = ({ symbol, getCurrentPrice, onPrice, interva
 
     const step = computeMicroStep(symbol, cur);
     // Gentle mean-reversion toward the real market anchor so price never drifts away from true market quote
-    const pull = (anchorPrice - cur) * 0.18;
-    const impulse = (Math.random() - 0.5) * 2.2 * step;
+    const pull = (anchorPrice - cur) * 0.16;
+    const impulse = (Math.random() - 0.5) * 2.4 * step;
     const rawNext = Math.max(step, cur + pull + impulse);
     const dp = getDecimals(cur);
     let nextPrice = Number(rawNext.toFixed(dp));
 
-    // Guarantee at least 1 minimal tick change so the last digit visibly oscillates
+    // Guarantee at least 1 minimal tick change so the price badge visibly oscillates
     if (nextPrice === Number(cur.toFixed(dp))) {
-      const minTick = Math.pow(10, -dp);
+      const minTick = Math.pow(10, -dp) * (dp >= 4 ? 2 : 1);
       nextPrice = Number((cur + (Math.random() >= 0.5 ? minTick : -minTick)).toFixed(dp));
     }
 
+    lastEmittedPrice = nextPrice;
     onPrice?.(nextPrice, { source: 'micro' });
   }, intervalMs);
 
