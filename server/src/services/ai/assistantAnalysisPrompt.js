@@ -1,4 +1,5 @@
 import { parseAnalysisResponse, extractJson } from './responseParser.js';
+import { computeRealAtr, getPriceDecimals } from './tradePlanSanitizer.js';
 
 /**
  * Data-driven analysis prompt for the AI Trading Assistant.
@@ -76,7 +77,10 @@ If the current price does NOT satisfy ALL mandatory conditions of the user's str
 export const buildAssistantAnalysisPrompt = ({ snapshot, preferences = {}, strategy, params = {} }) => {
   const constraints = [];
   const effMinRR = params.minRR || preferences.minRiskReward || 3;
+  const realAtr = computeRealAtr(snapshot.candles, 14);
+  const priceDp = getPriceDecimals(snapshot.quote?.price, snapshot.symbol);
   constraints.push(`- MANDATORY RISK/REWARD: Enforce a minimum Risk-to-Reward of 1:${effMinRR} (default 1:3 unless the user's strategy specifies otherwise). Ensure takeProfit1 achieves at least this 1:${effMinRR} ratio; if no valid setup can achieve 1:${effMinRR}, return WAIT.`);
+  constraints.push(`- STRICT PRICE PRECISION & REALISTIC STOP LOSS: Output ALL prices with exact ${priceDp} decimal precision. Keep entry near current price (${snapshot.quote?.price}) and size Stop Loss strictly using real volatility (14-period ATR ≈ ${realAtr ? realAtr.toFixed(priceDp) : 'auto'} — Stop Loss distance must stay between 0.6× and 2.2× ATR, NEVER an oversized stop that pushes Take Profit unrealistically far). For SELL: stopLoss > entry > takeProfit1. For BUY: stopLoss < entry < takeProfit1.`);
   if (params.minConfidence) constraints.push(`- The user only wants live setups with confidence ≥ ${params.minConfidence}%. If below, return WAIT.`);
   if (preferences.riskPercent) constraints.push(`- The user risks ${preferences.riskPercent}% of capital per trade — size the plan commentary accordingly.`);
 

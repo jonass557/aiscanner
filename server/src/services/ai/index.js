@@ -11,6 +11,7 @@ import { MTF_SYSTEM_PROMPT, buildMtfUserPrompt } from './multiTimeframePrompt.js
 import { parseMultiTimeframeResponse } from './multiTimeframeParser.js';
 import { MENTOR_SYSTEM_PROMPT, buildMentorSystemPrompt } from './mentorPrompt.js';
 import { ASSISTANT_SYSTEM_PROMPT, buildAssistantAnalysisPrompt, parseAssistantAnalysis } from './assistantAnalysisPrompt.js';
+import { sanitizeAssistantTradePlan } from './tradePlanSanitizer.js';
 
 /**
  * AI service factory + orchestrator.
@@ -328,29 +329,19 @@ export const analyzeMarketData = async ({ snapshot, preferences = {}, strategy, 
 
   const analysis = parseAssistantAnalysis(raw);
 
-  // Post-parse constraint enforcement (defense in depth): the model may ignore
-  // minRR/minConfidence — enforce them so the assistant never overpromises. A
-  // violation downgrades a live BUY/SELL to WAIT (keeping the entry as the
-  // suggested zone), never a dead-end NO_TRADE.
+  // Calibrate & validate every trade-plan level against REAL snapshot OHLC & ATR:
+  // guarantees realistic tight institutional SL (never 600+ pips on H1/H4), exact decimals,
+  // strict direction orientation (BUY: SL < Entry < TP1; SELL: SL > Entry > TP1),
+  // and mathematically exact R:R so chart lines & report always match 100%.
+  const strategyRRMatch = `${preferences.customStrategy || ''}\n${preferences.customTradingPlan || ''}`.match(/1\s*:\s*(\d+(?:[.,]\d+)?)/);
+  const parsedStratRR = strategyRRMatch ? parseFloat(strategyRRMatch[1].replace(',', '.')) : null;
+  const minRR = Number(intentParams.minRR || parsedStratRR || preferences.minRiskReward || 3);
+
+  sanitizeAssistantTradePlan({ analysis, snapshot, minRR });
+
+  // Post-parse constraint enforcement (defense in depth)
   if (analysis.decision === 'BUY' || analysis.decision === 'SELL') {
     let violated = null;
-    const strategyRRMatch = `${preferences.customStrategy || ''}\n${preferences.customTradingPlan || ''}`.match(/1\s*:\s*(\d+(?:[.,]\d+)?)/);
-    const parsedStratRR = strategyRRMatch ? parseFloat(strategyRRMatch[1].replace(',', '.')) : null;
-    const minRR = Number(intentParams.minRR || parsedStratRR || preferences.minRiskReward || 3);
-    const tp = analysis.tradePlan || {};
-    if (tp.entry != null && tp.stopLoss != null && minRR) {
-      const risk = Math.abs(tp.entry - tp.stopLoss);
-      if (risk > 0) {
-        const currentRR = tp.takeProfit1 != null ? Math.abs(tp.takeProfit1 - tp.entry) / risk : 0;
-        if (currentRR < minRR * 0.95) {
-          // Adjust TP1 strictly to honor the required default 1:3 or user custom R:R
-          const isBuy = analysis.decision === 'BUY';
-          const adjTp1 = Number((tp.entry + (isBuy ? 1 : -1) * risk * minRR).toFixed(tp.entry < 10 ? 5 : 2));
-          analysis.tradePlan.takeProfit1 = adjTp1;
-          analysis.tradePlan.riskRewardRatio = `1:${Number(minRR).toFixed(1).replace(/\.0$/, '')}`;
-        }
-      }
-    }
     if (minRR) {
       const rr = parseFloat((analysis.tradePlan?.riskRewardRatio || '').replace(/^1\s*:\s*/, ''));
       if (Number.isFinite(rr) && rr < minRR * 0.95) violated = `R:R 1:${rr} < minimum requis 1:${minRR}`;

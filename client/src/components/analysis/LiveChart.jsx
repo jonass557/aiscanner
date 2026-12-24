@@ -412,17 +412,22 @@ export default function LiveChart({
 
       const handleResize = () => {
         if (chartContainerRef.current && chartRef.current) {
-          chartRef.current.applyOptions({
-            width: chartContainerRef.current.clientWidth,
-          });
-          try {
-            chartRef.current.timeScale().fitContent();
-          } catch {}
+          const w = chartContainerRef.current.clientWidth;
+          if (w > 20) {
+            chartRef.current.applyOptions({ width: w });
+          }
         }
       };
 
       window.addEventListener('resize', handleResize);
+      const ro =
+        typeof ResizeObserver !== 'undefined' && chartContainerRef.current
+          ? new ResizeObserver(() => requestAnimationFrame(handleResize))
+          : null;
+      if (ro && chartContainerRef.current) ro.observe(chartContainerRef.current);
+
       return () => {
+        ro?.disconnect();
         window.removeEventListener('resize', handleResize);
         chart.remove();
         chartRef.current = null;
@@ -505,26 +510,30 @@ export default function LiveChart({
     }
   }, [chartHeight]);
 
-  // Update candle data & plot strategic lines
+  // Update candle data & plot strategic lines (with exact Forex 5-decimal priceFormat + autoscale covering Entry/SL/TP)
   useEffect(() => {
     if (!seriesRef.current || candles.length === 0) return;
+
+    const lastClose = Number(candles[candles.length - 1]?.close || tradePlan?.entry || 1);
+    const dp = /JPY/i.test(activeSymbol) ? 3 : getDecimals(lastClose);
+    const fmtPx = (v) => (Number.isFinite(Number(v)) ? Number(v).toFixed(dp) : '');
+
+    // Apply exact asset precision (5 decimals for Forex like GBPAUD/EURUSD, 3 for JPY, 2 for Gold/Indices/BTC)
+    try {
+      seriesRef.current.applyOptions({
+        priceFormat: {
+          type: 'price',
+          precision: dp,
+          minMove: Math.pow(10, -dp),
+        },
+      });
+    } catch {}
 
     const isLineLike = ['line', 'line_markers', 'step_line', 'area', 'hlc_area', 'baseline', 'columns'].includes(chartType);
     seriesRef.current.setData(
       isLineLike ? candles.map((c) => ({ time: c.time, value: c.close })) : candles
     );
-    if (chartRef.current) {
-      try {
-        if (singleSignalMode && candles.length > 70) {
-          chartRef.current.timeScale().setVisibleLogicalRange({
-            from: Math.max(0, candles.length - 68),
-            to: candles.length + 10,
-          });
-        } else {
-          chartRef.current.timeScale().fitContent();
-        }
-      } catch {}
-    }
+
     clearChartLines();
 
     const hasExplicitSignal = Boolean(
@@ -532,15 +541,43 @@ export default function LiveChart({
       (tradePlan?.entry && (tradePlan?.stopLoss || tradePlan?.sl))
     );
 
+    // Collect key plotted levels so Lightweight Charts autoscale ALWAYS shows Entry, SL & TP on screen
+    const autoscaleTargets = [];
+
     if (autoTrace && strategicOverlay) {
       if (hasExplicitSignal) {
-        // Mode Signal Robot : afficher UNIQUEMENT le point d'entrée, le SL et le TP du signal correspondant
-        const entryVal = Number(tradePlan?.entry || strategicOverlay.entry);
-        const slVal = Number(tradePlan?.stopLoss || tradePlan?.sl || strategicOverlay.sl);
-        const tpVal = Number(tradePlan?.takeProfit || tradePlan?.takeProfit1 || tradePlan?.tp || strategicOverlay.tp1);
-        const signalDir = tradePlan?.direction || decision || strategicOverlay.direction || 'BUY';
+        // Mode Signal / Plan IA : afficher ENTRÉE, STOP LOSS et TAKE PROFIT avec précision exacte
+        const rawEntry = Number(tradePlan?.entry || strategicOverlay.entry);
+        const rawSl = Number(tradePlan?.stopLoss || tradePlan?.sl || strategicOverlay.sl);
+        const rawTp = Number(tradePlan?.takeProfit || tradePlan?.takeProfit1 || tradePlan?.tp || strategicOverlay.tp1);
+        const rawDir = String(tradePlan?.direction || decision || strategicOverlay.direction || '').toUpperCase();
+        const signalDir =
+          rawDir === 'BUY' || rawDir === 'SELL'
+            ? rawDir
+            : Number.isFinite(rawEntry) && Number.isFinite(rawSl)
+            ? rawSl < rawEntry
+              ? 'BUY'
+              : 'SELL'
+            : 'BUY';
+        const isBuy = signalDir === 'BUY';
 
-        if (entryVal && !isNaN(entryVal)) {
+        const entryVal = Number.isFinite(rawEntry) && rawEntry > 0 ? Number(rawEntry.toFixed(dp)) : null;
+        const slVal = Number.isFinite(rawSl) && rawSl > 0 ? Number(rawSl.toFixed(dp)) : null;
+
+        // Guarantee a valid Take Profit on the profit side even if legacy plan omitted or inverted it
+        let tpVal = Number.isFinite(rawTp) && rawTp > 0 ? Number(rawTp.toFixed(dp)) : null;
+        if (entryVal != null && slVal != null) {
+          const risk = Math.abs(entryVal - slVal);
+          const tpWrongSide = tpVal == null || (isBuy ? tpVal <= entryVal : tpVal >= entryVal);
+          if (tpWrongSide && risk > 0) {
+            const rrMatch = String(tradePlan?.riskRewardRatio || '').match(/(\d+(?:[.,]\d+)?)\s*$/);
+            const rrMult = rrMatch ? Math.max(1, parseFloat(rrMatch[1].replace(',', '.'))) : 3;
+            tpVal = Number((entryVal + (isBuy ? 1 : -1) * risk * rrMult).toFixed(dp));
+          }
+        }
+
+        if (entryVal != null) {
+          autoscaleTargets.push(entryVal);
           const lineEntry = seriesRef.current.createPriceLine({
             price: entryVal,
             color: '#2563eb',
@@ -548,33 +585,35 @@ export default function LiveChart({
             lineStyle: LineStyle.Solid,
             axisLabelVisible: true,
             title: getLineTitle(
-              signalDir === 'BUY' ? '▲ ENTRÉE' : '▼ ENTRÉE',
-              `ENTRÉE ${signalDir} (${entryVal})`
+              isBuy ? '▲ ENTRÉE' : '▼ ENTRÉE',
+              `ENTRÉE ${signalDir} (${fmtPx(entryVal)})`
             ),
           });
           linesRef.current.push(lineEntry);
         }
 
-        if (slVal && !isNaN(slVal)) {
+        if (slVal != null) {
+          autoscaleTargets.push(slVal);
           const lineSl = seriesRef.current.createPriceLine({
             price: slVal,
             color: '#dc2626',
             lineWidth: 2,
             lineStyle: LineStyle.Solid,
             axisLabelVisible: true,
-            title: getLineTitle('STOP LOSS', `STOP LOSS (${slVal})`),
+            title: getLineTitle('STOP LOSS', `STOP LOSS (${fmtPx(slVal)})`),
           });
           linesRef.current.push(lineSl);
         }
 
-        if (tpVal && !isNaN(tpVal)) {
+        if (tpVal != null) {
+          autoscaleTargets.push(tpVal);
           const lineTp = seriesRef.current.createPriceLine({
             price: tpVal,
             color: '#16a34a',
             lineWidth: 2,
             lineStyle: LineStyle.Solid,
             axisLabelVisible: true,
-            title: getLineTitle('TAKE PROFIT', `TAKE PROFIT (${tpVal})`),
+            title: getLineTitle('TAKE PROFIT', `TAKE PROFIT (${fmtPx(tpVal)})`),
           });
           linesRef.current.push(lineTp);
         }
@@ -642,6 +681,7 @@ export default function LiveChart({
 
       // 4. Trade Plan Lines (Clean badges: ▲ ENTRY / ▼ ENTRY, SL, TP1, TP2)
       if (strategicOverlay.entry) {
+        autoscaleTargets.push(Number(strategicOverlay.entry));
         const lineEntry = seriesRef.current.createPriceLine({
           price: strategicOverlay.entry,
           color: '#3b82f6',
@@ -651,33 +691,35 @@ export default function LiveChart({
           title: getLineTitle(
             strategicOverlay.direction === 'BUY' ? '▲ ENTRY' : '▼ ENTRY',
             isEn
-              ? `ENTRY ${strategicOverlay.direction} (${strategicOverlay.entry})`
-              : `ENTRÉE ${strategicOverlay.direction} (${strategicOverlay.entry})`
+              ? `ENTRY ${strategicOverlay.direction} (${fmtPx(strategicOverlay.entry)})`
+              : `ENTRÉE ${strategicOverlay.direction} (${fmtPx(strategicOverlay.entry)})`
           ),
         });
         linesRef.current.push(lineEntry);
       }
 
       if (strategicOverlay.sl) {
+        autoscaleTargets.push(Number(strategicOverlay.sl));
         const lineSl = seriesRef.current.createPriceLine({
           price: strategicOverlay.sl,
           color: '#dc2626',
           lineWidth: 1.5,
           lineStyle: LineStyle.Solid,
           axisLabelVisible: true,
-          title: getLineTitle('SL', `SL (${strategicOverlay.sl})`),
+          title: getLineTitle('SL', `SL (${fmtPx(strategicOverlay.sl)})`),
         });
         linesRef.current.push(lineSl);
       }
 
       if (strategicOverlay.tp1) {
+        autoscaleTargets.push(Number(strategicOverlay.tp1));
         const lineTp1 = seriesRef.current.createPriceLine({
           price: strategicOverlay.tp1,
           color: '#16a34a',
           lineWidth: 1.5,
           lineStyle: LineStyle.Solid,
           axisLabelVisible: true,
-          title: getLineTitle('TP1', `TP1 (${strategicOverlay.tp1})`),
+          title: getLineTitle('TP1', `TP1 (${fmtPx(strategicOverlay.tp1)})`),
         });
         linesRef.current.push(lineTp1);
       }
@@ -689,7 +731,7 @@ export default function LiveChart({
           lineWidth: 1.5,
           lineStyle: LineStyle.Solid,
           axisLabelVisible: true,
-          title: getLineTitle('TP2', `TP2 (${strategicOverlay.tp2})`),
+          title: getLineTitle('TP2', `TP2 (${fmtPx(strategicOverlay.tp2)})`),
         });
         linesRef.current.push(lineTp2);
       }
@@ -716,7 +758,50 @@ export default function LiveChart({
       }
       } // end else hasExplicitSignal
     }
-  }, [candles, strategicOverlay, autoTrace, labelMode, getLineTitle, singleSignalMode, isEn]);
+
+    // Expand right price-scale autoscale to ALWAYS include Entry, SL & TP so Take Profit is NEVER clipped off-screen!
+    const validTargets = autoscaleTargets.filter((v) => Number.isFinite(v) && v > 0);
+    try {
+      if (validTargets.length > 0) {
+        const minTarget = Math.min(...validTargets);
+        const maxTarget = Math.max(...validTargets);
+        seriesRef.current.applyOptions({
+          autoscaleInfoProvider: (original) => {
+            const res = original();
+            if (!res || !res.priceRange) {
+              return { priceRange: { minValue: minTarget, maxValue: maxTarget } };
+            }
+            const nextMin = Math.min(res.priceRange.minValue, minTarget);
+            const nextMax = Math.max(res.priceRange.maxValue, maxTarget);
+            const pad = Math.max((nextMax - nextMin) * 0.06, Math.pow(10, -dp) * 5);
+            return {
+              ...res,
+              priceRange: {
+                minValue: nextMin - pad,
+                maxValue: nextMax + pad,
+              },
+            };
+          },
+        });
+      } else {
+        seriesRef.current.applyOptions({ autoscaleInfoProvider: undefined });
+      }
+    } catch {}
+
+    if (chartRef.current) {
+      try {
+        chartRef.current.priceScale('right').applyOptions({ autoScale: true });
+        if (singleSignalMode && candles.length > 70) {
+          chartRef.current.timeScale().setVisibleLogicalRange({
+            from: Math.max(0, candles.length - 68),
+            to: candles.length + 10,
+          });
+        } else {
+          chartRef.current.timeScale().fitContent();
+        }
+      } catch {}
+    }
+  }, [candles, strategicOverlay, autoTrace, labelMode, getLineTitle, singleSignalMode, isEn, activeSymbol, tradePlan, decision, chartType]);
 
   const [liveTickBar, setLiveTickBar] = useState(null);
   const liveBarRef = useRef(null);
@@ -1024,21 +1109,47 @@ export default function LiveChart({
         )}
 
         {/* Minimalist Floating HUD: hidden on narrow mobile in signal mode to keep candles crystal clear */}
-        {autoTrace && strategicOverlay && (
+        {autoTrace && strategicOverlay && (() => {
+          const hudDp = /JPY/i.test(activeSymbol) ? 3 : getDecimals(candles[candles.length - 1]?.close || tradePlan?.entry || 1);
+          const hudEntry = Number(tradePlan?.entry || strategicOverlay.entry);
+          const hudSl = Number(tradePlan?.stopLoss || tradePlan?.sl || strategicOverlay.sl);
+          const hudDirRaw = String(tradePlan?.direction || decision || strategicOverlay.direction || '').toUpperCase();
+          const hudDir = hudDirRaw === 'BUY' || hudDirRaw === 'SELL' ? hudDirRaw : (hudSl < hudEntry ? 'BUY' : 'SELL');
+          const hudIsBuy = hudDir === 'BUY';
+          let hudTp = Number(tradePlan?.takeProfit || tradePlan?.takeProfit1 || tradePlan?.tp || strategicOverlay.tp1);
+          if (Number.isFinite(hudEntry) && Number.isFinite(hudSl) && hudEntry > 0 && hudSl > 0) {
+            const risk = Math.abs(hudEntry - hudSl);
+            const badTp = !Number.isFinite(hudTp) || (hudIsBuy ? hudTp <= hudEntry : hudTp >= hudEntry);
+            if (badTp && risk > 0) {
+              const rrM = String(tradePlan?.riskRewardRatio || '').match(/(\d+(?:[.,]\d+)?)\s*$/);
+              const mult = rrM ? Math.max(1, parseFloat(rrM[1].replace(',', '.'))) : 3;
+              hudTp = hudEntry + (hudIsBuy ? 1 : -1) * risk * mult;
+            }
+          }
+          const hudRr =
+            Number.isFinite(hudEntry) && Number.isFinite(hudSl) && Number.isFinite(hudTp) && Math.abs(hudEntry - hudSl) > 0
+              ? `1:${(Math.abs(hudTp - hudEntry) / Math.abs(hudEntry - hudSl)).toFixed(1)}`
+              : null;
+          return (
           <div className={`absolute top-2.5 right-16 z-10 pointer-events-none flex-wrap gap-1 max-w-[85%] justify-end ${singleSignalMode ? 'hidden md:flex' : 'flex'}`}>
-            {(tradePlan?.entry || strategicOverlay.entry) && (
+            {Number.isFinite(hudEntry) && hudEntry > 0 && (
               <span className="px-2 py-0.5 rounded-md bg-blue-950/80 backdrop-blur-md border border-blue-500/40 text-[9.5px] font-mono font-bold text-blue-300 shadow">
-                {(tradePlan?.direction || decision || strategicOverlay.direction) === 'BUY' ? '▲ ENTRÉE' : '▼ ENTRÉE'} {tradePlan?.entry || strategicOverlay.entry}
+                {hudIsBuy ? '▲ ENTRÉE' : '▼ ENTRÉE'} {hudEntry.toFixed(hudDp)}
               </span>
             )}
-            {(tradePlan?.stopLoss || tradePlan?.sl || strategicOverlay.sl) && (
+            {Number.isFinite(hudSl) && hudSl > 0 && (
               <span className="px-2 py-0.5 rounded-md bg-rose-950/80 backdrop-blur-md border border-rose-500/40 text-[9.5px] font-mono font-bold text-rose-300 shadow">
-                SL {tradePlan?.stopLoss || tradePlan?.sl || strategicOverlay.sl}
+                SL {hudSl.toFixed(hudDp)}
               </span>
             )}
-            {(tradePlan?.takeProfit || tradePlan?.takeProfit1 || tradePlan?.tp || strategicOverlay.tp1) && (
+            {Number.isFinite(hudTp) && hudTp > 0 && (
               <span className="px-2 py-0.5 rounded-md bg-emerald-950/80 backdrop-blur-md border border-emerald-500/40 text-[9.5px] font-mono font-bold text-emerald-300 shadow">
-                TP {tradePlan?.takeProfit || tradePlan?.takeProfit1 || tradePlan?.tp || strategicOverlay.tp1}
+                TP {hudTp.toFixed(hudDp)}
+              </span>
+            )}
+            {hudRr && (
+              <span className="px-2 py-0.5 rounded-md bg-slate-900/85 backdrop-blur-md border border-cyan-500/40 text-[9.5px] font-mono font-bold text-cyan-300 shadow">
+                R:R {hudRr}
               </span>
             )}
             {!(singleSignalMode || (tradePlan?.entry && (tradePlan?.stopLoss || tradePlan?.sl))) && strategicOverlay.supplyZone && (
@@ -1052,7 +1163,8 @@ export default function LiveChart({
               </span>
             )}
           </div>
-        )}
+          );
+        })()}
 
           <div ref={chartContainerRef} style={{ height: `${chartHeight}px` }} className="w-full touch-pan-x touch-pan-y" />
           {/* Interactive Chart Stretch & Zoom Bar */}

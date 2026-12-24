@@ -6,6 +6,7 @@ import { parseAssistantIntent } from '../services/assistant/assistantIntent.js';
 import { resolveContext } from '../services/assistant/contextManager.js';
 import { getMarketSnapshot, SYMBOL_CATALOG, getQuote } from '../services/marketData/index.js';
 import { analyzeMarketData, mentorReply } from '../services/ai/index.js';
+import { getPriceDecimals } from '../services/ai/tradePlanSanitizer.js';
 import { getUpcomingHighImpact } from '../services/economicCalendarService.js';
 import { logScan } from '../services/logService.js';
 import logger from '../config/logger.js';
@@ -42,6 +43,9 @@ const analysisToText = (analysis, snapshot, lang = 'fr') => {
       ? (isEn ? '🔴 SELL' : '🔴 VENTE (SELL)')
       : (isEn ? '🟡 WAIT' : '🟡 ATTENDRE (WAIT)');
 
+  const dp = getPriceDecimals(analysis.currentPrice || snapshot?.quote?.price || tp.entry, analysis.symbol);
+  const fmtPx = (v) => (v != null && Number.isFinite(Number(v)) ? Number(v).toFixed(dp) : '—');
+
   const lines = [
     isEn
       ? `### 📊 Institutional Analysis: ${analysis.symbol} (${analysis.timeframe})`
@@ -50,8 +54,8 @@ const analysisToText = (analysis, snapshot, lang = 'fr') => {
       ? `**Recommended Decision:** ${decisionBadge} · **Confidence:** ${analysis.confidenceScore}% · *${real}*`
       : `**Décision recommandée :** ${decisionBadge} · **Confiance :** ${analysis.confidenceScore}% · *${real}*`,
     isEn
-      ? `**Current Price:** \`${analysis.currentPrice || snapshot?.quote?.price || '—'}\``
-      : `**Prix actuel :** \`${analysis.currentPrice || snapshot?.quote?.price || '—'}\``,
+      ? `**Current Price:** \`${fmtPx(analysis.currentPrice || snapshot?.quote?.price)}\``
+      : `**Prix actuel :** \`${fmtPx(analysis.currentPrice || snapshot?.quote?.price)}\``,
     '',
     isEn ? '#### 🧭 1. Trend & Market Structure' : '#### 🧭 1. Tendance & Structure de Marché',
     `• **${isEn ? 'Structure' : 'Structure globale'} :** ${ta.marketStructure || (isEn ? 'Structure analysis in progress' : 'Structure institutionnelle identifiée')}`,
@@ -65,8 +69,8 @@ const analysisToText = (analysis, snapshot, lang = 'fr') => {
     lines.push(
       tp.entry != null
         ? (isEn
-            ? `• **Key Level to Watch (Optimal Entry):** \`${tp.entry}\``
-            : `• **Zone clé à surveiller (Entrée idéale) :** \`${tp.entry}\``)
+            ? `• **Key Level to Watch (Optimal Entry):** \`${fmtPx(tp.entry)}\``
+            : `• **Zone clé à surveiller (Entrée idéale) :** \`${fmtPx(tp.entry)}\``)
         : (isEn
             ? '• **Immediate entry not recommended at current market price.**'
             : '• **Prise de position immédiate déconseillée au cours actuel.**'),
@@ -77,8 +81,8 @@ const analysisToText = (analysis, snapshot, lang = 'fr') => {
             : '• **Conseil :** Attendre une confirmation de rejet ou de cassure avant d\'entrer.'),
       tp.takeProfit1
         ? (isEn
-            ? `• **Potential Targets Once Validated:** TP1: \`${tp.takeProfit1}\`${tp.takeProfit2 ? ` | TP2: \`${tp.takeProfit2}\`` : ''}`
-            : `• **Objectifs cibles après validation :** TP1 : \`${tp.takeProfit1}\`${tp.takeProfit2 ? ` | TP2 : \`${tp.takeProfit2}\`` : ''}`)
+            ? `• **Potential Targets Once Validated:** TP1: \`${fmtPx(tp.takeProfit1)}\`${tp.takeProfit2 ? ` | TP2: \`${fmtPx(tp.takeProfit2)}\`` : ''}`
+            : `• **Objectifs cibles après validation :** TP1 : \`${fmtPx(tp.takeProfit1)}\`${tp.takeProfit2 ? ` | TP2 : \`${fmtPx(tp.takeProfit2)}\`` : ''}`)
         : null
     );
   } else if (analysis.decision === 'NO_TRADE') {
@@ -91,12 +95,12 @@ const analysisToText = (analysis, snapshot, lang = 'fr') => {
   } else {
     lines.push(
       `• **${isEn ? 'Favored Direction' : 'Sens privilégié'} :** ${decisionBadge}`,
-      `• **${isEn ? 'Entry Level' : 'Niveau d’Entrée'} :** \`${tp.entry}\``,
-      `• **Stop Loss :** \`${tp.stopLoss}\``,
-      `• **Take Profit 1 :** \`${tp.takeProfit1}\``,
-      tp.takeProfit2 ? `• **Take Profit 2 :** \`${tp.takeProfit2}\`` : null,
-      tp.takeProfit3 ? `• **Take Profit 3 :** \`${tp.takeProfit3}\`` : null,
-      `• **${isEn ? 'Risk / Reward Ratio' : 'Ratio Risque / Rendement'} :** \`${tp.riskRewardRatio || '1:3'}\``,
+      `• **${isEn ? 'Entry Level' : 'Niveau d’Entrée'} :** \`${fmtPx(tp.entry)}\``,
+      `• **Stop Loss :** \`${fmtPx(tp.stopLoss)}\``,
+      `• **Take Profit 1 :** \`${fmtPx(tp.takeProfit1)}\``,
+      tp.takeProfit2 ? `• **Take Profit 2 :** \`${fmtPx(tp.takeProfit2)}\`` : null,
+      tp.takeProfit3 ? `• **Take Profit 3 :** \`${fmtPx(tp.takeProfit3)}\`` : null,
+      `• **${isEn ? 'Risk / Reward Ratio' : 'Ratio Risque / Rendement'} :** \`${tp.riskRewardRatio || '1:3.0'}\``,
       `• **${isEn ? 'Estimated Probability' : 'Probabilité estimée'} :** ${tp.estimatedProbability || analysis.confidenceScore} %`,
       tp.tradeType ? `• **${isEn ? 'Trade Horizon' : 'Horizon'} :** ${String(tp.tradeType).toUpperCase()}` : null,
       tp.estimatedDuration ? `• **${isEn ? 'Estimated Duration' : 'Durée estimée'} :** ${tp.estimatedDuration}` : null

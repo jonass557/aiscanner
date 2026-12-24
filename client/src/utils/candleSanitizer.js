@@ -390,8 +390,9 @@ export const computeStrategicOverlay = ({
   };
 
   const computeCleanRR = (e, s, t) => {
-    if (tradePlan?.riskReward && String(tradePlan.riskReward).includes(':')) {
-      const m = String(tradePlan.riskReward).match(/1\s*:\s*(\d+(?:\.\d+)?)/);
+    const rawRR = tradePlan?.riskRewardRatio || tradePlan?.riskReward;
+    if (rawRR && String(rawRR).includes(':')) {
+      const m = String(rawRR).match(/1\s*:\s*(\d+(?:\.\d+)?)/);
       if (m && parseFloat(m[1]) > 0.1) return `1:${parseFloat(m[1]).toFixed(1)}`;
     }
     if (e == null || s == null || t == null) return `1:${targetRR.toFixed(1)}`;
