@@ -15,6 +15,8 @@ import {
   Globe,
   Sparkles,
   PlusCircle,
+  MailCheck,
+  MailWarning,
 } from 'lucide-react';
 import Button from '../../components/ui/Button.jsx';
 import Badge from '../../components/ui/Badge.jsx';
@@ -32,16 +34,23 @@ export default function AdminUsers() {
   const [meta, setMeta] = useState({ page: 1, totalPages: 1, total: 0 });
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [emailFilter, setEmailFilter] = useState('all'); // 'all' | 'unverified'
   const [page, setPage] = useState(1);
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState({});
   const [saving, setSaving] = useState(false);
+  const [verifyingId, setVerifyingId] = useState(null);
   const [toDelete, setToDelete] = useState(null);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const { data } = await adminApi.users({ page, limit: 15, search: search || undefined });
+      const { data } = await adminApi.users({
+        page,
+        limit: 15,
+        search: search || undefined,
+        isVerified: emailFilter === 'unverified' ? 'false' : undefined,
+      });
       setUsers(data.data.users || []);
       setMeta(data.meta || { page: 1, totalPages: 1, total: 0 });
     } catch (err) {
@@ -49,7 +58,7 @@ export default function AdminUsers() {
     } finally {
       setLoading(false);
     }
-  }, [page, search]);
+  }, [page, search, emailFilter]);
 
   useEffect(() => {
     adminApi
@@ -133,6 +142,26 @@ export default function AdminUsers() {
     }
   };
 
+  const handleVerifyEmail = async (u) => {
+    setVerifyingId(u._id);
+    try {
+      const { data } = await adminApi.verifyUserEmail(u._id);
+      toast.success(
+        data?.message ||
+          `Email activé pour ${u.email}. L'utilisateur peut se connecter immédiatement.`
+      );
+      if (editing && editing._id === u._id) {
+        setEditing((prev) => (prev ? { ...prev, isVerified: true } : prev));
+        setForm((prev) => ({ ...prev, isVerified: true }));
+      }
+      load();
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    } finally {
+      setVerifyingId(null);
+    }
+  };
+
   const confirmDelete = async () => {
     try {
       await adminApi.deleteUser(toDelete._id);
@@ -188,9 +217,9 @@ export default function AdminUsers() {
         </div>
       </div>
 
-      {/* Search Bar */}
-      <div className="card p-3 border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900">
-        <div className="relative">
+      {/* Search Bar & OTP Filter */}
+      <div className="card p-3 border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col sm:flex-row gap-2.5 sm:items-center">
+        <div className="relative flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
           <input
             className="w-full pl-9 pr-4 py-2 text-xs bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/60 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500 text-slate-900 dark:text-slate-100 placeholder-slate-400"
@@ -201,6 +230,37 @@ export default function AdminUsers() {
               setSearch(e.target.value);
             }}
           />
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              setPage(1);
+              setEmailFilter('all');
+            }}
+            className={`px-3 py-2 rounded-xl text-xs font-bold border transition ${
+              emailFilter === 'all'
+                ? 'border-brand-500 bg-brand-500/15 text-brand-600 dark:text-brand-300'
+                : 'border-slate-200 dark:border-slate-700 text-slate-500 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            Tous
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setPage(1);
+              setEmailFilter('unverified');
+            }}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition ${
+              emailFilter === 'unverified'
+                ? 'border-amber-500 bg-amber-500/15 text-amber-600 dark:text-amber-300'
+                : 'border-slate-200 dark:border-slate-700 text-slate-500 hover:text-amber-500'
+            }`}
+          >
+            <MailWarning className="h-3.5 w-3.5" />
+            <span>Non vérifiés (OTP)</span>
+          </button>
         </div>
       </div>
 
@@ -241,7 +301,18 @@ export default function AdminUsers() {
                             </span>
                           )}
                         </div>
-                        <div className="text-[11px] text-slate-500 font-mono">{u.email}</div>
+                        <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                          <span className="text-[11px] text-slate-500 font-mono">{u.email}</span>
+                          {u.isVerified ? (
+                            <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/25 px-1.5 py-0.5 text-[9px] font-bold text-emerald-500">
+                              <MailCheck className="h-2.5 w-2.5" /> Email vérifié
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/15 border border-amber-500/35 px-1.5 py-0.5 text-[9px] font-bold text-amber-500">
+                              <MailWarning className="h-2.5 w-2.5" /> Non vérifié (OTP)
+                            </span>
+                          )}
+                        </div>
                         {u.registrationIp && (
                           <div className="text-[10px] text-slate-400 flex items-center gap-1 mt-0.5">
                             <Globe className="h-3 w-3" /> {u.registrationIp}
@@ -302,7 +373,19 @@ export default function AdminUsers() {
                       </td>
 
                       <td className="px-4 py-3 text-right">
-                        <div className="flex items-center justify-end gap-1">
+                        <div className="flex flex-wrap items-center justify-end gap-1">
+                          {!u.isVerified && (
+                            <button
+                              type="button"
+                              disabled={verifyingId === u._id}
+                              onClick={() => handleVerifyEmail(u)}
+                              className="px-2.5 py-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/15 text-cyan-500 hover:bg-cyan-500/25 text-[11px] font-bold flex items-center gap-1 disabled:opacity-50 transition"
+                              title="Activer manuellement l'email (débloque les utilisateurs qui ne reçoivent pas le code OTP)"
+                            >
+                              <MailCheck className="h-3 w-3" />
+                              {verifyingId === u._id ? 'Activation…' : 'Activer email'}
+                            </button>
+                          )}
                           <button
                             onClick={() => openEdit(u)}
                             className="px-2.5 py-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 text-emerald-500 hover:bg-emerald-500/20 text-[11px] font-bold flex items-center gap-1"
@@ -375,6 +458,32 @@ export default function AdminUsers() {
       >
         {editing && (
           <div className="space-y-4">
+            {/* One-click Email OTP activation banner when user is unverified */}
+            {!editing.isVerified && (
+              <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5">
+                  <MailWarning className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="text-xs font-bold text-amber-700 dark:text-amber-300">
+                      Email non vérifié (en attente de code OTP)
+                    </p>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                      Si cet utilisateur ne parvient pas à recevoir le code OTP, activez son email en 1 clic pour lui donner l’accès immédiat.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={verifyingId === editing._id}
+                  onClick={() => handleVerifyEmail(editing)}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 px-3.5 py-2 text-xs font-bold text-white shadow transition shrink-0 disabled:opacity-50"
+                >
+                  <MailCheck className="h-3.5 w-3.5" />
+                  {verifyingId === editing._id ? 'Activation…' : 'Activer l’email maintenant'}
+                </button>
+              </div>
+            )}
+
             {/* Free Trial Control (Individual Days modification) */}
             <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/5 p-4 space-y-3">
               <div className="flex items-center justify-between">

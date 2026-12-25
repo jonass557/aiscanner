@@ -39,6 +39,8 @@ import {
   Calendar,
   Star,
   Save,
+  Lock,
+  HelpCircle,
 } from 'lucide-react';
 import {
   DATA_PROVIDERS,
@@ -129,6 +131,8 @@ export default function TradingViewNavbar({
   onDeleteSavedLayout,
   orderflowTools = {},
   onToggleOrderflowTool,
+  orderflowLocked = false,
+  onOpenOrderflowGuide,
   rightSlot = null,
 }) {
   const { lang } = useLanguage();
@@ -1208,8 +1212,24 @@ export default function TradingViewNavbar({
               <div className="max-h-[55dvh] sm:max-h-72 overflow-y-auto space-y-1">
                 {onToggleOrderflowTool && (
                   <div className="mb-2 pb-2 border-b border-[#1e2b4e] space-y-1">
-                    <div className="px-1 py-1 text-[10px] font-black uppercase tracking-wider text-cyan-400">
-                      {isEn ? 'ORDERFLOW & LIQUIDITY (PRO)' : 'ORDERFLOW & LIQUIDITÉ (PRO)'}
+                    <div className="flex items-center justify-between px-1 py-1">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-cyan-400">
+                        {isEn ? 'ORDERFLOW & LIQUIDITY (PRO)' : 'ORDERFLOW & LIQUIDITÉ (PRO)'}
+                      </span>
+                      {onOpenOrderflowGuide && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setOpenMenu(null);
+                            onOpenOrderflowGuide('overview');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md border border-cyan-500/40 bg-cyan-500/10 px-1.5 py-0.5 text-[10px] font-bold text-cyan-300 hover:bg-cyan-500/20 hover:text-white transition"
+                          title={isEn ? 'How to use Orderflow tools' : 'Guide d’utilisation des outils Orderflow'}
+                        >
+                          <HelpCircle className="h-3 w-3" />
+                          <span>{isEn ? 'Guide' : 'Guide'}</span>
+                        </button>
+                      )}
                     </div>
                     {[
                       {
@@ -1240,31 +1260,57 @@ export default function TradingViewNavbar({
                           item.id.toLowerCase().includes(indSearch.toLowerCase())
                       )
                       .map((item) => {
-                        const isOn = Boolean(orderflowTools?.[item.id]);
+                        const isOn = !orderflowLocked && Boolean(orderflowTools?.[item.id]);
                         return (
-                          <button
+                          <div
                             key={item.id}
-                            type="button"
-                            onClick={() => {
-                              onToggleOrderflowTool(item.id);
-                            }}
-                            className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs transition ${
+                            className={`flex w-full items-center gap-1 rounded-lg px-2 py-1.5 text-xs transition ${
                               isOn
                                 ? 'bg-emerald-600/20 text-emerald-200 border border-emerald-500/45 font-bold'
-                                : 'text-slate-200 hover:bg-[#182342]'
+                                : 'text-slate-200 hover:bg-[#182342] border border-transparent'
                             }`}
                           >
-                            <span className="truncate">{item.name}</span>
-                            <span className="flex items-center gap-1.5 shrink-0">
-                              <span
-                                className={`rounded px-1.5 py-0.5 text-[9px] font-black ${
-                                  isOn ? 'bg-emerald-500 text-slate-950' : 'bg-[#161f38] text-cyan-300'
-                                }`}
-                              >
-                                {isOn ? 'ON' : item.badge}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onToggleOrderflowTool(item.id);
+                                if (orderflowLocked) setOpenMenu(null);
+                              }}
+                              className="flex flex-1 min-w-0 items-center justify-between gap-2 text-left"
+                            >
+                              <span className="truncate">{item.name}</span>
+                              <span className="flex items-center gap-1 shrink-0">
+                                {orderflowLocked ? (
+                                  <span className="inline-flex items-center gap-0.5 rounded bg-amber-500/20 border border-amber-500/40 px-1.5 py-0.5 text-[9px] font-black text-amber-300">
+                                    <Lock className="h-2.5 w-2.5" />
+                                    PRO
+                                  </span>
+                                ) : (
+                                  <span
+                                    className={`rounded px-1.5 py-0.5 text-[9px] font-black ${
+                                      isOn ? 'bg-emerald-500 text-slate-950' : 'bg-[#161f38] text-cyan-300'
+                                    }`}
+                                  >
+                                    {isOn ? 'ON' : item.badge}
+                                  </span>
+                                )}
                               </span>
-                            </span>
-                          </button>
+                            </button>
+                            {onOpenOrderflowGuide && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setOpenMenu(null);
+                                  onOpenOrderflowGuide(item.id);
+                                }}
+                                className="rounded p-1 text-slate-400 hover:bg-cyan-500/20 hover:text-cyan-200 transition shrink-0"
+                                title={isEn ? `How to use ${item.name}` : `Comment utiliser ${item.name}`}
+                              >
+                                <HelpCircle className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
                         );
                       })}
                   </div>

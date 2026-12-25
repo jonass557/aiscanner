@@ -64,6 +64,7 @@ import {
   Bookmark,
   Star,
   Search,
+  Lock,
 } from 'lucide-react';
 import Button from '../../components/ui/Button.jsx';
 import Badge from '../../components/ui/Badge.jsx';
@@ -91,6 +92,7 @@ import BacktestDrawingsSvg from '../../components/chart/BacktestDrawingsSvg.jsx'
 import MultiChartPane from '../../components/chart/MultiChartPane.jsx';
 import OrderflowOverlay from '../../components/chart/OrderflowOverlay.jsx';
 import OrderbookPanel from '../../components/chart/OrderbookPanel.jsx';
+import OrderflowGuideModal from '../../components/chart/OrderflowGuideModal.jsx';
 import {
   getLayoutPresetById,
   DEFAULT_SECONDARY_SYMBOLS,
@@ -422,8 +424,10 @@ const calculateTradePnl = (pos, currentPrice) => {
 export default function Backtesting({ guestPreview = false, sharedAnalysis = null }) {
   const navigate = useNavigate();
   const { t, lang } = useLanguage();
-  const { user, isFreePlan, capabilities, setCapabilities } = useAuth();
+  const { user, isFreePlan, hasFullAccess, capabilities, setCapabilities } = useAuth();
   const isEn = lang === 'en';
+  // Orderbook, Volume & Delta, Liquidity Heatmap & Liquidity Footprint require an active Paid Plan (or active paid trial/admin/partner)
+  const orderflowLocked = Boolean(guestPreview || isFreePlan || (user && !hasFullAccess));
   const [guestAuthModal, setGuestAuthModal] = useState(null); // string reason | null
   const [shareAnalysisModal, setShareAnalysisModal] = useState(null); // { shareUrl, imageUrl, symbol, timeframe, drawingsCount } | null
   const [sharingAnalysis, setSharingAnalysis] = useState(false);
@@ -752,7 +756,16 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
   const [showSMA50, setShowSMA50] = useState(false);
   const [showBollinger, setShowBollinger] = useState(false);
   // 4 Institutional Orderflow Tools (Orderbook, Volume, Liquidity Heatmap, Liquidity Footprint)
+  // Reserved exclusively for Paid Plans (Free Plan users are gated and prompted to upgrade)
   const [orderflowTools, setOrderflowTools] = useState(() => {
+    if (orderflowLocked) {
+      return {
+        orderbook: false,
+        volume: false,
+        liquidityHeatmap: false,
+        liquidityFootprint: false,
+      };
+    }
     try {
       const raw = localStorage.getItem('backtest_orderflow_tools_v1');
       if (raw) {
@@ -775,28 +788,77 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
     };
   });
   const [showOrderflowMenu, setShowOrderflowMenu] = useState(false);
+  const [orderflowGuideTab, setOrderflowGuideTab] = useState(null); // null | 'overview' | 'orderbook' | 'volume' | 'liquidityHeatmap' | 'liquidityFootprint'
+
+  // Ensure Free Plan / locked users never keep any Orderflow tool active from cached storage
+  useEffect(() => {
+    if (!orderflowLocked) return;
+    setOrderflowTools((prev) => {
+      if (!prev.orderbook && !prev.volume && !prev.liquidityHeatmap && !prev.liquidityFootprint) {
+        return prev;
+      }
+      return {
+        orderbook: false,
+        volume: false,
+        liquidityHeatmap: false,
+        liquidityFootprint: false,
+      };
+    });
+  }, [orderflowLocked]);
+
+  const handleOpenOrderflowGuide = useCallback((tab = 'overview') => {
+    setShowOrderflowMenu(false);
+    setOrderflowGuideTab(tab || 'overview');
+  }, []);
 
   const handleToggleOrderflowTool = useCallback(
     (toolKey) => {
+      const labels = {
+        orderbook: 'Orderbook & Time & Sales',
+        volume: 'Volume & Delta',
+        liquidityHeatmap: 'Liquidity Heatmap',
+        liquidityFootprint: 'Liquidity Footprint',
+      };
+      const toolLabel = labels[toolKey] || toolKey;
+
+      if (guestPreview) {
+        setShowOrderflowMenu(false);
+        requireAuthForGuest(toolLabel);
+        return;
+      }
+
+      if (orderflowLocked) {
+        setShowOrderflowMenu(false);
+        setOrderflowTools({
+          orderbook: false,
+          volume: false,
+          liquidityHeatmap: false,
+          liquidityFootprint: false,
+        });
+        setUpgradeModal({
+          title: isEn
+            ? `${toolLabel} — Paid Plan Required`
+            : `${toolLabel} — Réservé au Plan Payant`,
+          reason: isEn
+            ? `The institutional Orderflow suite (Orderbook, Volume & Delta, Liquidity Heatmap and Liquidity Footprint) is not included in the Free Plan. Upgrade to a paid plan to activate ${toolLabel} on your charts.`
+            : `Les outils institutionnels Orderflow (Orderbook, Volume & Delta, Liquidity Heatmap et Liquidity Footprint) ne sont pas inclus dans le Plan Gratuit. Passez à un plan payant pour activer « ${toolLabel} » sur vos graphiques.`,
+        });
+        return;
+      }
+
       setOrderflowTools((prev) => {
         const nextVal = !prev[toolKey];
         const next = { ...prev, [toolKey]: nextVal };
         try {
           localStorage.setItem('backtest_orderflow_tools_v1', JSON.stringify(next));
         } catch {}
-        const labels = {
-          orderbook: isEn ? 'Orderbook & Time & Sales' : 'Orderbook & Time & Sales',
-          volume: isEn ? 'Volume & Delta' : 'Volume & Delta',
-          liquidityHeatmap: 'Liquidity Heatmap',
-          liquidityFootprint: 'Liquidity Footprint',
-        };
         toast.success(
-          `${labels[toolKey] || toolKey} ${nextVal ? (isEn ? 'enabled' : 'activé') : isEn ? 'disabled' : 'désactivé'}`
+          `${toolLabel} ${nextVal ? (isEn ? 'enabled' : 'activé') : isEn ? 'disabled' : 'désactivé'}`
         );
         return next;
       });
     },
-    [isEn]
+    [guestPreview, requireAuthForGuest, orderflowLocked, isEn]
   );
   const [activeProvider, setActiveProvider] = useState('ICE');
   const [activeBroker, setActiveBroker] = useState('aiscanner_paper');
@@ -3871,6 +3933,8 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
         onDeleteSavedLayout={handleDeleteSavedLayout}
         orderflowTools={orderflowTools}
         onToggleOrderflowTool={handleToggleOrderflowTool}
+        orderflowLocked={orderflowLocked}
+        onOpenOrderflowGuide={handleOpenOrderflowGuide}
         rightSlot={
           <div className="flex items-center gap-1 shrink-0">
             <button
@@ -4423,7 +4487,8 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
           <div ref={chartContainerRef} className="h-full w-full" />
 
           {/* Institutional Orderflow Overlay (Volume, Liquidity Heatmap, Liquidity Footprint) */}
-          {(orderflowTools.volume || orderflowTools.liquidityHeatmap || orderflowTools.liquidityFootprint) && (
+          {!orderflowLocked &&
+            (orderflowTools.volume || orderflowTools.liquidityHeatmap || orderflowTools.liquidityFootprint) && (
             <BacktestErrorBoundary compact>
               <OrderflowOverlay
                 showVolume={orderflowTools.volume}
@@ -4441,53 +4506,80 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
             </BacktestErrorBoundary>
           )}
 
-          {/* Compact Top-Right Orderflow Quick Selector Pill (1-click access on desktop & mobile) */}
+          {/* Compact Top-Right Orderflow Quick Selector Pill + Guide button (1-click access on desktop & mobile) */}
           <div className="absolute top-2 right-[72px] z-20 flex flex-col items-end">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setShowOrderflowMenu((v) => !v);
-              }}
-              className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-black shadow-md backdrop-blur transition ${
-                orderflowTools.orderbook ||
-                orderflowTools.volume ||
-                orderflowTools.liquidityHeatmap ||
-                orderflowTools.liquidityFootprint
-                  ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-200'
-                  : 'border-[#26355c] bg-[#0d1322]/90 text-slate-300 hover:border-cyan-500/50 hover:text-white'
-              }`}
-              title={isEn ? 'Orderflow tools: Orderbook, Volume, Liquidity Heatmap & Footprint' : 'Outils Orderflow : Orderbook, Volume, Liquidity Heatmap & Footprint'}
-            >
-              <span>Orderflow</span>
-              {(orderflowTools.orderbook ||
-                orderflowTools.volume ||
-                orderflowTools.liquidityHeatmap ||
-                orderflowTools.liquidityFootprint) && (
-                <span className="rounded-full bg-emerald-400 px-1 text-[9px] text-slate-950 font-black">
-                  {[
-                    orderflowTools.orderbook,
-                    orderflowTools.volume,
-                    orderflowTools.liquidityHeatmap,
-                    orderflowTools.liquidityFootprint,
-                  ].filter(Boolean).length}
-                </span>
-              )}
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleOpenOrderflowGuide('overview');
+                }}
+                className="flex items-center justify-center rounded-lg border border-[#26355c] bg-[#0d1322]/90 px-1.5 py-1 text-[10px] font-bold text-cyan-300 shadow-md backdrop-blur hover:border-cyan-400/70 hover:text-white transition"
+                title={isEn ? 'Orderflow & Liquidity User Guide' : 'Guide d’utilisation : Orderbook, Volume, Heatmap & Footprint'}
+              >
+                <HelpCircle className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setShowOrderflowMenu((v) => !v);
+                }}
+                className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-black shadow-md backdrop-blur transition ${
+                  !orderflowLocked &&
+                  (orderflowTools.orderbook ||
+                    orderflowTools.volume ||
+                    orderflowTools.liquidityHeatmap ||
+                    orderflowTools.liquidityFootprint)
+                    ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-200'
+                    : 'border-[#26355c] bg-[#0d1322]/90 text-slate-300 hover:border-cyan-500/50 hover:text-white'
+                }`}
+                title={isEn ? 'Orderflow tools: Orderbook, Volume, Liquidity Heatmap & Footprint' : 'Outils Orderflow : Orderbook, Volume, Liquidity Heatmap & Footprint'}
+              >
+                {orderflowLocked && <Lock className="h-2.5 w-2.5 text-amber-400 shrink-0" />}
+                <span>Orderflow</span>
+                {!orderflowLocked &&
+                  (orderflowTools.orderbook ||
+                    orderflowTools.volume ||
+                    orderflowTools.liquidityHeatmap ||
+                    orderflowTools.liquidityFootprint) && (
+                    <span className="rounded-full bg-emerald-400 px-1 text-[9px] text-slate-950 font-black">
+                      {[
+                        orderflowTools.orderbook,
+                        orderflowTools.volume,
+                        orderflowTools.liquidityHeatmap,
+                        orderflowTools.liquidityFootprint,
+                      ].filter(Boolean).length}
+                    </span>
+                  )}
+              </button>
+            </div>
             {showOrderflowMenu && (
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="mt-1.5 w-56 rounded-xl border border-[#26355c] bg-[#0d1322]/95 p-2 shadow-2xl backdrop-blur-md space-y-1 text-xs"
+                className="mt-1.5 w-64 rounded-xl border border-[#26355c] bg-[#0d1322]/95 p-2 shadow-2xl backdrop-blur-md space-y-1 text-xs"
               >
                 <div className="flex items-center justify-between px-1.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-cyan-400">
-                  <span>Orderflow &amp; Liquidité</span>
-                  <button
-                    type="button"
-                    onClick={() => setShowOrderflowMenu(false)}
-                    className="text-slate-400 hover:text-white"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
+                  <span>{isEn ? 'Orderflow & Liquidity' : 'Orderflow & Liquidité'}</span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenOrderflowGuide('overview')}
+                      className="inline-flex items-center gap-1 rounded border border-cyan-500/40 bg-cyan-500/15 px-1.5 py-0.5 text-[9.5px] font-bold normal-case text-cyan-200 hover:bg-cyan-500/25 hover:text-white transition"
+                      title={isEn ? 'How to use these tools' : 'Comment utiliser ces outils ?'}
+                    >
+                      <HelpCircle className="h-3 w-3" />
+                      <span>{isEn ? 'Guide' : 'Guide'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowOrderflowMenu(false)}
+                      className="text-slate-400 hover:text-white p-0.5"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
                 </div>
                 {[
                   { key: 'orderbook', label: 'Orderbook & Time/Sales', tag: 'DOM' },
@@ -4495,29 +4587,61 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
                   { key: 'liquidityHeatmap', label: 'Liquidity Heatmap', tag: 'HEAT' },
                   { key: 'liquidityFootprint', label: 'Liquidity Footprint', tag: 'FP' },
                 ].map((item) => {
-                  const active = Boolean(orderflowTools[item.key]);
+                  const active = !orderflowLocked && Boolean(orderflowTools[item.key]);
                   return (
-                    <button
+                    <div
                       key={item.key}
-                      type="button"
-                      onClick={() => handleToggleOrderflowTool(item.key)}
-                      className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-[11px] font-bold transition ${
+                      className={`flex w-full items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-bold transition ${
                         active
                           ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-500/45'
                           : 'bg-[#131b30] text-slate-300 border border-transparent hover:border-[#26355c] hover:text-white'
                       }`}
                     >
-                      <span className="truncate">{item.label}</span>
-                      <span
-                        className={`rounded px-1.5 py-0.5 text-[9px] font-black ${
-                          active ? 'bg-emerald-400 text-slate-950' : 'bg-[#0b101d] text-cyan-300'
-                        }`}
+                      <button
+                        type="button"
+                        onClick={() => handleToggleOrderflowTool(item.key)}
+                        className="flex flex-1 min-w-0 items-center justify-between gap-1.5 text-left"
                       >
-                        {active ? 'ON' : item.tag}
-                      </span>
-                    </button>
+                        <span className="truncate">{item.label}</span>
+                        {orderflowLocked ? (
+                          <span className="inline-flex items-center gap-0.5 rounded bg-amber-500/20 border border-amber-500/40 px-1.5 py-0.5 text-[9px] font-black text-amber-300 shrink-0">
+                            <Lock className="h-2.5 w-2.5" />
+                            PRO
+                          </span>
+                        ) : (
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[9px] font-black shrink-0 ${
+                              active ? 'bg-emerald-400 text-slate-950' : 'bg-[#0b101d] text-cyan-300'
+                            }`}
+                          >
+                            {active ? 'ON' : item.tag}
+                          </span>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleOpenOrderflowGuide(item.key);
+                        }}
+                        className="rounded p-1 text-slate-400 hover:bg-cyan-500/20 hover:text-cyan-200 transition shrink-0"
+                        title={isEn ? `How to use ${item.label}` : `Comment utiliser ${item.label}`}
+                      >
+                        <HelpCircle className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   );
                 })}
+                <button
+                  type="button"
+                  onClick={() => handleOpenOrderflowGuide('overview')}
+                  className="mt-1 flex w-full items-center justify-center gap-1.5 rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-2 py-1.5 text-[10.5px] font-bold text-cyan-200 hover:bg-cyan-500/20 hover:text-white transition"
+                >
+                  <HelpCircle className="h-3.5 w-3.5 text-cyan-400" />
+                  <span>
+                    {isEn ? 'How to use these 4 tools?' : 'Comment utiliser ces 4 outils ?'}
+                  </span>
+                </button>
               </div>
             )}
           </div>
@@ -4751,14 +4875,15 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
           />
         </div>
 
-        {/* LIVE INSTITUTIONAL ORDERBOOK & TIME/SALES PANEL (when enabled) */}
-        {orderflowTools.orderbook && (
+        {/* LIVE INSTITUTIONAL ORDERBOOK & TIME/SALES PANEL (when enabled on Paid Plan) */}
+        {!orderflowLocked && orderflowTools.orderbook && (
           <BacktestErrorBoundary compact onRecover={() => handleToggleOrderflowTool('orderbook')}>
             <OrderbookPanel
               symbol={selectedPair.symbol}
               currentPrice={currentPrice}
               orderflowTools={orderflowTools}
               onToggleOrderflowTool={handleToggleOrderflowTool}
+              onOpenOrderflowGuide={handleOpenOrderflowGuide}
               onClose={() => handleToggleOrderflowTool('orderbook')}
               isEn={isEn}
             />
@@ -5464,9 +5589,20 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
           </aside>
         )}
 
-        {/* UPGRADE MODAL WHEN FREE PLAN QUOTA IS REACHED */}
+        {/* INTERACTIVE ORDERFLOW & LIQUIDITY USER GUIDE MODAL */}
+        <OrderflowGuideModal
+          open={Boolean(orderflowGuideTab)}
+          initialTab={orderflowGuideTab || 'overview'}
+          onClose={() => setOrderflowGuideTab(null)}
+          orderflowTools={orderflowTools}
+          onToggleOrderflowTool={handleToggleOrderflowTool}
+          orderflowLocked={orderflowLocked}
+          isEn={isEn}
+        />
+
+        {/* UPGRADE MODAL WHEN FREE PLAN QUOTA OR PRO TOOL GATE IS REACHED */}
         {upgradeModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
+          <div className="fixed inset-0 z-[160] flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
             <div className="w-full max-w-xl">
               <UpgradeGate
                 compact

@@ -12,6 +12,7 @@ router.get('/stats', adminController.getAdminStats);
 router.get('/users', adminController.listUsers);
 router.get('/users/:id', adminController.getUser);
 router.patch('/users/:id', adminController.updateUser);
+router.post('/users/:id/verify-email', adminController.verifyUserEmail);
 router.delete('/users/:id', adminController.deleteUser);
 router.get('/logs', adminController.listLogs);
 router.get('/ai-config', adminController.getAIConfig);

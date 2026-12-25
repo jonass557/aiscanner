@@ -152,6 +152,7 @@ export const adminApi = {
   users: (params) => api.get('/admin/users', { params }),
   user: (id) => api.get(`/admin/users/${id}`),
   updateUser: (id, payload) => api.patch(`/admin/users/${id}`, payload),
+  verifyUserEmail: (id) => api.post(`/admin/users/${id}/verify-email`),
   deleteUser: (id) => api.delete(`/admin/users/${id}`),
   logs: (params) => api.get('/admin/logs', { params }),
   aiConfig: () => api.get('/admin/ai-config'),

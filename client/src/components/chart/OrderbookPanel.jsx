@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Activity, BookOpen, Flame, Layers, X } from 'lucide-react';
+import { Activity, BookOpen, Flame, HelpCircle, Layers, X } from 'lucide-react';
 import { startOrderbookStream } from '../../utils/orderflowEngine.js';
 
 /**
@@ -12,6 +12,7 @@ export default function OrderbookPanel({
   currentPrice = 0,
   orderflowTools = {},
   onToggleOrderflowTool,
+  onOpenOrderflowGuide,
   onClose,
   isEn = false,
 }) {
@@ -58,14 +59,26 @@ export default function OrderbookPanel({
           </span>
           <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-white transition"
-          title={isEn ? 'Close Orderbook' : 'Fermer l’Orderbook'}
-        >
-          <X className="h-3.5 w-3.5" />
-        </button>
+        <div className="flex items-center gap-1 shrink-0">
+          {onOpenOrderflowGuide && (
+            <button
+              type="button"
+              onClick={() => onOpenOrderflowGuide('orderbook')}
+              className="rounded-md p-1 text-cyan-300 hover:bg-cyan-500/20 hover:text-white transition"
+              title={isEn ? 'How to read Orderbook & Orderflow' : 'Guide d’utilisation : Orderbook & Orderflow'}
+            >
+              <HelpCircle className="h-3.5 w-3.5" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-md p-1 text-slate-400 hover:bg-slate-800 hover:text-white transition"
+            title={isEn ? 'Close Orderbook' : 'Fermer l’Orderbook'}
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
       </div>
 
       {/* Quick Overlay Switches (Volume, Liquidity Heatmap, Liquidity Footprint) */}

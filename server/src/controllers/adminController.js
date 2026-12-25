@@ -112,6 +112,8 @@ export const listUsers = asyncHandler(async (req, res) => {
   }
   if (req.query.plan) filter['subscription.plan'] = req.query.plan;
   if (req.query.role) filter.role = req.query.role;
+  if (req.query.isVerified === 'true') filter.isVerified = true;
+  else if (req.query.isVerified === 'false') filter.isVerified = { $ne: true };
 
   const [users, total] = await Promise.all([
     User.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
@@ -221,7 +223,14 @@ export const updateUser = asyncHandler(async (req, res) => {
     // Grant credits by reducing scansUsed (never below 0).
     user.subscription.scansUsed = Math.max(0, user.subscription.scansUsed - addCredits);
   }
-  if (typeof isVerified === 'boolean') user.isVerified = isVerified;
+  if (typeof isVerified === 'boolean') {
+    user.isVerified = isVerified;
+    if (isVerified) {
+      user.verificationCode = undefined;
+      user.verificationCodeExpires = undefined;
+      user.verificationToken = undefined;
+    }
+  }
 
   // Modification ou prolongation individuelle du free trial
   if (typeof trialDays === 'number') {
@@ -275,6 +284,53 @@ export const updateUser = asyncHandler(async (req, res) => {
   });
 
   return sendSuccess(res, { message: 'User updated.', data: { user } });
+});
+
+/**
+ * POST /admin/users/:id/verify-email
+ * Manually activates/verifies a user's email when they could not receive the OTP code.
+ */
+export const verifyUserEmail = asyncHandler(async (req, res) => {
+  const user = await User.findById(req.params.id);
+  if (!user) throw ApiError.notFound('User not found.');
+
+  const wasVerified = Boolean(user.isVerified);
+  user.isVerified = true;
+  user.verificationCode = undefined;
+  user.verificationCodeExpires = undefined;
+  user.verificationToken = undefined;
+
+  // If the user was stuck waiting for OTP on a free trial and hasn't used any scan yet,
+  // refresh their trial window from now so they get their full trial duration.
+  if (
+    !wasVerified &&
+    user.trial?.isActive &&
+    Number(user.trial?.days) > 0 &&
+    Number(user.subscription?.scansUsed || 0) === 0
+  ) {
+    const freshEnd = new Date(Date.now() + Number(user.trial.days) * 24 * 60 * 60 * 1000);
+    user.trial.endsAt = freshEnd;
+    if (user.subscription) {
+      user.subscription.status = 'active';
+      user.subscription.endDate = freshEnd;
+    }
+  }
+
+  await user.save();
+
+  await logAdmin('verify_user_email', {
+    message: `Admin manually verified email for ${user.email}`,
+    userId: req.user._id,
+    metadata: { targetUser: user._id, email: user.email, wasVerified },
+    ip: req.ip,
+  });
+
+  return sendSuccess(res, {
+    message: wasVerified
+      ? 'Cet email était déjà vérifié.'
+      : `Email activé avec succès pour ${user.email}. L'utilisateur peut se connecter immédiatement.`,
+    data: { user },
+  });
 });
 
 /**
