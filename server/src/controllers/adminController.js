@@ -9,6 +9,7 @@ import { logAdmin } from '../services/logService.js';
 import config from '../config/index.js';
 import * as settingsService from '../services/settings/settingsService.js';
 import { normalizeGeminiModel } from '../services/ai/GeminiProvider.js';
+import { sendAdminBroadcastEmail } from '../services/emailService.js';
 
 /**
  * GET /admin/stats
@@ -330,6 +331,188 @@ export const verifyUserEmail = asyncHandler(async (req, res) => {
       ? 'Cet email était déjà vérifié.'
       : `Email activé avec succès pour ${user.email}. L'utilisateur peut se connecter immédiatement.`,
     data: { user },
+  });
+});
+
+const buildBroadcastAudienceFilter = (audience) => {
+  const now = new Date();
+  const base = { email: { $exists: true, $ne: '' } };
+  if (audience === 'verified') return { ...base, isVerified: true };
+  if (audience === 'paid') {
+    return {
+      ...base,
+      $or: [
+        { 'partnership.isActive': true, 'partnership.status': 'active', 'partnership.lifetimeAccess': true },
+        { 'trial.isActive': true, 'trial.endsAt': { $gt: now } },
+        {
+          'subscription.plan': { $nin: ['free', '', null] },
+          'subscription.status': 'active',
+          $or: [{ 'subscription.endDate': null }, { 'subscription.endDate': { $gt: now } }],
+        },
+      ],
+    };
+  }
+  if (audience === 'free') {
+    return {
+      ...base,
+      $nor: [
+        { 'partnership.isActive': true, 'partnership.status': 'active', 'partnership.lifetimeAccess': true },
+        { 'trial.isActive': true, 'trial.endsAt': { $gt: now } },
+        {
+          'subscription.plan': { $nin: ['free', '', null] },
+          'subscription.status': 'active',
+          $or: [{ 'subscription.endDate': null }, { 'subscription.endDate': { $gt: now } }],
+        },
+      ],
+    };
+  }
+  return base;
+};
+
+/**
+ * GET /admin/users/broadcast-history
+ * Returns live recipient counts per audience + last 15 broadcast email campaigns.
+ */
+export const listBroadcastHistory = asyncHandler(async (_req, res) => {
+  const [allCount, verifiedCount, paidCount, freeCount, history] = await Promise.all([
+    User.countDocuments(buildBroadcastAudienceFilter('all')),
+    User.countDocuments(buildBroadcastAudienceFilter('verified')),
+    User.countDocuments(buildBroadcastAudienceFilter('paid')),
+    User.countDocuments(buildBroadcastAudienceFilter('free')),
+    Log.find({ action: 'broadcast_email' }).sort({ createdAt: -1 }).limit(15).lean(),
+  ]);
+
+  return sendSuccess(res, {
+    data: {
+      counts: {
+        all: allCount,
+        verified: verifiedCount,
+        paid: paidCount,
+        free: freeCount,
+      },
+      history: history.map((h) => ({
+        _id: h._id,
+        createdAt: h.createdAt,
+        message: h.message,
+        metadata: h.metadata || {},
+      })),
+    },
+  });
+});
+
+/**
+ * POST /admin/users/broadcast-email
+ * Sends an announcement / feature-update email from the Admin Dashboard to registered users
+ * (or a single preview test email).
+ */
+export const broadcastEmailToUsers = asyncHandler(async (req, res) => {
+  const {
+    audience = 'all',
+    subject,
+    title,
+    content,
+    ctaText = '',
+    ctaUrl = '',
+    testEmail = '',
+  } = req.body || {};
+
+  const cleanSubject = String(subject || '').trim();
+  const cleanTitle = String(title || cleanSubject).trim();
+  const cleanContent = String(content || '').trim();
+
+  if (!cleanSubject) throw ApiError.badRequest("L'objet de l'email est obligatoire.");
+  if (!cleanContent) throw ApiError.badRequest('Le contenu du message est obligatoire.');
+
+  let recipients = [];
+  const isTest = audience === 'test' || Boolean(String(testEmail || '').trim());
+
+  if (isTest) {
+    const targetEmail = String(testEmail || req.user?.email || '').trim().toLowerCase();
+    if (!targetEmail || !targetEmail.includes('@')) {
+      throw ApiError.badRequest('Adresse email de test invalide.');
+    }
+    recipients = [{ email: targetEmail, firstName: req.user?.firstName || 'Admin' }];
+  } else {
+    const filter = buildBroadcastAudienceFilter(audience);
+    const users = await User.find(filter).select('email firstName').lean();
+    const seen = new Set();
+    for (const u of users) {
+      const em = String(u.email || '').trim().toLowerCase();
+      if (!em || !em.includes('@') || seen.has(em)) continue;
+      seen.add(em);
+      recipients.push({ email: em, firstName: u.firstName || '' });
+    }
+  }
+
+  if (recipients.length === 0) {
+    throw ApiError.badRequest('Aucun utilisateur trouvé pour cette audience.');
+  }
+
+  let sentCount = 0;
+  let failedCount = 0;
+  const failedEmails = [];
+  const batchSize = 5;
+
+  for (let i = 0; i < recipients.length; i += batchSize) {
+    const batch = recipients.slice(i, i + batchSize);
+    const results = await Promise.all(
+      batch.map((recipient) =>
+        sendAdminBroadcastEmail(recipient, {
+          subject: cleanSubject,
+          title: cleanTitle,
+          content: cleanContent,
+          ctaText,
+          ctaUrl,
+        })
+      )
+    );
+
+    results.forEach((r, idx) => {
+      if (r && !r.error) {
+        sentCount += 1;
+      } else {
+        failedCount += 1;
+        if (failedEmails.length < 20) {
+          failedEmails.push({ email: batch[idx].email, error: r?.error || 'Erreur inconnue' });
+        }
+      }
+    });
+
+    if (i + batchSize < recipients.length) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }
+
+  if (!isTest) {
+    await logAdmin('broadcast_email', {
+      message: `Campagne email "${cleanSubject}" envoyée (${sentCount}/${recipients.length})`,
+      userId: req.user._id,
+      metadata: {
+        audience,
+        subject: cleanSubject,
+        title: cleanTitle,
+        totalRecipients: recipients.length,
+        sentCount,
+        failedCount,
+      },
+      ip: req.ip,
+    });
+  }
+
+  return sendSuccess(res, {
+    message: isTest
+      ? `Email de test envoyé à ${recipients[0].email}.`
+      : `Campagne terminée : ${sentCount} email(s) envoyé(s) sur ${recipients.length}${
+          failedCount > 0 ? ` (${failedCount} échec(s))` : ''
+        }.`,
+    data: {
+      isTest,
+      audience,
+      totalRecipients: recipients.length,
+      sentCount,
+      failedCount,
+      failedEmails,
+    },
   });
 });
 

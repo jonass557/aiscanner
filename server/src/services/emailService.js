@@ -72,7 +72,7 @@ const send = async ({ to, subject, html }) => {
     }
   }
 
-  // Fallback 2: SMTP (Gmail pooled transporter).
+  // Fallback 2: SMTP (with 1 automatic retry on fresh connection if pooled socket dropped).
   const tx = getTransporter();
   if (tx) {
     try {
@@ -80,6 +80,22 @@ const send = async ({ to, subject, html }) => {
       logger.info(`[email:smtp] Sent "${subject}" to ${to} (id: ${info.messageId})`);
       return info;
     } catch (err) {
+      logger.warn(`[email:smtp] First attempt failed for ${to} (${err.message}), retrying on fresh connection...`);
+      try {
+        try {
+          tx.close?.();
+        } catch {}
+        transporter = null;
+        const freshTx = getTransporter();
+        if (freshTx) {
+          const retryInfo = await freshTx.sendMail({ from: config.email.from, to, subject, html });
+          logger.info(`[email:smtp:retry] Sent "${subject}" to ${to} (id: ${retryInfo.messageId})`);
+          return retryInfo;
+        }
+      } catch (retryErr) {
+        logger.error(`[email:smtp] FAILED to send "${subject}" to ${to}: ${retryErr.message}`);
+        return { error: retryErr.message };
+      }
       logger.error(`[email:smtp] FAILED to send "${subject}" to ${to}: ${err.message}`);
       return { error: err.message };
     }
@@ -271,6 +287,69 @@ export const sendAdminPartnershipNotification = async ({
       `Un utilisateur vient de souscrire au Programme de Partenariat VIP et d'obtenir son accès à vie.${detailsHtml}`,
       'Gérer les Partenaires (Admin)',
       `${config.frontendUrl}/admin/partnership`
+    ),
+  });
+};
+
+/**
+ * Send a branded product-update / announcement email from Admin Dashboard to a registered user.
+ */
+export const sendAdminBroadcastEmail = async (
+  user,
+  { subject, title, content, ctaText = '', ctaUrl = '' }
+) => {
+  const esc = (v = '') =>
+    String(v)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+  const greetingName = user?.firstName ? ` ${esc(user.firstName)}` : '';
+  const lines = String(content || '').split(/\r?\n/);
+  const htmlParts = [`<p style="margin:0 0 14px; color:#111827; font-weight:600;">Bonjour${greetingName},</p>`];
+  let inList = false;
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      if (inList) {
+        htmlParts.push('</ul>');
+        inList = false;
+      }
+      continue;
+    }
+    if (/^[-•*]\s+/.test(line)) {
+      if (!inList) {
+        htmlParts.push('<ul style="margin:10px 0 14px 18px; padding:0; color:#374151; line-height:1.65;">');
+        inList = true;
+      }
+      htmlParts.push(`<li style="margin-bottom:6px;">${esc(line.replace(/^[-•*]\s+/, ''))}</li>`);
+    } else {
+      if (inList) {
+        htmlParts.push('</ul>');
+        inList = false;
+      }
+      htmlParts.push(`<p style="margin:0 0 12px; color:#374151; line-height:1.65;">${esc(line)}</p>`);
+    }
+  }
+  if (inList) htmlParts.push('</ul>');
+
+  const trimmedCtaUrl = String(ctaUrl || '').trim();
+  const resolvedCtaUrl = trimmedCtaUrl
+    ? /^https?:\/\//i.test(trimmedCtaUrl)
+      ? trimmedCtaUrl
+      : `${String(config.frontendUrl || '').replace(/\/$/, '')}${trimmedCtaUrl.startsWith('/') ? '' : '/'}${trimmedCtaUrl}`
+    : null;
+
+  return send({
+    to: user.email,
+    subject: String(subject || title || 'Nouveautés AI Chart Scanner').trim(),
+    html: baseTemplate(
+      esc(title || subject || 'Nouveautés sur AI Chart Scanner'),
+      htmlParts.join(''),
+      resolvedCtaUrl ? esc(ctaText || 'Ouvrir la plateforme') : null,
+      resolvedCtaUrl
     ),
   });
 };

@@ -10,6 +10,8 @@ router.use(protect, authorize('admin'));
 
 router.get('/stats', adminController.getAdminStats);
 router.get('/users', adminController.listUsers);
+router.get('/users/broadcast-history', adminController.listBroadcastHistory);
+router.post('/users/broadcast-email', adminController.broadcastEmailToUsers);
 router.get('/users/:id', adminController.getUser);
 router.patch('/users/:id', adminController.updateUser);
 router.post('/users/:id/verify-email', adminController.verifyUserEmail);

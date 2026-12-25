@@ -3,6 +3,7 @@ import {
   computeCandleVolumeSeries,
   computeLiquidityHeatmap,
   computeCandleFootprint,
+  computeVolumeProfile,
   buildOrderbookSnapshot,
   formatCompactVol,
 } from '../orderflowEngine.js';
@@ -78,5 +79,37 @@ describe('orderflowEngine — Volume, Liquidity Heatmap, Liquidity Footprint & O
     expect(formatCompactVol(412)).toBe('412');
     expect(formatCompactVol(24.5)).toBe('24.5');
     expect(formatCompactVol(2500000)).toBe('2.50M');
+  });
+
+  it('computes Volume Profile (VPVR) with valid VAH >= POC >= VAL and 70% Value Area', () => {
+    const candles = makeCandles(80, 1.162);
+    const vp = computeVolumeProfile(candles, 24);
+    expect(vp).not.toBeNull();
+    expect(vp.bins).toHaveLength(24);
+    expect(vp.vah).toBeGreaterThanOrEqual(vp.poc);
+    expect(vp.poc).toBeGreaterThanOrEqual(vp.val);
+    expect(vp.bins.filter((b) => b.isPoc)).toHaveLength(1);
+    const vaVol = vp.bins.filter((b) => b.inValueArea).reduce((a, b) => a + b.totalVol, 0);
+    expect(vaVol / vp.totalVolume).toBeGreaterThanOrEqual(0.68);
+  });
+
+  it('annotates Heatmap with SL/Orders denominations and Orderbook with lots & timestamps', () => {
+    const candles = makeCandles(100, 1.05);
+    const mid = candles[candles.length - 1].close;
+    const levels = computeLiquidityHeatmap(candles, mid, 14, 2);
+    expect(levels.length).toBeGreaterThan(4);
+    for (const lvl of levels) {
+      expect(['stop_loss_sellers', 'sell_orders', 'buy_orders', 'stop_loss_buyers']).toContain(lvl.orderType);
+      expect(lvl.lotCount).toBeGreaterThan(0);
+      expect(lvl.titleFr.length).toBeGreaterThan(5);
+    }
+
+    const book = buildOrderbookSnapshot('EURUSD', 1.05, 8, 1);
+    expect(book.totalAskLots).toBeGreaterThan(0);
+    expect(book.totalBidLots).toBeGreaterThan(0);
+    expect(book.asks[0].lots).toBeGreaterThan(0);
+    expect(book.asks[0].placedAt).toMatch(/^\d{2}:\d{2}:\d{2}$/);
+    expect(book.bids[0].lots).toBeGreaterThan(0);
+    expect(book.bids[0].placedAt).toMatch(/^\d{2}:\d{2}:\d{2}$/);
   });
 });

@@ -98,12 +98,13 @@ export function computeCandleVolumeSeries(candles = []) {
 
 /**
  * Detect resting institutional liquidity walls for Liquidity Heatmap:
- * - Swing highs (Buy-Side Liquidity / Stop clusters above price -> Ask walls)
- * - Swing lows (Sell-Side Liquidity / Stop clusters below price -> Bid walls)
- * - Equal highs / Equal lows accumulation clusters
- * - Psychological institutional round numbers near current price
+ * - Swing highs (Stop Loss Vendeurs / BSL stop clusters above price)
+ * - Sell Limit walls (Ordres Vendeurs / Ask concentration above price)
+ * - Buy Limit walls (Ordres Acheteurs / Bid concentration below price)
+ * - Swing lows (Stop Loss Acheteurs / SSL stop clusters below price)
+ * - Dynamic appearance/disappearance pulse (`pulseSeq`) to track shifting liquidity
  */
-export function computeLiquidityHeatmap(candles = [], currentPrice = null, maxLevels = 18) {
+export function computeLiquidityHeatmap(candles = [], currentPrice = null, maxLevels = 18, pulseSeq = 0) {
   if (!Array.isArray(candles) || candles.length < 12) return [];
 
   const slice = candles.slice(-260);
@@ -121,7 +122,7 @@ export function computeLiquidityHeatmap(candles = [], currentPrice = null, maxLe
   const dp = getDecimals(lastPrice);
 
   const buckets = new Map();
-  const addWeight = (price, weight, kind, time) => {
+  const addWeight = (price, weight, kind, time, isStopCluster = false) => {
     const key = Math.round(price / bucketSize);
     const snapPrice = Number((key * bucketSize).toFixed(dp));
     const existing = buckets.get(key) || {
@@ -130,14 +131,16 @@ export function computeLiquidityHeatmap(candles = [], currentPrice = null, maxLe
       touches: 0,
       kind,
       lastTime: time,
+      stopScore: 0,
     };
     existing.score += weight;
+    if (isStopCluster) existing.stopScore += weight;
     existing.touches += 1;
     if (time > existing.lastTime) existing.lastTime = time;
     buckets.set(key, existing);
   };
 
-  // 1. Swing Highs & Swing Lows (major BSL / SSL pools where resting stops accumulate)
+  // 1. Swing Highs & Swing Lows (major BSL / SSL pools where resting Stop Losses accumulate)
   const lookback = 3;
   for (let i = lookback; i < slice.length - lookback; i += 1) {
     const c = slice[i];
@@ -147,28 +150,27 @@ export function computeLiquidityHeatmap(candles = [], currentPrice = null, maxLe
       if (slice[i - k].high >= c.high || slice[i + k].high > c.high) isSwingHigh = false;
       if (slice[i - k].low <= c.low || slice[i + k].low < c.low) isSwingLow = false;
     }
-    // More recent pivots carry higher active resting liquidity
     const recency = 0.65 + (i / slice.length) * 0.75;
-    if (isSwingHigh) addWeight(c.high, 3.2 * recency, 'BSL', c.time);
-    if (isSwingLow) addWeight(c.low, 3.2 * recency, 'SSL', c.time);
+    if (isSwingHigh) addWeight(c.high, 3.2 * recency, 'BSL', c.time, true);
+    if (isSwingLow) addWeight(c.low, 3.2 * recency, 'SSL', c.time, true);
   }
 
-  // 2. Wick rejection & high-volume price shelves
+  // 2. Wick rejection & resting limit-order price shelves
   for (let i = 0; i < slice.length; i += 1) {
     const c = slice[i];
     const span = Math.max(1e-9, c.high - c.low);
     const upperWick = c.high - Math.max(c.open, c.close);
     const lowerWick = Math.min(c.open, c.close) - c.low;
-    if (upperWick / span > 0.35) addWeight(c.high, 1.1, 'BSL', c.time);
-    if (lowerWick / span > 0.35) addWeight(c.low, 1.1, 'SSL', c.time);
+    if (upperWick / span > 0.35) addWeight(c.high, 1.2, 'BSL', c.time, false);
+    if (lowerWick / span > 0.35) addWeight(c.low, 1.2, 'SSL', c.time, false);
   }
 
-  // 3. Institutional psychological round levels inside visible range
+  // 3. Institutional psychological round levels inside visible range (limit order walls)
   const roundStep =
     lastPrice >= 10000 ? 500 : lastPrice >= 1000 ? 10 : lastPrice >= 100 ? 0.5 : lastPrice >= 10 ? 0.1 : 0.005;
   const firstRound = Math.ceil(minP / roundStep) * roundStep;
   for (let p = firstRound; p <= maxP; p += roundStep) {
-    addWeight(p, 1.8, p >= lastPrice ? 'BSL' : 'SSL', slice[slice.length - 1].time);
+    addWeight(p, 1.85, p >= lastPrice ? 'BSL' : 'SSL', slice[slice.length - 1].time, false);
   }
 
   const all = Array.from(buckets.values());
@@ -180,16 +182,57 @@ export function computeLiquidityHeatmap(candles = [], currentPrice = null, maxLe
     .sort((a, b) => b.score - a.score)
     .slice(0, maxLevels)
     .map((b) => {
-      const intensity = Math.max(0.18, Math.min(1, b.score / maxScore));
+      // Live dynamic pulse so trader can observe appearing / fading liquidity bands
+      const wave = pulseSeq > 0 ? (seeded01(b.price * 713 + pulseSeq * 1.9) - 0.5) * 0.22 : 0;
+      const intensity = Math.max(0.18, Math.min(1, b.score / maxScore + wave));
       const side = b.price >= lastPrice ? 'ask' : 'bid';
+      const isStopPool = b.stopScore >= b.score * 0.45;
+      const orderType =
+        side === 'ask'
+          ? isStopPool
+            ? 'stop_loss_sellers'
+            : 'sell_orders'
+          : isStopPool
+          ? 'stop_loss_buyers'
+          : 'buy_orders';
+
       const baseLiq = (intensity * 18 + b.touches * 1.4) * (0.85 + seeded01(b.price * 1000) * 0.3);
+      const lotCount = Math.max(45, Math.round(baseLiq * 38));
+      const trend = wave > 0.04 ? 'appearing' : wave < -0.04 ? 'fading' : 'steady';
+      const isMagnet = intensity >= 0.72;
+
+      const titleFr =
+        orderType === 'stop_loss_sellers'
+          ? `SL Vendeurs (BSL) · ${lotCount} lots`
+          : orderType === 'sell_orders'
+          ? `Ordres Vendeurs (ASK) · ${lotCount} lots`
+          : orderType === 'stop_loss_buyers'
+          ? `SL Acheteurs (SSL) · ${lotCount} lots`
+          : `Ordres Acheteurs (BID) · ${lotCount} lots`;
+
+      const titleEn =
+        orderType === 'stop_loss_sellers'
+          ? `Seller Stop Loss (BSL) · ${lotCount} lots`
+          : orderType === 'sell_orders'
+          ? `Sell Orders (ASK) · ${lotCount} lots`
+          : orderType === 'stop_loss_buyers'
+          ? `Buyer Stop Loss (SSL) · ${lotCount} lots`
+          : `Buy Orders (BID) · ${lotCount} lots`;
+
       return {
         price: b.price,
         side,
+        orderType,
+        isStopPool,
+        isMagnet,
+        trend,
         intensity,
         touches: b.touches,
+        lotCount,
         liquiditySize: Number(baseLiq.toFixed(1)),
         label: `${side === 'ask' ? 'BSL' : 'SSL'} ${baseLiq.toFixed(1)}M`,
+        titleFr,
+        titleEn,
       };
     })
     .sort((a, b) => b.price - a.price);
@@ -282,13 +325,185 @@ export function computeCandleFootprint(candle, totalVolume = 250, numRows = 6) {
     computedRows[pocIndex].isPoc = true;
   }
 
+  // Detect Stacked Imbalances (2+ consecutive buy or sell 300% imbalance rows)
+  const stackedImbalances = [];
+  let runSide = null;
+  let runStart = -1;
+  for (let r = 0; r <= computedRows.length; r += 1) {
+    const cur = computedRows[r]?.imbalance || null;
+    if (cur && cur === runSide) continue;
+    if (runSide && r - runStart >= 2) {
+      const topRow = computedRows[runStart];
+      const botRow = computedRows[r - 1];
+      stackedImbalances.push({
+        side: runSide,
+        priceTop: topRow.rowTop,
+        priceBot: botRow.rowBot,
+        midPrice: Number(((topRow.rowTop + botRow.rowBot) / 2).toFixed(dp)),
+        count: r - runStart,
+      });
+    }
+    runSide = cur;
+    runStart = r;
+  }
+
+  // Detect Absorption zones: heavy selling at low that fails to push close down (buy absorption)
+  // or heavy buying at high that fails to hold close up (sell absorption)
+  const lowerWick = Math.min(open, close) - low;
+  const upperWick = high - Math.max(open, close);
+  const bottomRow = computedRows[computedRows.length - 1];
+  const topRow = computedRows[0];
+  let absorption = null;
+  if (bottomRow && lowerWick / span > 0.28 && bottomRow.bid > bottomRow.ask * 1.25 && close >= open - span * 0.15) {
+    absorption = { side: 'buy', price: bottomRow.price };
+  } else if (topRow && upperWick / span > 0.28 && topRow.ask > topRow.bid * 1.25 && close <= open + span * 0.15) {
+    absorption = { side: 'sell', price: topRow.price };
+  }
+
+  // Unfinished Auction at candle extremes (both bid & ask active cleanly at top or bottom)
+  let unfinishedAuction = null;
+  if (topRow && topRow.bid > totalVolume * 0.04 && topRow.ask > totalVolume * 0.04 && upperWick / span < 0.08) {
+    unfinishedAuction = { side: 'high', price: high };
+  } else if (bottomRow && bottomRow.bid > totalVolume * 0.04 && bottomRow.ask > totalVolume * 0.04 && lowerWick / span < 0.08) {
+    unfinishedAuction = { side: 'low', price: low };
+  }
+
+  const totalVolFinal = totalAsk + totalBid;
+  const netDelta = Math.round(totalAsk - totalBid);
+  const deltaPct = totalVolFinal > 0 ? Math.round((netDelta / totalVolFinal) * 100) : 0;
+
   return {
     time: Number(candle.time),
     rows: computedRows,
     pocIndex,
-    totalVolume: totalAsk + totalBid,
-    netDelta: Math.round(totalAsk - totalBid),
+    totalVolume: totalVolFinal,
+    totalAsk: Math.round(totalAsk),
+    totalBid: Math.round(totalBid),
+    netDelta,
+    deltaPct,
+    stackedImbalances,
+    absorption,
+    unfinishedAuction,
     isBull,
+  };
+}
+
+/**
+ * Compute institutional Volume Profile (VPVR) across visible candles:
+ * - Horizontal volume histogram split into `numBins` price levels
+ * - POC (Point of Control — highest traded volume / equilibrium price)
+ * - VAH (Value Area High — upper 70% value boundary)
+ * - VAL (Value Area Low — lower 70% value boundary)
+ * - HVN (High Volume Nodes — strong acceptance / S&R) & LVN (Low Volume Nodes — rejection / fast move)
+ */
+export function computeVolumeProfile(candles = [], numBins = 26) {
+  if (!Array.isArray(candles) || candles.length < 3) return null;
+
+  const volSeries = computeCandleVolumeSeries(candles);
+  let minP = Infinity;
+  let maxP = -Infinity;
+  for (const c of candles) {
+    const hi = Number(c.high);
+    const lo = Number(c.low);
+    if (Number.isFinite(hi) && hi > maxP) maxP = hi;
+    if (Number.isFinite(lo) && lo < minP) minP = lo;
+  }
+  if (!Number.isFinite(minP) || !Number.isFinite(maxP) || maxP <= minP) return null;
+
+  const lastClose = Number(candles[candles.length - 1]?.close || (minP + maxP) / 2);
+  const dp = getDecimals(lastClose);
+  const binsCount = Math.max(12, Math.min(40, numBins));
+  const step = (maxP - minP) / binsCount;
+
+  const bins = Array.from({ length: binsCount }, (_, idx) => {
+    const low = minP + idx * step;
+    const high = low + step;
+    return {
+      index: idx,
+      priceLow: low,
+      priceHigh: high,
+      price: Number(((low + high) / 2).toFixed(dp)),
+      buyVol: 0,
+      sellVol: 0,
+      totalVol: 0,
+      isPoc: false,
+      inValueArea: false,
+      nodeType: 'normal', // 'hvn' | 'lvn' | 'normal'
+    };
+  });
+
+  let totalVolume = 0;
+  for (let i = 0; i < candles.length; i += 1) {
+    const c = candles[i];
+    const vItem = volSeries[i];
+    if (!vItem) continue;
+    const lo = Number(c.low);
+    const hi = Number(c.high);
+    const startBin = Math.max(0, Math.min(binsCount - 1, Math.floor((lo - minP) / step)));
+    const endBin = Math.max(startBin, Math.min(binsCount - 1, Math.floor((hi - minP) / step)));
+    const spanBins = endBin - startBin + 1;
+    const buyPerBin = vItem.buyVol / spanBins;
+    const sellPerBin = vItem.sellVol / spanBins;
+
+    for (let b = startBin; b <= endBin; b += 1) {
+      bins[b].buyVol += buyPerBin;
+      bins[b].sellVol += sellPerBin;
+      bins[b].totalVol += buyPerBin + sellPerBin;
+    }
+    totalVolume += vItem.volume;
+  }
+
+  let pocIdx = 0;
+  let maxBinVolume = 0;
+  for (let b = 0; b < binsCount; b += 1) {
+    if (bins[b].totalVol > maxBinVolume) {
+      maxBinVolume = bins[b].totalVol;
+      pocIdx = b;
+    }
+  }
+  bins[pocIdx].isPoc = true;
+  bins[pocIdx].inValueArea = true;
+
+  // Expand 70% Value Area outward from POC (standard institutional VPVR rule)
+  const targetVA = totalVolume * 0.7;
+  let accVol = bins[pocIdx].totalVol;
+  let loIdx = pocIdx;
+  let hiIdx = pocIdx;
+
+  while (accVol < targetVA && (loIdx > 0 || hiIdx < binsCount - 1)) {
+    const upVol = hiIdx < binsCount - 1 ? bins[hiIdx + 1].totalVol : -1;
+    const dnVol = loIdx > 0 ? bins[loIdx - 1].totalVol : -1;
+    if (upVol >= dnVol && hiIdx < binsCount - 1) {
+      hiIdx += 1;
+      bins[hiIdx].inValueArea = true;
+      accVol += bins[hiIdx].totalVol;
+    } else if (loIdx > 0) {
+      loIdx -= 1;
+      bins[loIdx].inValueArea = true;
+      accVol += bins[loIdx].totalVol;
+    } else {
+      break;
+    }
+  }
+
+  // Classify High Volume Nodes (HVN = equilibrium/acceptance) & Low Volume Nodes (LVN = rejection/imbalance)
+  const avgVol = totalVolume / binsCount;
+  for (let b = 0; b < binsCount; b += 1) {
+    if (bins[b].totalVol >= avgVol * 1.45) bins[b].nodeType = 'hvn';
+    else if (bins[b].totalVol <= avgVol * 0.45) bins[b].nodeType = 'lvn';
+  }
+
+  return {
+    bins,
+    poc: bins[pocIdx].price,
+    pocIndex: pocIdx,
+    vah: bins[hiIdx].price,
+    vahIndex: hiIdx,
+    val: bins[loIdx].price,
+    valIndex: loIdx,
+    totalVolume,
+    maxBinVolume: Math.max(1, maxBinVolume),
+    dp,
   };
 }
 
@@ -313,6 +528,11 @@ export function buildOrderbookSnapshot(symbol, midPrice, depthLevels = 12, tickS
   const bids = [];
   let askCum = 0;
   let bidCum = 0;
+  let totalAskLots = 0;
+  let totalBidLots = 0;
+  const nowMs = Date.now();
+
+  const fmtClock = (offsetSec) => new Date(nowMs - offsetSec * 1000).toTimeString().slice(0, 8);
 
   for (let i = 1; i <= depthLevels; i += 1) {
     const askP = Number((mid + i * tickStep).toFixed(dp));
@@ -320,16 +540,34 @@ export function buildOrderbookSnapshot(symbol, midPrice, depthLevels = 12, tickS
     const rA = seeded01(askP * 1000 + tickSeq * 0.37 + i * 13);
     const rB = seeded01(bidP * 1000 + tickSeq * 0.53 + i * 19);
     // Occasional institutional liquidity wall (3x–6x normal size)
-    const askWall = rA > 0.84 ? 3.8 : 1;
-    const bidWall = rB > 0.84 ? 3.8 : 1;
+    const askWall = rA > 0.8 ? 3.8 : 1;
+    const bidWall = rB > 0.8 ? 3.8 : 1;
     const askSize = Number(((0.25 + rA * 4.5) * askWall * (1 + i * 0.14)).toFixed(3));
     const bidSize = Number(((0.25 + rB * 4.5) * bidWall * (1 + i * 0.14)).toFixed(3));
+    const askLots = Math.max(15, Math.round(askSize * 42));
+    const bidLots = Math.max(15, Math.round(bidSize * 42));
 
     askCum += askSize;
     bidCum += bidSize;
+    totalAskLots += askLots;
+    totalBidLots += bidLots;
 
-    asks.push({ price: askP, size: askSize, total: Number(askCum.toFixed(3)), isWall: askWall > 1 });
-    bids.push({ price: bidP, size: bidSize, total: Number(bidCum.toFixed(3)), isWall: bidWall > 1 });
+    asks.push({
+      price: askP,
+      size: askSize,
+      lots: askLots,
+      total: Number(askCum.toFixed(3)),
+      isWall: askWall > 1,
+      placedAt: fmtClock(Math.round(rA * 18) + i),
+    });
+    bids.push({
+      price: bidP,
+      size: bidSize,
+      lots: bidLots,
+      total: Number(bidCum.toFixed(3)),
+      isWall: bidWall > 1,
+      placedAt: fmtClock(Math.round(rB * 18) + i),
+    });
   }
 
   // Asks sorted highest at top -> lowest (closest to spread) at bottom
@@ -338,6 +576,8 @@ export function buildOrderbookSnapshot(symbol, midPrice, depthLevels = 12, tickS
   const spread = Number((tickStep * 2).toFixed(dp));
   const totalBook = askCum + bidCum;
   const buyPct = totalBook > 0 ? Math.round((bidCum / totalBook) * 100) : 50;
+  const topAskWall = asks.reduce((best, cur) => (!best || cur.lots > best.lots ? cur : best), null);
+  const topBidWall = bids.reduce((best, cur) => (!best || cur.lots > best.lots ? cur : best), null);
 
   return {
     asks: asks.map((a) => ({ ...a, depthPct: Math.min(100, (a.total / maxCum) * 100) })),
@@ -345,6 +585,10 @@ export function buildOrderbookSnapshot(symbol, midPrice, depthLevels = 12, tickS
     spread,
     buyPct,
     sellPct: 100 - buyPct,
+    totalAskLots,
+    totalBidLots,
+    topAskWall,
+    topBidWall,
     mid,
     dp,
   };
@@ -380,21 +624,30 @@ export function startOrderbookStream({ symbol, getMidPrice, onBook, onTrade }) {
           if (!rawAsks.length || !rawBids.length) return;
 
           const dp = getDecimals(rawBids[0].price);
+          const nowStr = new Date().toTimeString().slice(0, 8);
           let askCum = 0;
+          let totalAskLots = 0;
           const asks = rawAsks.map((a) => {
             askCum += a.size;
-            return { ...a, total: Number(askCum.toFixed(3)), isWall: a.size > 3 };
+            const lots = Math.max(1, Math.round(a.size * 10));
+            totalAskLots += lots;
+            return { ...a, lots, total: Number(askCum.toFixed(3)), isWall: a.size > 3, placedAt: nowStr };
           });
           let bidCum = 0;
+          let totalBidLots = 0;
           const bids = rawBids.map((b) => {
             bidCum += b.size;
-            return { ...b, total: Number(bidCum.toFixed(3)), isWall: b.size > 3 };
+            const lots = Math.max(1, Math.round(b.size * 10));
+            totalBidLots += lots;
+            return { ...b, lots, total: Number(bidCum.toFixed(3)), isWall: b.size > 3, placedAt: nowStr };
           });
           asks.reverse();
           const maxCum = Math.max(askCum, bidCum, 1);
           const mid = (rawAsks[0].price + rawBids[0].price) / 2;
           const spread = Number(Math.max(0, rawAsks[0].price - rawBids[0].price).toFixed(dp));
           const buyPct = Math.round((bidCum / Math.max(1e-9, askCum + bidCum)) * 100);
+          const topAskWall = asks.reduce((best, cur) => (!best || cur.lots > best.lots ? cur : best), null);
+          const topBidWall = bids.reduce((best, cur) => (!best || cur.lots > best.lots ? cur : best), null);
 
           onBook?.({
             asks: asks.map((a) => ({ ...a, depthPct: Math.min(100, (a.total / maxCum) * 100) })),
@@ -402,6 +655,10 @@ export function startOrderbookStream({ symbol, getMidPrice, onBook, onTrade }) {
             spread,
             buyPct,
             sellPct: 100 - buyPct,
+            totalAskLots,
+            totalBidLots,
+            topAskWall,
+            topBidWall,
             mid,
             dp,
             source: 'binance-ws',
@@ -421,6 +678,7 @@ export function startOrderbookStream({ symbol, getMidPrice, onBook, onTrade }) {
             id: `${msg.a || Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             price,
             size,
+            lots: Math.max(1, Math.round(size * 25)),
             side: msg.m ? 'sell' : 'buy',
             time: new Date(msg.T || Date.now()).toTimeString().slice(0, 8),
           });
@@ -443,10 +701,12 @@ export function startOrderbookStream({ symbol, getMidPrice, onBook, onTrade }) {
     const side = mid > prevMid ? 'buy' : mid < prevMid ? 'sell' : Math.random() >= 0.5 ? 'buy' : 'sell';
     prevMid = mid;
     const size = Number((0.02 + Math.pow(Math.random(), 2.2) * 18.5).toFixed(3));
+    const lots = Math.max(5, Math.round(size * 38));
     onTrade?.({
       id: `${Date.now()}_${seq}`,
       price: Number(mid.toFixed(book.dp)),
       size,
+      lots,
       side,
       time: new Date().toTimeString().slice(0, 8),
     });

@@ -1252,6 +1252,11 @@ export default function TradingViewNavbar({
                         name: isEn ? 'Liquidity Footprint (Bid × Ask Clusters)' : 'Liquidity Footprint (Clusters Bid × Ask)',
                         badge: 'FP',
                       },
+                      {
+                        id: 'volumeProfile',
+                        name: isEn ? 'Volume Profile (VAH · POC · VAL)' : 'Volume Profile (VAH · POC · VAL)',
+                        badge: 'VP',
+                      },
                     ]
                       .filter(
                         (item) =>

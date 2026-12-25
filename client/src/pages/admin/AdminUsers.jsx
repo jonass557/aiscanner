@@ -17,18 +17,22 @@ import {
   PlusCircle,
   MailCheck,
   MailWarning,
+  Send,
 } from 'lucide-react';
 import Button from '../../components/ui/Button.jsx';
 import Badge from '../../components/ui/Badge.jsx';
 import Spinner from '../../components/ui/Spinner.jsx';
 import Modal from '../../components/ui/Modal.jsx';
 import Input from '../../components/ui/Input.jsx';
+import BroadcastEmailModal from '../../components/admin/BroadcastEmailModal.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
 import { adminApi } from '../../services/endpoints.js';
 import { getErrorMessage } from '../../services/api.js';
 import { formatDate } from '../../utils/format.js';
 
 /** Admin user management: list, search, custom trial days, subscription dates, anti-abuse audit. */
 export default function AdminUsers() {
+  const { user: currentAdmin } = useAuth();
   const [users, setUsers] = useState([]);
   const [availablePlans, setAvailablePlans] = useState([]);
   const [meta, setMeta] = useState({ page: 1, totalPages: 1, total: 0 });
@@ -41,6 +45,7 @@ export default function AdminUsers() {
   const [saving, setSaving] = useState(false);
   const [verifyingId, setVerifyingId] = useState(null);
   const [toDelete, setToDelete] = useState(null);
+  const [broadcastOpen, setBroadcastOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -186,15 +191,23 @@ export default function AdminUsers() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
             Gestion des Utilisateurs & Abonnements
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            {meta.total} utilisateurs inscrits. Supervisez les dates de fin d'abonnement et ajustez les jours d'essai gratuit individuellement.
+            {meta.total} utilisateurs inscrits. Supervisez les abonnements, validez les emails OTP et envoyez des annonces de mise à jour.
           </p>
         </div>
+        <button
+          type="button"
+          onClick={() => setBroadcastOpen(true)}
+          className="inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:brightness-110 px-4 py-2.5 text-xs font-bold text-white shadow-md shadow-indigo-500/20 transition shrink-0"
+        >
+          <Send className="h-3.5 w-3.5" />
+          <span>Envoyer un Email aux utilisateurs</span>
+        </button>
       </div>
 
       {/* KPI Cards */}
@@ -690,6 +703,12 @@ export default function AdminUsers() {
           Êtes-vous sûr de vouloir supprimer le compte <strong>{toDelete?.email}</strong> ? Cette action est irréversible.
         </p>
       </Modal>
+      {/* Broadcast Email Modal (Announcements & Feature Updates) */}
+      <BroadcastEmailModal
+        open={broadcastOpen}
+        onClose={() => setBroadcastOpen(false)}
+        adminEmail={currentAdmin?.email || ''}
+      />
     </div>
   );
 }

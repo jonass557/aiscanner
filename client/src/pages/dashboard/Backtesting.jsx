@@ -755,7 +755,7 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
   const [showSMA20, setShowSMA20] = useState(false);
   const [showSMA50, setShowSMA50] = useState(false);
   const [showBollinger, setShowBollinger] = useState(false);
-  // 4 Institutional Orderflow Tools (Orderbook, Volume, Liquidity Heatmap, Liquidity Footprint)
+  // 5 Institutional Orderflow Tools (Orderbook, Volume, Liquidity Heatmap, Liquidity Footprint, Volume Profile)
   // Reserved exclusively for Paid Plans (Free Plan users are gated and prompted to upgrade)
   const [orderflowTools, setOrderflowTools] = useState(() => {
     if (orderflowLocked) {
@@ -764,6 +764,7 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
         volume: false,
         liquidityHeatmap: false,
         liquidityFootprint: false,
+        volumeProfile: false,
       };
     }
     try {
@@ -776,6 +777,7 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
             volume: Boolean(parsed.volume),
             liquidityHeatmap: Boolean(parsed.liquidityHeatmap),
             liquidityFootprint: Boolean(parsed.liquidityFootprint),
+            volumeProfile: Boolean(parsed.volumeProfile),
           };
         }
       }
@@ -785,16 +787,23 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
       volume: false,
       liquidityHeatmap: false,
       liquidityFootprint: false,
+      volumeProfile: false,
     };
   });
   const [showOrderflowMenu, setShowOrderflowMenu] = useState(false);
-  const [orderflowGuideTab, setOrderflowGuideTab] = useState(null); // null | 'overview' | 'orderbook' | 'volume' | 'liquidityHeatmap' | 'liquidityFootprint'
+  const [orderflowGuideTab, setOrderflowGuideTab] = useState(null); // null | 'overview' | 'orderbook' | 'volume' | 'liquidityHeatmap' | 'liquidityFootprint' | 'volumeProfile'
 
   // Ensure Free Plan / locked users never keep any Orderflow tool active from cached storage
   useEffect(() => {
     if (!orderflowLocked) return;
     setOrderflowTools((prev) => {
-      if (!prev.orderbook && !prev.volume && !prev.liquidityHeatmap && !prev.liquidityFootprint) {
+      if (
+        !prev.orderbook &&
+        !prev.volume &&
+        !prev.liquidityHeatmap &&
+        !prev.liquidityFootprint &&
+        !prev.volumeProfile
+      ) {
         return prev;
       }
       return {
@@ -802,6 +811,7 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
         volume: false,
         liquidityHeatmap: false,
         liquidityFootprint: false,
+        volumeProfile: false,
       };
     });
   }, [orderflowLocked]);
@@ -818,6 +828,7 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
         volume: 'Volume & Delta',
         liquidityHeatmap: 'Liquidity Heatmap',
         liquidityFootprint: 'Liquidity Footprint',
+        volumeProfile: 'Volume Profile (VAH · POC · VAL)',
       };
       const toolLabel = labels[toolKey] || toolKey;
 
@@ -834,14 +845,15 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
           volume: false,
           liquidityHeatmap: false,
           liquidityFootprint: false,
+          volumeProfile: false,
         });
         setUpgradeModal({
           title: isEn
             ? `${toolLabel} — Paid Plan Required`
             : `${toolLabel} — Réservé au Plan Payant`,
           reason: isEn
-            ? `The institutional Orderflow suite (Orderbook, Volume & Delta, Liquidity Heatmap and Liquidity Footprint) is not included in the Free Plan. Upgrade to a paid plan to activate ${toolLabel} on your charts.`
-            : `Les outils institutionnels Orderflow (Orderbook, Volume & Delta, Liquidity Heatmap et Liquidity Footprint) ne sont pas inclus dans le Plan Gratuit. Passez à un plan payant pour activer « ${toolLabel} » sur vos graphiques.`,
+            ? `The institutional Orderflow suite (Orderbook, Volume & Delta, Liquidity Heatmap, Liquidity Footprint and Volume Profile) is not included in the Free Plan. Upgrade to a paid plan to activate ${toolLabel} on your charts.`
+            : `Les outils institutionnels Orderflow (Orderbook, Volume & Delta, Liquidity Heatmap, Liquidity Footprint et Volume Profile) ne sont pas inclus dans le Plan Gratuit. Passez à un plan payant pour activer « ${toolLabel} » sur vos graphiques.`,
         });
         return;
       }
@@ -4486,14 +4498,19 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
           {/* Lightweight Chart Container */}
           <div ref={chartContainerRef} className="h-full w-full" />
 
-          {/* Institutional Orderflow Overlay (Volume, Liquidity Heatmap, Liquidity Footprint) */}
+          {/* Institutional Orderflow Overlay (Volume, Liquidity Heatmap, Liquidity Footprint, Volume Profile) */}
           {!orderflowLocked &&
-            (orderflowTools.volume || orderflowTools.liquidityHeatmap || orderflowTools.liquidityFootprint) && (
+            (orderflowTools.volume ||
+              orderflowTools.liquidityHeatmap ||
+              orderflowTools.liquidityFootprint ||
+              orderflowTools.volumeProfile) && (
             <BacktestErrorBoundary compact>
               <OrderflowOverlay
                 showVolume={orderflowTools.volume}
                 showHeatmap={orderflowTools.liquidityHeatmap}
                 showFootprint={orderflowTools.liquidityFootprint}
+                showVolumeProfile={orderflowTools.volumeProfile}
+                isEn={isEn}
                 visibleCandles={visibleCandles}
                 currentPrice={currentPrice}
                 timeframe={timeframe}
@@ -4531,11 +4548,12 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
                   (orderflowTools.orderbook ||
                     orderflowTools.volume ||
                     orderflowTools.liquidityHeatmap ||
-                    orderflowTools.liquidityFootprint)
+                    orderflowTools.liquidityFootprint ||
+                    orderflowTools.volumeProfile)
                     ? 'border-cyan-400/70 bg-cyan-500/20 text-cyan-200'
                     : 'border-[#26355c] bg-[#0d1322]/90 text-slate-300 hover:border-cyan-500/50 hover:text-white'
                 }`}
-                title={isEn ? 'Orderflow tools: Orderbook, Volume, Liquidity Heatmap & Footprint' : 'Outils Orderflow : Orderbook, Volume, Liquidity Heatmap & Footprint'}
+                title={isEn ? 'Orderflow tools: Orderbook, Volume, Heatmap, Footprint & Volume Profile' : 'Outils Orderflow : Orderbook, Volume, Heatmap, Footprint & Volume Profile'}
               >
                 {orderflowLocked && <Lock className="h-2.5 w-2.5 text-amber-400 shrink-0" />}
                 <span>Orderflow</span>
@@ -4543,13 +4561,15 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
                   (orderflowTools.orderbook ||
                     orderflowTools.volume ||
                     orderflowTools.liquidityHeatmap ||
-                    orderflowTools.liquidityFootprint) && (
+                    orderflowTools.liquidityFootprint ||
+                    orderflowTools.volumeProfile) && (
                     <span className="rounded-full bg-emerald-400 px-1 text-[9px] text-slate-950 font-black">
                       {[
                         orderflowTools.orderbook,
                         orderflowTools.volume,
                         orderflowTools.liquidityHeatmap,
                         orderflowTools.liquidityFootprint,
+                        orderflowTools.volumeProfile,
                       ].filter(Boolean).length}
                     </span>
                   )}
@@ -4586,6 +4606,7 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
                   { key: 'volume', label: 'Volume & Delta', tag: 'VOL' },
                   { key: 'liquidityHeatmap', label: 'Liquidity Heatmap', tag: 'HEAT' },
                   { key: 'liquidityFootprint', label: 'Liquidity Footprint', tag: 'FP' },
+                  { key: 'volumeProfile', label: 'Volume Profile', tag: 'VP' },
                 ].map((item) => {
                   const active = !orderflowLocked && Boolean(orderflowTools[item.key]);
                   return (
@@ -4639,7 +4660,7 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
                 >
                   <HelpCircle className="h-3.5 w-3.5 text-cyan-400" />
                   <span>
-                    {isEn ? 'How to use these 4 tools?' : 'Comment utiliser ces 4 outils ?'}
+                    {isEn ? 'How to use these 5 tools?' : 'Comment utiliser ces 5 outils ?'}
                   </span>
                 </button>
               </div>
@@ -4899,10 +4920,12 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
           }}
           alertsCount={tvAlerts.length}
           orderflowActive={
-            orderflowTools.orderbook ||
-            orderflowTools.volume ||
-            orderflowTools.liquidityHeatmap ||
-            orderflowTools.liquidityFootprint
+            !orderflowLocked &&
+            (orderflowTools.orderbook ||
+              orderflowTools.volume ||
+              orderflowTools.liquidityHeatmap ||
+              orderflowTools.liquidityFootprint ||
+              orderflowTools.volumeProfile)
           }
           onToggleOrderbook={() => handleToggleOrderflowTool('orderbook')}
         />

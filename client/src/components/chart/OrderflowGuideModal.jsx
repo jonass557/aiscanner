@@ -5,6 +5,7 @@ import {
   Activity,
   Flame,
   Layers,
+  BarChart3,
   CheckCircle2,
   TrendingUp,
   TrendingDown,
@@ -20,6 +21,7 @@ const TOOL_TABS = [
   { id: 'volume', icon: Activity, labelFr: 'Volume & Delta', labelEn: 'Volume & Delta', color: 'emerald' },
   { id: 'liquidityHeatmap', icon: Flame, labelFr: 'Liquidity Heatmap', labelEn: 'Liquidity Heatmap', color: 'amber' },
   { id: 'liquidityFootprint', icon: Layers, labelFr: 'Liquidity Footprint', labelEn: 'Liquidity Footprint', color: 'sky' },
+  { id: 'volumeProfile', icon: BarChart3, labelFr: 'Volume Profile', labelEn: 'Volume Profile', color: 'yellow' },
 ];
 
 const GUIDE_CONTENT = {
@@ -32,9 +34,9 @@ const GUIDE_CONTENT = {
     summaryEn:
       'Displays real-time resting limit orders (Buyers / Bids in green, Sellers / Asks in red) along with the live Time & Sales tape of executed market orders.',
     howToReadFr: [
-      'Barre de pression en haut : compare instantanément le % Acheteurs (Bids) vs % Vendeurs (Asks). Un déséquilibre > 65 % indique une forte pression directionnelle.',
-      'Murs de liquidité (lignes surlignées en jaune/or) : gros blocs d’ordres limites posés par les institutionnels — ils agissent comme des supports ou résistances dynamiques.',
-      'Time & Sales (en bas du panneau) : montre les ordres qui frappent réellement le marché. Une rafale verte = acheteurs agressifs ; une rafale rouge = vendeurs agressifs.',
+      'Échelle des prix (DOM) : au-dessus du prix actuel s’affichent les lots vendeurs (ex. 1.0520 : 500 lots vendeurs, 1.0510 : 300 lots vendeurs) et en dessous les lots acheteurs (ex. 1.0490 : 700 lots acheteurs, 1.0480 : 900 lots acheteurs) avec l’heure exacte de placement.',
+      'Barre de déséquilibre en haut : compare instantanément le total des lots Acheteurs (%) vs Vendeurs (%) et repère les plus gros murs BID et ASK.',
+      'Ordres en direct (Time & Sales) : indique chaque exécution réelle (ACHAT en vert / VENTE en rouge), le nombre de lots et l’heure précise à la seconde.',
     ],
     howToReadEn: [
       'Top pressure bar: compares Buyers (Bids %) vs Sellers (Asks %). An imbalance > 65% signals strong directional pressure.',
@@ -94,9 +96,9 @@ const GUIDE_CONTENT = {
     summaryEn:
       'Projects glowing bands directly onto the chart where large resting limit orders and Stop Loss clusters (institutional liquidity) sit.',
     howToReadFr: [
-      'Bandes dorées / chaudes intenses : concentration maximale de liquidité. Le prix est naturellement attiré vers ces zones comme un aimant.',
-      'Bandes vertes sous le prix : poches d’ordres d’achat (support magnétique / zone de rebond).',
-      'Bandes rouges / oranges au-dessus du prix : poches d’ordres de vente (résistance magnétique / cible idéale de Take Profit).',
+      'Dénominations explicites sur le graphique : SL Vendeurs (BSL) en jaune/or au-dessus, Ordres Vendeurs (ASK) en orange/rouge, Ordres Acheteurs (BID) en vert et SL Acheteurs (SSL) en cyan en dessous.',
+      'Bandes très lumineuses : indiquent une concentration massive d’ordres affichée à ce niveau — ce sont des aimants susceptibles d’attirer le prix.',
+      'Indicateurs ▲ (apparition) et ▼ (retrait) : permettent d’observer en direct l’apparition ou la disparition de liquidité et d’étudier la réaction du prix autour de ces zones.',
     ],
     howToReadEn: [
       'Bright gold / intense heat bands: highest concentration of liquidity. Price is naturally drawn toward these zones like a magnet.',
@@ -148,6 +150,39 @@ const GUIDE_CONTENT = {
       'Zoomez suffisamment sur le graphique (30 à 45 bougies visibles) pour que les chiffres Bid × Ask du Footprint soient parfaitement lisibles sur chaque bougie.',
     trapEn:
       'Zoom in on the chart (30–45 visible bars) so Bid × Ask numbers inside each Footprint candle remain crisp and easy to read.',
+  },
+  volumeProfile: {
+    tag: 'VPVR · VAH · POC · VAL',
+    titleFr: 'Volume Profile (Zones d’Équilibre, Acceptation & Rejet)',
+    titleEn: 'Volume Profile (Value Area, POC, Acceptance & Rejection)',
+    summaryFr:
+      'Affiche à droite du graphique le volume total échangé à chaque niveau de prix (et non par temps) pour repérer immédiatement où le marché accepte ou rejette les prix.',
+    summaryEn:
+      'Plots total traded volume horizontally by price level on the right of the chart so you instantly spot where the market accepts or rejects prices.',
+    howToReadFr: [
+      'POC (Point of Control — barre jaune dorée) : niveau de prix exact où le plus grand nombre de transactions a été réalisé. C’est le prix d’équilibre majeur qui agit comme aimant et pivot.',
+      'VAH (barre rouge) & VAL (barre verte) : bornes haute et basse de la Value Area (70 % de l’activité totale). Elles forment des résistances et supports institutionnels très fiables.',
+      'HVN (barres longues = forte activité) : zones d’équilibre où acheteurs et vendeurs acceptent le prix (consolidation / support-résistance fort).',
+      'LVN (creux / barres courtes = faible activité) : zones de déséquilibre et de rejet que le prix traverse très rapidement.',
+    ],
+    howToReadEn: [
+      'POC (Point of Control — gold bar): exact price level with the highest traded volume. Major equilibrium pivot and price magnet.',
+      'VAH (red bar) & VAL (green bar): upper and lower boundaries of the 70% Value Area — high-probability institutional resistance & support.',
+      'HVN (High Volume Nodes — long bars): equilibrium / acceptance zones where price slows down and consolidates.',
+      'LVN (Low Volume Nodes — thin gaps): rejection / imbalance zones that price travels through rapidly.',
+    ],
+    buySignalFr:
+      'Le prix descend tester le VAL (vert) ou un HVN inférieur, rejette avec un Delta positif / Absorption Footprint → entrée BUY visant le POC (jaune) puis le VAH (rouge).',
+    buySignalEn:
+      'Price dips into VAL (green) or a lower HVN and rejects with positive Delta / Footprint absorption → BUY targeting POC (gold) then VAH (red).',
+    sellSignalFr:
+      'Le prix monte tester le VAH (rouge) sans parvenir à s’y maintenir (rejet sur LVN au-dessus) → entrée SELL visant un retour sur le POC (jaune) puis le VAL (vert).',
+    sellSignalEn:
+      'Price rallies into VAH (red) and fails to hold above (rejection at upper LVN) → SELL targeting mean reversion to POC (gold) then VAL (green).',
+    trapFr:
+      'Lorsque le prix casse franchement au-dessus du VAH ou en dessous du VAL avec un fort volume (sortie de zone d’équilibre), ne jouez pas le retournement aveuglément : le marché passe en tendance directionnelle (déséquilibre).',
+    trapEn:
+      'When price cleanly breaks outside VAH or VAL on heavy volume (leaving balance), do not fade blindly: the market is entering directional imbalance.',
   },
 };
 
@@ -295,6 +330,16 @@ export default function OrderflowGuideModal({
                       'Une vraie impulsion s’accompagne d’un pic de volume dans le sens de votre trade. Si le volume s’effondre, sécurisez vos gains (Breakeven / TP partiel).',
                     descEn:
                       'A genuine impulse comes with a volume spike in your trade direction. If volume dries up, protect profits (Breakeven / partial TP).',
+                  },
+                  {
+                    step: '5',
+                    toolId: 'volumeProfile',
+                    titleFr: 'Identifiez équilibre & S/R avec Volume Profile',
+                    titleEn: 'Map value & S/R with Volume Profile',
+                    descFr:
+                      'Utilisez le POC (jaune), le VAH (rouge) et le VAL (vert) pour repérer les zones d’acceptation (HVN) et de rejet rapide (LVN) afin de placer vos entrées et objectifs.',
+                    descEn:
+                      'Use POC (gold), VAH (red), and VAL (green) to identify high-activity acceptance zones (HVN) and low-activity rejection gaps (LVN).',
                   },
                 ].map((card) => (
                   <div
