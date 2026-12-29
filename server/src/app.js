@@ -210,10 +210,16 @@ const createApp = () => {
     app.use(
       express.static(targetDist, {
         setHeaders: (res, filePath) => {
-          if (filePath.endsWith('index.html') || filePath.endsWith('sw.js')) {
+          if (filePath.endsWith('index.html') || filePath.endsWith('sw.js') || filePath.endsWith('pwa-capture.js')) {
             res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
             res.setHeader('Pragma', 'no-cache');
             res.setHeader('Expires', '0');
+            if (filePath.endsWith('sw.js')) {
+              res.setHeader('Service-Worker-Allowed', '/');
+            }
+          } else if (filePath.endsWith('site.webmanifest')) {
+            res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-cache');
           } else if (filePath.includes(`${path.sep}assets${path.sep}`) || filePath.includes('/assets/')) {
             res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
           } else if (/\.(png|jpg|jpeg|webp|svg|ico|webmanifest)$/i.test(filePath)) {

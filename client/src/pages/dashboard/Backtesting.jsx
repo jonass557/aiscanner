@@ -3972,7 +3972,7 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
               title={isEn ? 'Backtest start date (Cut Replay)' : 'Date de début du Backtest (Cut Replay)'}
             >
               <Calendar className="h-3 w-3 text-brand-400 shrink-0" />
-              <span className="hidden lg:inline font-mono whitespace-nowrap">
+              <span className="font-mono whitespace-nowrap">
                 <span className="hidden 2xl:inline">{isEn ? 'Start: ' : 'Début : '}</span>
                 {startDate}
               </span>
@@ -3982,7 +3982,7 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
                 if (requireAuthForGuest('l’enregistrement de stratégies')) return;
                 setActiveDrawer(activeDrawer === 'strategies' ? null : 'strategies');
               }}
-              className={`flex items-center gap-1 rounded-lg border px-1.5 sm:px-2 py-1 text-[10px] sm:text-[11px] font-bold transition shrink-0 ${
+              className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold transition shrink-0 whitespace-nowrap ${
                 activeDrawer === 'strategies'
                   ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
                   : 'border-gray-700 bg-gray-800/80 text-gray-200 hover:border-emerald-500/60'
@@ -3990,7 +3990,7 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
               title={isEn ? 'Saved Strategies' : 'Mes stratégies enregistrées'}
             >
               <Bookmark className="h-3 w-3 text-emerald-400 shrink-0" />
-              <span className="hidden xl:inline">
+              <span>
                 {isFreePlan ? `Stratégie (${personalStrategies.length}/1)` : 'Stratégies'}
               </span>
             </button>
@@ -4024,27 +4024,27 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
             )}
             <button
               onClick={handleShareBacktesting}
-              className="flex items-center gap-1 rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-1.5 sm:px-2 py-1 text-[11px] font-bold text-cyan-300 hover:bg-cyan-500/20 transition shrink-0"
+              className="flex items-center gap-1 rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-2 py-1 text-[11px] font-bold text-cyan-300 hover:bg-cyan-500/20 transition shrink-0 whitespace-nowrap"
               title={isEn ? 'Share Backtesting' : 'Partager le Backtesting'}
             >
               <Share2 className="h-3 w-3" />
-              <span className="hidden 2xl:inline">{isEn ? 'Share' : 'Partager'}</span>
+              <span>{isEn ? 'Share' : 'Partager'}</span>
             </button>
             <button
               onClick={() => navigate('/dashboard')}
-              className="flex items-center gap-1 rounded-lg border border-indigo-500/30 bg-indigo-500/15 px-1.5 sm:px-2 py-1 text-[11px] font-bold text-indigo-300 hover:bg-indigo-500/25 transition shrink-0"
+              className="flex items-center gap-1 rounded-lg border border-indigo-500/30 bg-indigo-500/15 px-2 py-1 text-[11px] font-bold text-indigo-300 hover:bg-indigo-500/25 transition shrink-0 whitespace-nowrap"
               title={isEn ? 'Back to Dashboard' : 'Retour au Dashboard'}
             >
               <ArrowLeft className="h-3 w-3" />
-              <span className="hidden lg:inline">Dashboard</span>
+              <span>Dashboard</span>
             </button>
-            <div className="hidden 2xl:flex items-center gap-1.5">
-            <div className="flex items-center gap-1 rounded-lg bg-gray-900/90 px-2 py-1 border border-gray-800 text-[11px]">
+            <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 rounded-lg bg-gray-900/90 px-2 py-1 border border-gray-800 text-[11px] whitespace-nowrap">
               <Wallet className="h-3 w-3 text-brand-400" />
               <span className="font-mono font-bold text-white">${balance.toLocaleString()}</span>
             </div>
             <div
-              className={`flex items-center gap-1 rounded-lg px-2 py-1 border text-[11px] ${
+              className={`flex items-center gap-1 rounded-lg px-2 py-1 border text-[11px] whitespace-nowrap ${
                 floatingPnl >= 0
                   ? 'bg-emerald-950/40 border-emerald-800/60 text-emerald-400'
                   : 'bg-rose-950/40 border-rose-800/60 text-rose-400'
@@ -4055,7 +4055,7 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
             </div>
             <button
               onClick={handleResetCapital}
-              className="flex items-center gap-1 rounded-lg border border-gray-800 bg-gray-900 px-2 py-1 text-gray-400 hover:border-amber-500/50 hover:text-amber-400 transition"
+              className="flex items-center gap-1 rounded-lg border border-gray-800 bg-gray-900 px-2 py-1 text-gray-400 hover:border-amber-500/50 hover:text-amber-400 transition shrink-0"
               title="Réinitialiser le capital à $10,000"
             >
               <RotateCcw className="h-3 w-3" />

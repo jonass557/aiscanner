@@ -313,11 +313,19 @@ export default function ChartDrawingOverlay({
         if (h === 'bl' && d.p1 && d.p2) {
           return { ...d, p1: { ...d.p1, time: coords.time, x: coords.x }, p2: { ...d.p2, price: coords.price }, price2: coords.price };
         }
-        if (h === 'left' && d.p1) {
-          return { ...d, p1: { ...d.p1, time: coords.time, x: coords.x }, time: coords.time };
+        if (h === 'left' && d.p1 && d.p2) {
+          const t1 = Number(init.p1?.time ?? 0);
+          const t2 = Number(init.p2?.time ?? 0);
+          return t1 <= t2
+            ? { ...d, p1: { ...d.p1, time: coords.time, x: coords.x }, time: coords.time }
+            : { ...d, p2: { ...d.p2, time: coords.time, x: coords.x } };
         }
-        if (h === 'right' && d.p2) {
-          return { ...d, p2: { ...d.p2, time: coords.time, x: coords.x } };
+        if (h === 'right' && d.p1 && d.p2) {
+          const t1 = Number(init.p1?.time ?? 0);
+          const t2 = Number(init.p2?.time ?? 0);
+          return t2 >= t1
+            ? { ...d, p2: { ...d.p2, time: coords.time, x: coords.x } }
+            : { ...d, p1: { ...d.p1, time: coords.time, x: coords.x }, time: coords.time };
         }
         if (h === 'top' && d.p1 && d.p2) {
           return Number(init.p1?.price) >= Number(init.p2?.price)
@@ -1162,7 +1170,15 @@ export default function ChartDrawingOverlay({
         }`}
       >
         {!hidden &&
-          drawings.filter((d) => isDrawingVisibleOnTimeframe(d, timeframe)).map((d) => {
+          drawings
+            .filter((d) => isDrawingVisibleOnTimeframe(d, timeframe))
+            .slice()
+            .sort((a, b) => {
+              if (a.id === selectedId) return 1;
+              if (b.id === selectedId) return -1;
+              return 0;
+            })
+            .map((d) => {
           const s1 = toScreen(d.p1);
           const s2 = toScreen(d.p2);
 
@@ -1475,6 +1491,22 @@ export default function ChartDrawingOverlay({
                     <g cursor="nesw-resize" onPointerDown={(e) => startHandleDrag(e, d, 'bl')}>
                       <circle cx={s1.x} cy={s2.y} r={16} fill="transparent" />
                       <circle cx={s1.x} cy={s2.y} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} style={{ pointerEvents: 'none' }} />
+                    </g>
+                    <g cursor="ns-resize" onPointerDown={(e) => startHandleDrag(e, d, 'top')}>
+                      <circle cx={(s1.x + s2.x) / 2} cy={ry} r={16} fill="transparent" />
+                      <circle cx={(s1.x + s2.x) / 2} cy={ry} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} style={{ pointerEvents: 'none' }} />
+                    </g>
+                    <g cursor="ns-resize" onPointerDown={(e) => startHandleDrag(e, d, 'bottom')}>
+                      <circle cx={(s1.x + s2.x) / 2} cy={ry + rh} r={16} fill="transparent" />
+                      <circle cx={(s1.x + s2.x) / 2} cy={ry + rh} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} style={{ pointerEvents: 'none' }} />
+                    </g>
+                    <g cursor="ew-resize" onPointerDown={(e) => startHandleDrag(e, d, 'left')}>
+                      <circle cx={Math.min(s1.x, s2.x)} cy={ry + rh / 2} r={16} fill="transparent" />
+                      <circle cx={Math.min(s1.x, s2.x)} cy={ry + rh / 2} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} style={{ pointerEvents: 'none' }} />
+                    </g>
+                    <g cursor="ew-resize" onPointerDown={(e) => startHandleDrag(e, d, 'right')}>
+                      <circle cx={Math.max(s1.x, s2.x)} cy={ry + rh / 2} r={16} fill="transparent" />
+                      <circle cx={Math.max(s1.x, s2.x)} cy={ry + rh / 2} r={6} fill="#ffffff" stroke="#2962ff" strokeWidth={2} style={{ pointerEvents: 'none' }} />
                     </g>
                   </>
                 )}

@@ -6,6 +6,7 @@ import {
   Plus,
   ChevronDown,
   ChevronUp,
+  ChevronLeft,
   ChevronRight,
   Sliders,
   AlarmClock,
@@ -206,6 +207,50 @@ export default function TradingViewNavbar({
   });
 
   const navRef = useRef(null);
+  const scrollStripRef = useRef(null);
+  const [canScrollLeft, setCanScrollLeft] = useState(false);
+  const [canScrollRight, setCanScrollRight] = useState(false);
+
+  const updateScrollIndicators = () => {
+    const el = scrollStripRef.current;
+    if (!el) return;
+    const maxScroll = Math.max(0, el.scrollWidth - el.clientWidth);
+    setCanScrollLeft(el.scrollLeft > 4);
+    setCanScrollRight(maxScroll - el.scrollLeft > 4);
+  };
+
+  useEffect(() => {
+    const el = scrollStripRef.current;
+    if (!el) return undefined;
+    updateScrollIndicators();
+    const raf = requestAnimationFrame(updateScrollIndicators);
+    window.addEventListener('resize', updateScrollIndicators);
+    let ro = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(updateScrollIndicators);
+      ro.observe(el);
+    }
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('resize', updateScrollIndicators);
+      ro?.disconnect();
+    };
+  }, [symbol, timeframe, isBacktesting, activeLayoutName, favoriteSymbols?.length]);
+
+  const scrollHeaderBy = (delta) => {
+    const el = scrollStripRef.current;
+    if (!el) return;
+    el.scrollBy({ left: delta, behavior: 'smooth' });
+  };
+
+  const handleHeaderWheel = (e) => {
+    const el = scrollStripRef.current;
+    if (!el || el.scrollWidth <= el.clientWidth + 2) return;
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      el.scrollLeft += e.deltaY;
+      updateScrollIndicators();
+    }
+  };
 
   // Close dropdowns on outside click
   useEffect(() => {
@@ -423,22 +468,40 @@ export default function TradingViewNavbar({
   return (
     <div
       ref={navRef}
-      className={`relative shrink-0 w-full min-h-[44px] flex items-center justify-between border-b border-[#1e2b4e] bg-[#0d1322] px-1.5 sm:px-3 py-1.5 gap-1 sm:gap-1.5 text-xs text-slate-200 select-none ${
+      className={`relative shrink-0 w-full min-h-[44px] flex items-center border-b border-[#1e2b4e] bg-[#0d1322] text-xs text-slate-200 select-none ${
         openMenu || analysisModal ? 'z-[120]' : 'z-40'
       }`}
     >
-      {/* PINNED PAIR + TIMEFRAME (ALWAYS 100% VISIBLE & TAPPABLE ON EVERY MOBILE PHONE & DESKTOP) */}
-      <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-        {/* 1. PAIR PILL + SWITCH DATA ICON */}
+      {/* Left scroll button (appears automatically when scrolled right) */}
+      {canScrollLeft && (
+        <button
+          type="button"
+          onClick={() => scrollHeaderBy(-180)}
+          aria-label={isEn ? 'Scroll toolbar left' : 'Défiler la barre vers la gauche'}
+          className="absolute left-0 top-0 bottom-0 z-20 flex items-center justify-center w-7 bg-gradient-to-r from-[#0d1322] via-[#0d1322]/95 to-transparent text-cyan-300 hover:text-white transition"
+        >
+          <ChevronLeft className="h-4 w-4" />
+        </button>
+      )}
+
+      {/* UNIFIED HORIZONTALLY SCROLLABLE HEADER (smooth touch swipe left <-> right on mobile & PC wheel/arrows) */}
+      <div
+        ref={scrollStripRef}
+        onScroll={updateScrollIndicators}
+        onWheel={handleHeaderWheel}
+        className="flex flex-1 flex-nowrap items-center gap-1.5 overflow-x-auto overflow-y-hidden touch-pan-x min-w-0 px-2 sm:px-3 py-1.5"
+        style={{ scrollbarWidth: 'none', msOverflowStyle: 'none', WebkitOverflowScrolling: 'touch' }}
+      >
+        {/* 1. PAIR PILL + FAVORITE STAR + SWITCH DATA ICON */}
         <div className="flex items-center rounded-full bg-[#161f38] border border-[#26355c] p-0.5 shrink-0">
           <button
             type="button"
             onClick={() => setOpenMenu(openMenu === 'symbol' ? null : 'symbol')}
-            className="flex items-center gap-1 sm:gap-1.5 rounded-full px-1.5 sm:px-2.5 py-1 font-extrabold text-white hover:bg-[#1f2b4d] transition min-w-0"
+            className="flex items-center gap-1.5 rounded-full px-2 sm:px-2.5 py-1 font-extrabold text-white hover:bg-[#1f2b4d] transition whitespace-nowrap shrink-0"
             title={lang === 'en' ? 'Change pair / View providers' : 'Changer de paire / Voir les fournisseurs'}
           >
-            <Search className="h-3 w-3 sm:h-3.5 sm:w-3.5 text-slate-400 shrink-0" />
-            <span className="tracking-wide truncate max-w-[58px] sm:max-w-none text-[11px] sm:text-xs">{cleanSymbol}</span>
+            <Search className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+            <span className="tracking-wide text-[11px] sm:text-xs">{cleanSymbol}</span>
             <span className="hidden md:inline text-[10px] font-semibold text-slate-400 shrink-0">
               {provider}
             </span>
@@ -450,7 +513,7 @@ export default function TradingViewNavbar({
                 e.stopPropagation();
                 onToggleFavorite(symbol);
               }}
-              className="hidden sm:flex items-center justify-center rounded-full p-1 text-slate-400 hover:text-amber-400 transition shrink-0"
+              className="flex items-center justify-center rounded-full p-1 text-slate-400 hover:text-amber-400 transition shrink-0"
               title={
                 isSymbolFavorited(symbol)
                   ? isEn
@@ -468,11 +531,11 @@ export default function TradingViewNavbar({
               />
             </button>
           )}
-          <div className="hidden sm:block h-4 w-[1px] bg-[#26355c]" />
+          <div className="h-4 w-[1px] bg-[#26355c] shrink-0" />
           <button
             type="button"
             onClick={() => setOpenMenu(openMenu === 'switchData' ? null : 'switchData')}
-            className={`hidden sm:flex items-center justify-center rounded-full p-1.5 transition ${
+            className={`flex items-center justify-center rounded-full p-1.5 transition shrink-0 ${
               openMenu === 'switchData' || analysisModal
                 ? 'bg-indigo-600 text-white'
                 : 'text-slate-300 hover:bg-[#1f2b4d] hover:text-white'
@@ -483,11 +546,11 @@ export default function TradingViewNavbar({
           </button>
         </div>
 
-        {/* 2. TIMEFRAME SELECTOR (pinned outside horizontal scroll so mobile users can ALWAYS change timeframe!) */}
+        {/* 2. TIMEFRAME SELECTOR */}
         <button
           type="button"
           onClick={() => setOpenMenu(openMenu === 'timeframe' ? null : 'timeframe')}
-          className={`flex items-center gap-0.5 rounded-lg border px-1.5 sm:px-2 py-1 font-extrabold text-[11px] sm:text-xs shrink-0 transition ${
+          className={`flex items-center gap-0.5 rounded-lg border px-2 py-1 font-extrabold text-[11px] sm:text-xs shrink-0 whitespace-nowrap transition ${
             openMenu === 'timeframe'
               ? 'border-cyan-400 bg-cyan-500/25 text-white'
               : 'border-cyan-500/45 bg-cyan-500/15 text-cyan-200 hover:bg-cyan-500/25 hover:text-white'
@@ -497,13 +560,6 @@ export default function TradingViewNavbar({
           <span>{tfDisplay}</span>
           <ChevronDown className="h-3 w-3 text-cyan-300" />
         </button>
-      </div>
-
-      {/* CENTER SCROLLABLE TRADINGVIEW TOOLS */}
-      <div
-        className="flex flex-1 items-center gap-1 sm:gap-1.5 overflow-x-auto touch-pan-x min-w-0"
-        style={{ scrollbarWidth: 'none' }}
-      >
 
         {/* 3. PLUS (+) COMPARE / ADD SYMBOL */}
         <button
@@ -537,7 +593,7 @@ export default function TradingViewNavbar({
         <button
           type="button"
           onClick={() => setOpenMenu(openMenu === 'indicators' ? null : 'indicators')}
-          className={`flex items-center gap-1.5 rounded-lg px-2 py-1 font-semibold shrink-0 transition ${
+          className={`flex items-center gap-1.5 rounded-lg px-2 py-1 font-semibold shrink-0 whitespace-nowrap transition ${
             openMenu === 'indicators'
               ? 'bg-[#1f2b4d] text-white'
               : 'text-slate-200 hover:bg-[#161f38] hover:text-white'
@@ -553,7 +609,7 @@ export default function TradingViewNavbar({
         <button
           type="button"
           onClick={() => setOpenMenu(openMenu === 'alert' ? null : 'alert')}
-          className={`flex items-center gap-1.5 rounded-lg px-2 py-1 font-semibold shrink-0 transition relative ${
+          className={`flex items-center gap-1.5 rounded-lg px-2 py-1 font-semibold shrink-0 whitespace-nowrap transition relative ${
             openMenu === 'alert'
               ? 'bg-[#1f2b4d] text-white'
               : 'text-slate-200 hover:bg-[#161f38] hover:text-white'
@@ -561,7 +617,7 @@ export default function TradingViewNavbar({
           title="Créer une alerte"
         >
           <AlarmClock className="h-3.5 w-3.5 text-amber-400" />
-          <span className="hidden sm:inline">Alert</span>
+          <span>Alert</span>
           {alerts.length > 0 && (
             <span className="flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-black text-slate-950">
               {alerts.length}
@@ -575,7 +631,7 @@ export default function TradingViewNavbar({
             <button
               type="button"
               onClick={onToggleReplay}
-              className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-semibold shrink-0 transition ${
+              className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 font-semibold shrink-0 whitespace-nowrap transition ${
                 isReplayActive
                   ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/30'
                   : 'text-slate-200 hover:bg-[#161f38] hover:text-white'
@@ -592,7 +648,7 @@ export default function TradingViewNavbar({
                   setOpenMenu(null);
                   onOpenStartDate();
                 }}
-                className="flex items-center gap-1 rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-2 py-1 font-semibold text-cyan-300 hover:bg-cyan-500/20 shrink-0 transition"
+                className="flex items-center gap-1 rounded-lg border border-cyan-500/35 bg-cyan-500/10 px-2 py-1 font-semibold text-cyan-300 hover:bg-cyan-500/20 shrink-0 whitespace-nowrap transition"
                 title="Date de début du Backtest (Couper automatiquement)"
               >
                 <Calendar className="h-3.5 w-3.5 shrink-0" />
@@ -625,6 +681,44 @@ export default function TradingViewNavbar({
               <Redo2 className="h-3.5 w-3.5" />
             </button>
           </>
+        )}
+
+        <div className="h-4 w-[1px] bg-[#1e2b4e] shrink-0 mx-0.5" />
+
+        {/* 9. MY LAYOUT CONTROL */}
+        {(onSelectLayoutPreset || onSaveLayout) && (
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => setOpenMenu(openMenu === 'layoutGrid' ? null : 'layoutGrid')}
+              className={`flex items-center justify-center rounded-lg border p-1 transition shrink-0 ${
+                openMenu === 'layoutGrid' || activePreset.count > 1
+                  ? 'border-emerald-500/80 bg-emerald-500/20 text-emerald-300 shadow-[0_0_8px_rgba(16,185,129,0.2)]'
+                  : 'border-[#2b3c66] bg-[#161f38] text-slate-100 hover:border-emerald-500/50 hover:bg-[#1f2b4d] hover:text-white'
+              }`}
+              title={isEn ? 'Select chart layout grid (1 to 16 charts)' : 'Choisir la grille multi-graphiques (1 à 16 graphiques)'}
+              aria-label="Select chart layout grid"
+            >
+              <LayoutGridThumb preset={activePreset} active={openMenu === 'layoutGrid' || activePreset.count > 1} size={18} />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSaveAsOpen(false);
+                setOpenMenu(openMenu === 'layoutMenu' ? null : 'layoutMenu');
+              }}
+              className={`flex items-center gap-1 rounded-lg border px-2 py-1 font-bold shrink-0 whitespace-nowrap transition ${
+                openMenu === 'layoutMenu'
+                  ? 'border-emerald-500/70 bg-[#1f2b4d] text-white'
+                  : 'border-[#26355c] bg-[#131b30] text-slate-100 hover:border-emerald-500/40 hover:bg-[#1a2542] hover:text-white'
+              }`}
+              title={isEn ? 'Save, rename or load chart layouts' : 'Enregistrer ou charger un layout de graphiques'}
+            >
+              <span className="max-w-[92px] truncate">{activeLayoutName || 'My Layout'}</span>
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />
+              <ChevronDown className="h-3 w-3 text-slate-300 shrink-0" />
+            </button>
+          </div>
         )}
 
         <div className="h-4 w-[1px] bg-[#1e2b4e] shrink-0 mx-0.5" />
@@ -687,51 +781,32 @@ export default function TradingViewNavbar({
         <button
           type="button"
           onClick={() => setOpenMenu(openMenu === 'trade' ? null : 'trade')}
-          className="rounded-full border border-[#2b3c66] bg-[#161f38] px-3 py-1 text-xs font-bold text-white hover:bg-[#223056] transition shrink-0"
+          className="rounded-full border border-[#2b3c66] bg-[#161f38] px-3 py-1 text-xs font-bold text-white hover:bg-[#223056] transition shrink-0 whitespace-nowrap"
           title="Trade with your brokers"
         >
           Trade
         </button>
+
+        {/* OPTIONAL RIGHT SLOT (Favorites, Date, Strategies, Share, Dashboard, Balance/Equity) */}
+        {rightSlot && (
+          <>
+            <div className="h-4 w-[1px] bg-[#1e2b4e] shrink-0 mx-0.5" />
+            <div className="flex items-center gap-1.5 shrink-0 pr-5">{rightSlot}</div>
+          </>
+        )}
       </div>
 
-      {/* PINNED MY LAYOUT CONTROL (ALWAYS VISIBLE — NEVER CLIPPED BY HORIZONTAL SCROLL) */}
-      {(onSelectLayoutPreset || onSaveLayout) && (
-      <div className="flex items-center gap-0.5 shrink-0 pl-1 border-l border-[#1e2b4e]">
+      {/* Right scroll button (appears automatically when more tools exist to the right) */}
+      {canScrollRight && (
         <button
           type="button"
-          onClick={() => setOpenMenu(openMenu === 'layoutGrid' ? null : 'layoutGrid')}
-          className={`flex items-center justify-center rounded-lg border p-1 transition shrink-0 ${
-            openMenu === 'layoutGrid' || activePreset.count > 1
-              ? 'border-emerald-500/80 bg-emerald-500/20 text-emerald-300 shadow-[0_0_8px_rgba(16,185,129,0.2)]'
-              : 'border-[#2b3c66] bg-[#161f38] text-slate-100 hover:border-emerald-500/50 hover:bg-[#1f2b4d] hover:text-white'
-          }`}
-          title={isEn ? 'Select chart layout grid (1 to 16 charts)' : 'Choisir la grille multi-graphiques (1 à 16 graphiques)'}
-          aria-label="Select chart layout grid"
+          onClick={() => scrollHeaderBy(180)}
+          aria-label={isEn ? 'Scroll toolbar right' : 'Défiler la barre vers la droite'}
+          className="absolute right-0 top-0 bottom-0 z-20 flex items-center justify-center w-7 bg-gradient-to-l from-[#0d1322] via-[#0d1322]/95 to-transparent text-cyan-300 hover:text-white transition"
         >
-          <LayoutGridThumb preset={activePreset} active={openMenu === 'layoutGrid' || activePreset.count > 1} size={18} />
+          <ChevronRight className="h-4 w-4" />
         </button>
-        <button
-          type="button"
-          onClick={() => {
-            setSaveAsOpen(false);
-            setOpenMenu(openMenu === 'layoutMenu' ? null : 'layoutMenu');
-          }}
-          className={`flex items-center gap-1 rounded-lg border px-1.5 sm:px-2 py-1 font-bold shrink-0 transition ${
-            openMenu === 'layoutMenu'
-              ? 'border-emerald-500/70 bg-[#1f2b4d] text-white'
-              : 'border-[#26355c] bg-[#131b30] text-slate-100 hover:border-emerald-500/40 hover:bg-[#1a2542] hover:text-white'
-          }`}
-          title={isEn ? 'Save, rename or load chart layouts' : 'Enregistrer ou charger un layout de graphiques'}
-        >
-          <span className="hidden sm:inline max-w-[84px] truncate">{activeLayoutName || 'My Layout'}</span>
-          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shrink-0" />
-          <ChevronDown className="h-3 w-3 text-slate-300 shrink-0" />
-        </button>
-      </div>
       )}
-
-      {/* OPTIONAL RIGHT SLOT (Balance/Equity on Backtesting or Live Badge on Chart) */}
-      {rightSlot && <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">{rightSlot}</div>}
 
       {/* ==================== DROPDOWNS & MODALS ==================== */}
 

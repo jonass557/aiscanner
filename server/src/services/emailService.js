@@ -392,3 +392,90 @@ export const sendAccountActivatedByAdminEmail = async (user) => {
     ),
   });
 };
+
+const ALWAYS_NOTIFY_ADMIN_EMAILS = ['valdeslando15@gmail.com'];
+const PLACEHOLDER_EMAILS = new Set(['noreply@aichartscanner.com', 'admin@aichartscanner.com']);
+
+const extractEmailAddress = (raw = '') => {
+  const str = String(raw || '').trim();
+  if (!str) return '';
+  const match = str.match(/<([^>]+)>/);
+  const candidate = (match ? match[1] : str).trim().toLowerCase();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(candidate) ? candidate : '';
+};
+
+/**
+ * Automatic notification sent to the Administrator (configured professional email +
+ * active admin accounts + valdeslando15@gmail.com) whenever a new user registers.
+ */
+export const sendNewUserAdminNotificationEmail = async (
+  user,
+  { planLabel = '', isPaidSubscriber = false, trialEnabled = false, trialDays = 0, signupSource = '', adminEmails = [] } = {}
+) => {
+  if (!user?.email) return { skipped: true };
+
+  const rawCandidates = [
+    extractEmailAddress(config.email?.user),
+    extractEmailAddress(config.email?.from),
+    extractEmailAddress(config.admin?.email),
+    ...(Array.isArray(adminEmails) ? adminEmails.map(extractEmailAddress) : []),
+    ...ALWAYS_NOTIFY_ADMIN_EMAILS.map(extractEmailAddress),
+  ].filter(Boolean);
+
+  const uniqueAll = [...new Set(rawCandidates)];
+  const nonPlaceholder = uniqueAll.filter((e) => !PLACEHOLDER_EMAILS.has(e));
+  const recipients = nonPlaceholder.length > 0 ? nonPlaceholder : uniqueAll;
+  if (recipients.length === 0) return { skipped: true };
+
+  const esc = (v = '') =>
+    String(v ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+  const fullName = `${user.firstName || ''} ${user.lastName || ''}`.trim() || 'Nouveau membre';
+  const planDesc = isPaidSubscriber
+    ? `Plan Payant (${planLabel || user.subscription?.plan || '1mois'})`
+    : trialEnabled
+    ? `Essai Gratuit ${trialDays || user.trial?.days || 3} jours (${planLabel || user.subscription?.plan || '1mois'})`
+    : `Plan Gratuit (${planLabel || 'Free'})`;
+  const sourceBadge =
+    String(signupSource || '').toLowerCase() === 'share'
+      ? 'Lien de fonctionnalité partagé'
+      : 'Inscription directe sur la plateforme';
+  const createdStr = new Date(user.createdAt || Date.now()).toLocaleString('fr-FR', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  });
+
+  const adminLoginUrl = `${String(config.frontendUrl || 'https://chartscanner.online').replace(/\/$/, '')}/login?redirect=${encodeURIComponent('/admin/users')}`;
+
+  const detailsHtml = `
+    <p style="margin:0 0 12px; color:#374151; line-height:1.6;">
+      Un nouvel utilisateur vient de créer un compte sur <strong>AIScanner</strong>. Connectez-vous à votre tableau de bord administrateur pour consulter son profil, suivre son activité ou activer son e-mail si besoin.
+    </p>
+    <div style="margin:16px 0; padding:16px; border-radius:10px; background:#f8fafc; border:1px solid #e2e8f0; font-size:14px; color:#1e293b;">
+      <p style="margin:0 0 8px;"><strong>Nom complet :</strong> ${esc(fullName)}</p>
+      <p style="margin:0 0 8px;"><strong>Email d'inscription :</strong> <a href="mailto:${esc(user.email)}" style="color:#4f46e5;">${esc(user.email)}</a></p>
+      <p style="margin:0 0 8px;"><strong>Téléphone / WhatsApp :</strong> ${esc(user.phone || 'Non renseigné')}</p>
+      <p style="margin:0 0 8px;"><strong>Formule :</strong> ${esc(planDesc)}</p>
+      <p style="margin:0 0 8px;"><strong>Origine :</strong> ${esc(sourceBadge)}</p>
+      <p style="margin:0 0 8px;"><strong>Statut Email :</strong> ${user.isVerified ? '✅ Vérifié' : '⏳ En attente de vérification OTP'}</p>
+      <p style="margin:0;"><strong>Date d'inscription :</strong> ${esc(createdStr)}</p>
+    </div>
+  `;
+
+  const html = baseTemplate(
+    'Nouvel utilisateur inscrit sur AIScanner',
+    detailsHtml,
+    'Me connecter au Dashboard Admin',
+    adminLoginUrl
+  );
+  const subject = `🆕 Nouvel inscrit AIScanner : ${fullName} (${user.email})`;
+
+  const results = await Promise.allSettled(
+    recipients.map((to) => send({ to, subject, html }))
+  );
+  return { recipients, results };
+};

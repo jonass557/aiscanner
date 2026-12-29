@@ -19,6 +19,7 @@ import {
   sendVerificationEmail,
   sendPasswordResetEmail,
   sendWelcomeEmail,
+  sendNewUserAdminNotificationEmail,
 } from '../services/emailService.js';
 import { logAuth } from '../services/logService.js';
 import { processPartnerCommissionSplit, getConfiguredIkeepayProvider } from '../services/partnershipService.js';
@@ -301,6 +302,24 @@ export const register = asyncHandler(async (req, res) => {
   sendVerificationEmail(user, code).catch((err) => {
     logger.error(`Failed to send verification OTP email to ${user.email}: ${err.message}`);
   });
+
+  // Notification automatique à l'administrateur (email pro configuré + comptes admin + valdeslando15@gmail.com)
+  User.find({ role: 'admin', isActive: { $ne: false } })
+    .select('email')
+    .lean()
+    .then((admins) =>
+      sendNewUserAdminNotificationEmail(user, {
+        planLabel: targetPlan?.name || targetSlug,
+        isPaidSubscriber,
+        trialEnabled,
+        trialDays,
+        signupSource,
+        adminEmails: admins.map((a) => a.email).filter(Boolean),
+      })
+    )
+    .catch((err) => {
+      logger.error(`Failed to send new-user admin notification for ${user.email}: ${err.message}`);
+    });
   await logAuth('register', {
     message: isPaidSubscriber
       ? `Nouveau compte créé suite au paiement Mobile Money (${targetPlan?.name || targetSlug})`

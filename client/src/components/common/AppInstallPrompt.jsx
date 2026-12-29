@@ -19,6 +19,34 @@ function detectIsIos() {
   return /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
 }
 
+function detectIsAndroidInAppBrowser() {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /Android/i.test(ua) && /(FBAN|FBAV|Instagram|WhatsApp|Line|Snapchat|TikTok|Telegram|wv\))/i.test(ua);
+}
+
+function waitForDeferredPrompt(timeoutMs = 1800) {
+  return new Promise((resolve) => {
+    if (typeof window === 'undefined') return resolve(null);
+    if (window.__deferredPwaPrompt) return resolve(window.__deferredPwaPrompt);
+    let settled = false;
+    const onReady = () => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener('aiscanner:pwa-prompt-ready', onReady);
+      clearTimeout(timer);
+      resolve(window.__deferredPwaPrompt || null);
+    };
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener('aiscanner:pwa-prompt-ready', onReady);
+      resolve(window.__deferredPwaPrompt || null);
+    }, timeoutMs);
+    window.addEventListener('aiscanner:pwa-prompt-ready', onReady);
+  });
+}
+
 /**
  * Dashboard App Download / Install Notification Banner & Modal Guide.
  * - Automatically notifies users upon entering their dashboard to download/install the AIScanner app.
@@ -72,7 +100,21 @@ export default function AppInstallPrompt({ compactTrigger = false, onCloseExtern
   }, [isEn]);
 
   const handleInstallClick = useCallback(async () => {
-    const promptEvent = deferredPrompt || (typeof window !== 'undefined' ? window.__deferredPwaPrompt : null);
+    let promptEvent =
+      deferredPrompt || (typeof window !== 'undefined' ? window.__deferredPwaPrompt : null);
+
+    // If user clicked right after loading before SW finished activating, wait briefly for the native prompt
+    if (!promptEvent && !isIos && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      setInstalling(true);
+      try {
+        await navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
+        promptEvent = await waitForDeferredPrompt(1800);
+        if (promptEvent) setDeferredPrompt(promptEvent);
+      } finally {
+        setInstalling(false);
+      }
+    }
+
     if (promptEvent && typeof promptEvent.prompt === 'function') {
       setInstalling(true);
       try {
@@ -83,7 +125,7 @@ export default function AppInstallPrompt({ compactTrigger = false, onCloseExtern
           window.__deferredPwaPrompt = null;
           setDeferredPrompt(null);
           toast.success(
-            isEn ? 'Installing AIScanner app…' : 'Installation de l’application AIScanner en cours…'
+            isEn ? 'Installing AIScanner app…' : 'Téléchargement et installation d’AIScanner en cours…'
           );
         }
       } catch {
@@ -93,9 +135,17 @@ export default function AppInstallPrompt({ compactTrigger = false, onCloseExtern
       }
       return;
     }
-    // iOS Safari or browser without native prompt -> show crisp visual install guide
+
+    // Android in-app WebView (WhatsApp, Facebook, Instagram...) blocks native PWA install -> open in Chrome automatically
+    if (detectIsAndroidInAppBrowser() && typeof window !== 'undefined') {
+      const targetUrl = `${window.location.host}${window.location.pathname}${window.location.search}`;
+      window.location.href = `intent://${targetUrl}#Intent;scheme=https;package=com.android.chrome;end`;
+      return;
+    }
+
+    // iOS Safari or browser without native Web Install API -> show crisp visual install guide
     setShowManualModal(true);
-  }, [deferredPrompt, isEn]);
+  }, [deferredPrompt, isEn, isIos]);
 
   const handleDismiss = () => {
     setDismissed(true);

@@ -256,8 +256,20 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
           if (h === 'p2') return { ...d, price2: currPrice, time2: curT ?? init.time2 };
           if (h === 'tr') return { ...d, price: currPrice, time2: curT ?? init.time2 };
           if (h === 'bl') return { ...d, price2: currPrice, time: curT ?? init.time };
-          if (h === 'left') return { ...d, time: curT ?? init.time };
-          if (h === 'right') return { ...d, time2: curT ?? init.time2 };
+          if (h === 'left') {
+            const t1 = toUnixSec(init.time);
+            const t2 = toUnixSec(init.time2);
+            return t1 == null || t2 == null || t1 <= t2
+              ? { ...d, time: curT ?? init.time }
+              : { ...d, time2: curT ?? init.time2 };
+          }
+          if (h === 'right') {
+            const t1 = toUnixSec(init.time);
+            const t2 = toUnixSec(init.time2);
+            return t1 == null || t2 == null || t2 >= t1
+              ? { ...d, time2: curT ?? init.time2 }
+              : { ...d, time: curT ?? init.time };
+          }
           if (h === 'top') {
             return Number(init.price) >= Number(init.price2)
               ? { ...d, price: currPrice }
@@ -574,9 +586,13 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
         } else if (h === 'bl') {
           p1 = { x: px, y: base1.y };
           p2 = { x: base2.x, y: py };
-        } else if (h === 'left') p1 = { x: px, y: base1.y };
-        else if (h === 'right') p2 = { x: px, y: base2.y };
-        else if (h === 'top') {
+        } else if (h === 'left') {
+          if (base1.x <= base2.x) p1 = { x: px, y: base1.y };
+          else p2 = { x: px, y: base2.y };
+        } else if (h === 'right') {
+          if (base2.x >= base1.x) p2 = { x: px, y: base2.y };
+          else p1 = { x: px, y: base1.y };
+        } else if (h === 'top') {
           if (base1.y <= base2.y) p1 = { x: base1.x, y: py };
           else p2 = { x: base2.x, y: py };
         } else if (h === 'bottom') {
@@ -752,6 +768,14 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
       {!hideState.drawings &&
         drawings
           .filter((d) => (!d.symbol || d.symbol === selectedPair.symbol) && isDrawingVisibleOnTimeframe(d, timeframe))
+          .slice()
+          .sort((a, b) => {
+            // Always paint the currently selected drawing LAST (topmost in SVG z-order)
+            // so its resize/stretch handles are NEVER blocked by overlapping Long/Short positions or other tools.
+            if (a.id === selectedDrawingId) return 1;
+            if (b.id === selectedDrawingId) return -1;
+            return 0;
+          })
           .map((d) => {
             const isSelected = selectedDrawingId === d.id;
 
@@ -1075,6 +1099,8 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
                 textHAlign: d.textHAlign || 'Left',
                 fontSize: d.fontSize || 14,
               });
+              const leftX = Math.min(p1.x, p2.x);
+              const rightX = Math.max(p1.x, p2.x);
               const corners = [
                 { cx: p1.x, cy: p1.y, handle: 'p1', cursor: 'nwse-resize' },
                 { cx: p2.x, cy: p2.y, handle: 'p2', cursor: 'nwse-resize' },
@@ -1082,6 +1108,8 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
                 { cx: p1.x, cy: p2.y, handle: 'bl', cursor: 'nesw-resize' },
                 { cx: (p1.x + p2.x) / 2, cy: ry, handle: 'top', cursor: 'ns-resize' },
                 { cx: (p1.x + p2.x) / 2, cy: ry + rh, handle: 'bottom', cursor: 'ns-resize' },
+                { cx: leftX, cy: ry + rh / 2, handle: 'left', cursor: 'ew-resize' },
+                { cx: rightX, cy: ry + rh / 2, handle: 'right', cursor: 'ew-resize' },
               ];
             
 
@@ -1091,8 +1119,8 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
                   {/* Wide 14px invisible border hit strips for effortless edge grabbing */}
                   <line x1={rx} y1={ry} x2={rx + rw} y2={ry} stroke="transparent" strokeWidth={14} cursor="ns-resize" {...makeDragProps(d, 'top')} />
                   <line x1={rx} y1={ry + rh} x2={rx + rw} y2={ry + rh} stroke="transparent" strokeWidth={14} cursor="ns-resize" {...makeDragProps(d, 'bottom')} />
-                  <line x1={p1.x} y1={ry} x2={p1.x} y2={ry + rh} stroke="transparent" strokeWidth={14} cursor="ew-resize" {...makeDragProps(d, 'left')} />
-                  <line x1={p2.x} y1={ry} x2={p2.x} y2={ry + rh} stroke="transparent" strokeWidth={14} cursor="ew-resize" {...makeDragProps(d, 'right')} />
+                  <line x1={leftX} y1={ry} x2={leftX} y2={ry + rh} stroke="transparent" strokeWidth={14} cursor="ew-resize" {...makeDragProps(d, 'left')} />
+                  <line x1={rightX} y1={ry} x2={rightX} y2={ry + rh} stroke="transparent" strokeWidth={14} cursor="ew-resize" {...makeDragProps(d, 'right')} />
                   {d.showMiddleLine && (
                     <line x1={rx} y1={ry + rh / 2} x2={rx + rw} y2={ry + rh / 2} stroke={d.middleLineColor || '#ce93d8'} strokeWidth={1.2} strokeDasharray={midDash} cursor="move" {...makeDragProps(d, 'body')} />
                   )}

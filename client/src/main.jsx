@@ -9,9 +9,10 @@ import { ThemeProvider } from './context/ThemeContext.jsx';
 import { LanguageProvider } from './context/LanguageContext.jsx';
 import './index.css';
 
-// Capture native PWA install prompt early (even before user enters /dashboard)
-if (typeof window !== 'undefined') {
-  window.__deferredPwaPrompt = null;
+// Fallback PWA install prompt capture (preserves any prompt already captured early by /pwa-capture.js)
+if (typeof window !== 'undefined' && !window.__aiscannerPwaInitialized) {
+  window.__aiscannerPwaInitialized = true;
+  window.__deferredPwaPrompt = window.__deferredPwaPrompt || null;
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     window.__deferredPwaPrompt = e;
@@ -24,7 +25,7 @@ if (typeof window !== 'undefined') {
 
   if ('serviceWorker' in navigator && import.meta.env.PROD) {
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('/sw.js').catch(() => {});
+      navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
     });
   }
 }
