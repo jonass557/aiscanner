@@ -217,7 +217,7 @@ const config = {
 
   // Google & Bing Search Console verification meta tags (editable in Admin Dashboard)
   seo: {
-    googleSiteVerification: process.env.GOOGLE_SITE_VERIFICATION || '',
+    googleSiteVerification: process.env.GOOGLE_SITE_VERIFICATION || '1iIfELmJpKXq9qmLtLGedIKCwbOExtFUTn_icTmG_L0',
     bingSiteVerification: process.env.BING_SITE_VERIFICATION || '',
   },
 };

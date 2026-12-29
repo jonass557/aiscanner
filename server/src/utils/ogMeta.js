@@ -115,8 +115,15 @@ export const injectOpenGraphMeta = (
   const safeUrl = escapeHtmlAttr(url || '');
   const safeAlt = escapeHtmlAttr(imageAlt || title || 'AIScanner Trading Chart');
   const safeRobots = escapeHtmlAttr(robots);
-  const safeGoogleVer = escapeHtmlAttr(String(googleVerification || '').trim());
-  const safeBingVer = escapeHtmlAttr(String(bingVerification || '').trim());
+  const extractMetaContentToken = (raw = '') => {
+    const str = String(raw || '').trim();
+    if (!str) return '';
+    const match = str.match(/content\s*=\s*["']([^"']+)["']/i);
+    return (match ? match[1] : str).trim();
+  };
+
+  const safeGoogleVer = escapeHtmlAttr(extractMetaContentToken(googleVerification));
+  const safeBingVer = escapeHtmlAttr(extractMetaContentToken(bingVerification));
 
   // Remove stale tags before injecting fresh per-route metadata
   let out = html

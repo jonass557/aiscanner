@@ -209,6 +209,7 @@ const createApp = () => {
   if (targetDist) {
     app.use(
       express.static(targetDist, {
+        index: false,
         setHeaders: (res, filePath) => {
           if (filePath.endsWith('index.html') || filePath.endsWith('sw.js') || filePath.endsWith('pwa-capture.js')) {
             res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
