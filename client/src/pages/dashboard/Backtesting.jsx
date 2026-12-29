@@ -577,11 +577,11 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
       toast.error('Saisissez un nom de stratégie.');
       return;
     }
-    if (isFreePlan && personalStrategies.length >= 1) {
+    const maxStrats = capabilities?.maxSavedStrategies ?? 1;
+    if (isFreePlan && personalStrategies.length >= maxStrats) {
       setUpgradeModal({
-        title: 'Limite de 1 stratégie enregistrée atteinte',
-        reason:
-          'Le Plan Gratuit permet d’enregistrer 1 stratégie personnelle. Passez à un plan payant (essai gratuit disponible) pour enregistrer un nombre illimité de stratégies.',
+        title: `Limite de ${maxStrats} stratégie${maxStrats > 1 ? 's' : ''} enregistrée${maxStrats > 1 ? 's' : ''} atteinte`,
+        reason: `Le Plan Gratuit permet d’enregistrer ${maxStrats} stratégie${maxStrats > 1 ? 's' : ''} personnelle${maxStrats > 1 ? 's' : ''}. Passez à un plan payant pour enregistrer un nombre illimité de stratégies.`,
       });
       return;
     }
@@ -3764,8 +3764,8 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
                   ? `Shared analysis by ${sharedAnalysis.authorName || 'AIScanner Trader'} · ${sharedAnalysis.symbol} (${String(sharedAnalysis.timeframe || '1h').toUpperCase()}) · ${Array.isArray(sharedAnalysis.drawings) ? sharedAnalysis.drawings.length : 0} drawings`
                   : `Analyse partagée par ${sharedAnalysis.authorName || 'Trader AIScanner'} · ${sharedAnalysis.symbol} (${String(sharedAnalysis.timeframe || '1h').toUpperCase()}) · ${Array.isArray(sharedAnalysis.drawings) ? sharedAnalysis.drawings.length : 0} tracés`
                 : isEn
-                  ? 'Backtesting & Replay ×8 · Live Preview'
-                  : 'Backtesting & Replay ×8 · Aperçu Live'}
+                  ? 'Backtesting & Replay ×15 · Live Preview'
+                  : 'Backtesting & Replay ×15 · Aperçu Live'}
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -3786,11 +3786,11 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
                   {isEn ? 'Sign in' : 'Se connecter'}
                 </Link>
                 <Link
-                  to={`/register?plan=free&redirect=${guestRedirectQuery}${guestRefQuery}`}
+                  to={`/register?plan=free&source=share&redirect=${guestRedirectQuery}${guestRefQuery}`}
                   onClick={() => savePostAuthRedirect(sharedAnalysis?.shareId ? `/share/chart/${sharedAnalysis.shareId}` : '/dashboard/backtesting')}
                   className="rounded-lg bg-gradient-to-r from-cyan-500 to-emerald-400 px-3 py-1.5 text-[11px] font-black text-slate-950 shadow-md hover:brightness-110 transition whitespace-nowrap"
                 >
-                  {isEn ? 'Create free account' : 'Créer un compte gratuit'}
+                  {isEn ? 'Sign up (Free Plan)' : 'S’inscrire (Plan Gratuit)'}
                 </Link>
               </>
             )}
@@ -5645,7 +5645,7 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-black uppercase text-emerald-300">
-                    Plan Gratuit &amp; Essai Gratuit Disponibles
+                    Inscription directe au Plan Gratuit
                   </span>
                   <h3 className="mt-2 text-lg font-black text-white">
                     Connectez-vous pour utiliser {guestAuthModal}
@@ -5660,15 +5660,15 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
                 </button>
               </div>
               <p className="mt-2 text-xs leading-relaxed text-slate-300">
-                Créez votre compte gratuit en quelques secondes (ou connectez-vous) pour utiliser le Replay historique ×8, tracer vos zones, enregistrer vos stratégies et passer vos ordres de backtesting. Vous serez ramené directement ici après connexion.
+                Inscrivez-vous directement sur le <strong>Plan Gratuit</strong> (vous pourrez passer à un plan payant plus tard à tout moment) pour utiliser le Replay historique ×15, tracer vos zones, enregistrer vos stratégies et passer vos ordres de backtesting.
               </p>
               <div className="mt-5 flex flex-col gap-2.5 sm:flex-row">
                 <Link
-                  to={`/register?plan=free&redirect=${guestRedirectQuery}${guestRefQuery}`}
+                  to={`/register?plan=free&source=share&redirect=${guestRedirectQuery}${guestRefQuery}`}
                   onClick={() => savePostAuthRedirect('/dashboard/backtesting')}
                   className="flex-1 inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-cyan-500 to-emerald-400 px-4 py-2.5 text-xs font-black text-slate-950 shadow-lg hover:brightness-110 transition"
                 >
-                  Créer un compte gratuit
+                  S’inscrire au Plan Gratuit
                 </Link>
                 <Link
                   to={`/login?redirect=${guestRedirectQuery}`}

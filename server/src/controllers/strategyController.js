@@ -1,4 +1,5 @@
 import Strategy from '../models/Strategy.js';
+import { getFreePlanLimits } from '../models/User.js';
 import { asyncHandler, ApiError } from '../utils/ApiError.js';
 import { sendSuccess } from '../utils/response.js';
 
@@ -184,13 +185,14 @@ export const createStrategy = asyncHandler(async (req, res) => {
   const hasFullAccess = isAdmin || (typeof req.user?.hasFullAccess === 'function' ? req.user.hasFullAccess() : false);
 
   if (!hasFullAccess) {
+    const { maxSavedStrategies } = getFreePlanLimits();
     const existingCount = await Strategy.countDocuments({
       createdBy: req.user._id,
       isSystem: { $ne: true },
     });
-    if (existingCount >= 1) {
+    if (existingCount >= maxSavedStrategies) {
       throw ApiError.forbidden(
-        'Le Plan Gratuit est limité à 1 stratégie enregistrée. Passez à un plan payant pour enregistrer un nombre illimité de stratégies.'
+        `Le Plan Gratuit est limité à ${maxSavedStrategies} stratégie${maxSavedStrategies > 1 ? 's' : ''} enregistrée${maxSavedStrategies > 1 ? 's' : ''}. Passez à un plan payant pour enregistrer un nombre illimité de stratégies.`
       );
     }
   }

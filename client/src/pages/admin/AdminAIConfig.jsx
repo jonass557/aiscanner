@@ -75,6 +75,30 @@ const FIELD_META = {
     hint: "Exige un code OTP par email avant de scanner. Désactivé, l'accès est immédiat.",
     toggle: true,
   },
+  'freePlan.maxScans': {
+    label: 'Plan Gratuit — Scans AI Scanner max',
+    hint: 'Nombre maximum de scans AI Scanner inclus dans le Plan Gratuit.',
+  },
+  'freePlan.maxSavedStrategies': {
+    label: 'Plan Gratuit — Stratégies enregistrées max',
+    hint: 'Nombre maximum de stratégies sauvegardables dans le Plan Gratuit.',
+  },
+  'freePlan.maxBacktestSessionsPerDay': {
+    label: 'Plan Gratuit — Sessions Backtesting / jour',
+    hint: 'Nombre maximum de sessions Backtesting quotidiennes sur le Plan Gratuit.',
+  },
+  'freePlan.maxDrawingTools': {
+    label: 'Plan Gratuit — Outils de tracé graphique max',
+    hint: 'Nombre cumulé maximum d’outils de tracé sur le Plan Gratuit.',
+  },
+  'seo.googleSiteVerification': {
+    label: 'Google Search Console — Code de vérification (SEO)',
+    hint: 'Collez uniquement la valeur "content" de votre balise <meta name="google-site-verification" content="..."> fournie par Google Search Console.',
+  },
+  'seo.bingSiteVerification': {
+    label: 'Bing Webmaster Tools — Code de vérification (optionnel)',
+    hint: 'Valeur "content" de la balise msvalidate.01 pour l’indexation Bing/Edge.',
+  },
   'contact.whatsappUrl': {
     label: 'Lien du Support WhatsApp (Bouton flottant)',
     hint: 'Lien WhatsApp affiché sur le bouton flottant (ex: https://wa.me/22900000000 ou lien de groupe).',

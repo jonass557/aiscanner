@@ -18,7 +18,7 @@ import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { apiLimiter } from './middleware/rateLimiter.js';
 import routes from './routes/index.js';
 import SharedChart from './models/SharedChart.js';
-import { FEATURE_OG_CATALOG, injectOpenGraphMeta, toAbsoluteUrl } from './utils/ogMeta.js';
+import { FEATURE_OG_CATALOG, PUBLIC_ROUTE_SEO, injectOpenGraphMeta, toAbsoluteUrl, escapeHtmlAttr } from './utils/ogMeta.js';
 
 /**
  * Builds and configures the Express application.
@@ -96,11 +96,12 @@ const createApp = () => {
     });
   });
 
-  // Dynamic SEO robots.txt & sitemap.xml for Google / Bing indexing
+  // Dynamic SEO robots.txt & XML sitemap (with Image extension) for Google / Bing indexing
   app.get('/robots.txt', (req, res) => {
     const proto = (req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
     const host = (req.headers['x-forwarded-host'] || req.get('host') || 'chartscanner.online').split(',')[0].trim();
     const origin = `${proto}://${host}`;
+    res.setHeader('Cache-Control', 'public, max-age=3600');
     res.type('text/plain').send(
       [
         'User-agent: *',
@@ -112,6 +113,12 @@ const createApp = () => {
         'Disallow: /dashboard/',
         'Disallow: /admin/',
         'Disallow: /api/',
+        'Disallow: /login',
+        'Disallow: /register',
+        'Disallow: /forgot-password',
+        'Disallow: /reset-password',
+        'Disallow: /verify-email',
+        'Disallow: /404',
         '',
         `Sitemap: ${origin}/sitemap.xml`,
       ].join('\n')
@@ -123,18 +130,19 @@ const createApp = () => {
     const host = (req.headers['x-forwarded-host'] || req.get('host') || 'chartscanner.online').split(',')[0].trim();
     const origin = `${proto}://${host}`;
     const today = new Date().toISOString().slice(0, 10);
+    const defaultOgImage = `${origin}/og-backtesting.png`;
 
     const urls = [
-      { loc: `${origin}/`, changefreq: 'daily', priority: '1.0', lastmod: today },
-      { loc: `${origin}/tools`, changefreq: 'weekly', priority: '0.9', lastmod: today },
-      { loc: `${origin}/plans`, changefreq: 'weekly', priority: '0.9', lastmod: today },
-      { loc: `${origin}/register`, changefreq: 'monthly', priority: '0.7', lastmod: today },
-      { loc: `${origin}/login`, changefreq: 'monthly', priority: '0.6', lastmod: today },
-      ...Object.keys(FEATURE_OG_CATALOG).map((slug) => ({
+      { loc: `${origin}/`, changefreq: 'daily', priority: '1.0', lastmod: today, image: defaultOgImage, imageTitle: 'AIScanner — Analyse IA de Graphiques & Backtesting ×15' },
+      { loc: `${origin}/tools`, changefreq: 'weekly', priority: '0.95', lastmod: today, image: defaultOgImage, imageTitle: 'Outils Trading IA & Orderflow PRO' },
+      { loc: `${origin}/plans`, changefreq: 'weekly', priority: '0.9', lastmod: today, image: defaultOgImage, imageTitle: 'Tarifs & Plan Gratuit AIScanner' },
+      ...Object.entries(FEATURE_OG_CATALOG).map(([slug, meta]) => ({
         loc: `${origin}/feature/${slug}`,
         changefreq: 'weekly',
         priority: slug === 'backtesting' ? '0.95' : '0.85',
         lastmod: today,
+        image: toAbsoluteUrl(meta.image, origin),
+        imageTitle: meta.title,
       })),
     ];
 
@@ -143,7 +151,7 @@ const createApp = () => {
         const recentShares = await SharedChart.find({})
           .sort({ createdAt: -1 })
           .limit(100)
-          .select('shareId updatedAt createdAt')
+          .select('shareId symbol timeframe imageUrl updatedAt createdAt')
           .lean();
         for (const s of recentShares) {
           if (!s?.shareId) continue;
@@ -153,6 +161,8 @@ const createApp = () => {
             changefreq: 'weekly',
             priority: '0.7',
             lastmod: lm,
+            image: toAbsoluteUrl(s.imageUrl || '/og-backtesting.png', origin),
+            imageTitle: `${s.symbol || 'Chart'} (${String(s.timeframe || 'H1').toUpperCase()}) — AIScanner`,
           });
         }
       } catch {}
@@ -160,16 +170,24 @@ const createApp = () => {
 
     const xml = [
       '<?xml version="1.0" encoding="UTF-8"?>',
-      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
-      ...urls.map(
-        (u) =>
-          `  <url>\n    <loc>${u.loc}</loc>\n    <lastmod>${u.lastmod}</lastmod>\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>\n  </url>`
-      ),
+      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">',
+      ...urls.map((u) => {
+        const imgBlock = u.image
+          ? `\n    <image:image>\n      <image:loc>${escapeHtmlAttr(u.image)}</image:loc>\n      <image:title>${escapeHtmlAttr(u.imageTitle || 'AIScanner')}</image:title>\n    </image:image>`
+          : '';
+        return `  <url>\n    <loc>${escapeHtmlAttr(u.loc)}</loc>\n    <lastmod>${u.lastmod}</lastmod>\n    <changefreq>${u.changefreq}</changefreq>\n    <priority>${u.priority}</priority>${imgBlock}\n  </url>`;
+      }),
       '</urlset>',
     ].join('\n');
 
     res.setHeader('Cache-Control', 'public, max-age=3600');
     res.type('application/xml').send(xml);
+  });
+
+  // Prevent search engines from indexing raw API endpoints
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    next();
   });
 
   // API routes
@@ -192,12 +210,14 @@ const createApp = () => {
     app.use(
       express.static(targetDist, {
         setHeaders: (res, filePath) => {
-          if (filePath.endsWith('index.html')) {
+          if (filePath.endsWith('index.html') || filePath.endsWith('sw.js')) {
             res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
             res.setHeader('Pragma', 'no-cache');
             res.setHeader('Expires', '0');
           } else if (filePath.includes(`${path.sep}assets${path.sep}`) || filePath.includes('/assets/')) {
             res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else if (/\.(png|jpg|jpeg|webp|svg|ico|webmanifest)$/i.test(filePath)) {
+            res.setHeader('Cache-Control', 'public, max-age=86400');
           }
         },
       })
@@ -215,26 +235,43 @@ const createApp = () => {
         const proto = (req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
         const host = (req.headers['x-forwarded-host'] || req.get('host') || '').split(',')[0].trim();
         const origin = host ? `${proto}://${host}` : String(config.frontendUrl || '').replace(/\/+$/, '');
-        const pageUrl = origin ? `${origin}${req.originalUrl}` : req.originalUrl;
+        const cleanPath = req.path === '/' ? '/' : req.path.replace(/\/+$/, '');
+        const canonicalUrl = origin ? `${origin}${cleanPath}` : cleanPath;
+        const googleVerification = config.seo?.googleSiteVerification || '';
+        const bingVerification = config.seo?.bingSiteVerification || '';
 
-        const featureMatch = req.path.match(/^\/feature\/([a-z0-9-]+)\/?$/i);
-        const chartShareMatch = req.path.match(/^\/share\/chart\/([A-Za-z0-9_-]+)\/?$/);
+        const isPrivateRoute = /^\/(dashboard|admin|login|register|forgot-password|reset-password|verify-email|404)(\/|$)/i.test(cleanPath);
+        if (isPrivateRoute) {
+          res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+        }
+
+        const featureMatch = cleanPath.match(/^\/feature\/([a-z0-9-]+)$/i);
+        const chartShareMatch = cleanPath.match(/^\/share\/chart\/([A-Za-z0-9_-]+)$/);
+        const rawHtml = fs.readFileSync(indexPath, 'utf8');
 
         if (featureMatch) {
           const slug = featureMatch[1].toLowerCase();
           const meta = FEATURE_OG_CATALOG[slug] || {
-            title: 'AIScanner — Plateforme IA de Trading & Backtesting',
+            title: 'AIScanner — Plateforme IA de Trading, Orderflow & Backtesting ×15',
             description:
-              'Explorez le graphique interactif, Backtesting & Replay ×8 et l’analyse IA institutionnelle sur AIScanner.',
+              'Explorez le graphique interactif, Backtesting & Replay ×15, Orderbook, Heatmap, Footprint, Volume Profile et l’analyse IA sur AIScanner.',
             image: '/og-backtesting.png',
           };
-          const rawHtml = fs.readFileSync(indexPath, 'utf8');
           const html = injectOpenGraphMeta(rawHtml, {
             title: meta.title,
             description: meta.description,
             image: toAbsoluteUrl(meta.image, origin),
-            url: pageUrl,
+            url: canonicalUrl,
             imageAlt: meta.title,
+            googleVerification,
+            bingVerification,
+            breadcrumbs: origin
+              ? [
+                  { name: 'Accueil', url: `${origin}/` },
+                  { name: 'Outils Trading IA', url: `${origin}/tools` },
+                  { name: meta.title, url: canonicalUrl },
+                ]
+              : null,
           });
           return res.type('html').send(html);
         }
@@ -249,38 +286,47 @@ const createApp = () => {
               logger.warn(`SharedChart OG lookup failed for ${shareId}: ${dbErr.message}`);
             }
           }
-          const rawHtml = fs.readFileSync(indexPath, 'utf8');
           const drawingsCount = Array.isArray(sharedDoc?.drawings) ? sharedDoc.drawings.length : 0;
           const title = sharedDoc
             ? `${sharedDoc.symbol} (${String(sharedDoc.timeframe || '1h').toUpperCase()}) — Analyse partagée par ${sharedDoc.authorName || 'Trader AIScanner'}`
             : 'AIScanner — Analyse Graphique Partagée';
           const description = sharedDoc
             ? `Consultez l’analyse graphique complète de ${sharedDoc.symbol} (${String(sharedDoc.timeframe || '1h').toUpperCase()}) avec ${drawingsCount} tracé${drawingsCount > 1 ? 's' : ''} interactif${drawingsCount > 1 ? 's' : ''} sur AIScanner.`
-            : 'Cliquez pour ouvrir cette analyse graphique interactive et le Backtesting & Replay ×8 sur AIScanner.';
+            : 'Cliquez pour ouvrir cette analyse graphique interactive et le Backtesting & Replay ×15 sur AIScanner.';
           const image = toAbsoluteUrl(sharedDoc?.imageUrl || '/og-backtesting.png', origin);
           const html = injectOpenGraphMeta(rawHtml, {
             title,
             description,
             image,
-            url: pageUrl,
+            url: canonicalUrl,
             imageAlt: title,
+            googleVerification,
+            bingVerification,
           });
           return res.type('html').send(html);
         }
 
-        // Root / landing fallback also gets absolute og:image URL so WhatsApp/Telegram always renders the chart preview
-        if (req.path === '/' || req.path === '/tools' || req.path === '/plans') {
-          const rawHtml = fs.readFileSync(indexPath, 'utf8');
-          const html = injectOpenGraphMeta(rawHtml, {
-            title: 'AIScanner — Backtesting & Replay ×8 + Analyse IA de Graphiques',
-            description:
-              'Graphiques institutionnels, Order Blocks, FVG, Replay historique ×8 et AI Chart Scanner pour traders Forex, Or & Crypto.',
-            image: toAbsoluteUrl('/og-backtesting.png', origin),
-            url: pageUrl,
-            imageAlt: 'AIScanner Trading Chart & Backtesting Replay',
-          });
-          return res.type('html').send(html);
-        }
+        const routeSeo = PUBLIC_ROUTE_SEO[cleanPath] || PUBLIC_ROUTE_SEO['/'];
+        const html = injectOpenGraphMeta(rawHtml, {
+          title: isPrivateRoute ? 'AIScanner — Espace Utilisateur' : routeSeo.title,
+          description: routeSeo.description,
+          image: toAbsoluteUrl(routeSeo.image, origin),
+          url: canonicalUrl,
+          imageAlt: routeSeo.title,
+          robots: isPrivateRoute
+            ? 'noindex, nofollow'
+            : 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1',
+          googleVerification,
+          bingVerification,
+          breadcrumbs:
+            !isPrivateRoute && cleanPath !== '/' && origin
+              ? [
+                  { name: 'Accueil', url: `${origin}/` },
+                  { name: routeSeo.breadcrumbName || routeSeo.title, url: canonicalUrl },
+                ]
+              : null,
+        });
+        return res.type('html').send(html);
       } catch (ogErr) {
         logger.warn(`OG meta injection skipped: ${ogErr.message}`);
       }

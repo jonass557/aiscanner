@@ -208,14 +208,33 @@ export const FREE_PLAN_LIMITS = {
   maxDrawingTools: 30,
 };
 
+/**
+ * Live Free Plan limits — reads admin-configured overrides from `config.freePlan`
+ * so any admin change takes effect immediately across all users.
+ */
+export const getFreePlanLimits = () => {
+  const fp = config.freePlan || {};
+  const toNonNegInt = (val, fallback) => {
+    const n = Number(val);
+    return Number.isFinite(n) && n >= 0 ? Math.floor(n) : fallback;
+  };
+  return {
+    maxScans: toNonNegInt(fp.maxScans, FREE_PLAN_LIMITS.maxScans),
+    maxSavedStrategies: toNonNegInt(fp.maxSavedStrategies, FREE_PLAN_LIMITS.maxSavedStrategies),
+    maxBacktestSessionsPerDay: toNonNegInt(fp.maxBacktestSessionsPerDay, FREE_PLAN_LIMITS.maxBacktestSessionsPerDay),
+    maxDrawingTools: toNonNegInt(fp.maxDrawingTools, FREE_PLAN_LIMITS.maxDrawingTools),
+  };
+};
+
 const getUtcDateKey = (date = new Date()) => date.toISOString().slice(0, 10);
 
-// Virtual: scans remaining (unlimited for full-access/paid/trial, 10 cap for Free Plan)
+// Virtual: scans remaining (unlimited for full-access/paid/trial, live admin cap for Free Plan)
 userSchema.virtual('subscription.scansRemaining').get(function () {
   if (typeof this.hasFullAccess === 'function' && this.hasFullAccess()) {
     return Infinity;
   }
-  return Math.max(0, FREE_PLAN_LIMITS.maxScans - (this.subscription?.scansUsed || 0));
+  const limits = getFreePlanLimits();
+  return Math.max(0, limits.maxScans - (this.subscription?.scansUsed || 0));
 });
 
 // Hash password and ensure referral code before saving
@@ -296,36 +315,37 @@ userSchema.methods.getPlanCapabilities = function () {
   const sessionsToday = this.backtestUsage?.dateKey === today ? Number(this.backtestUsage.sessionsToday || 0) : 0;
   const drawingToolsUsed = Number(this.backtestUsage?.drawingToolsUsed || 0);
   const scansUsed = Number(this.subscription?.scansUsed || 0);
+  const limits = getFreePlanLimits();
 
   return {
     tier: fullAccess ? (hasActiveTrial ? 'trial' : 'paid') : 'free',
     isFreePlan: !fullAccess,
     hasFullAccess: fullAccess,
     hasActiveTrial,
-    maxScans: fullAccess ? -1 : FREE_PLAN_LIMITS.maxScans,
+    maxScans: fullAccess ? -1 : limits.maxScans,
     scansUsed,
-    scansRemaining: fullAccess ? -1 : Math.max(0, FREE_PLAN_LIMITS.maxScans - scansUsed),
-    maxSavedStrategies: fullAccess ? -1 : FREE_PLAN_LIMITS.maxSavedStrategies,
-    maxBacktestSessionsPerDay: fullAccess ? -1 : FREE_PLAN_LIMITS.maxBacktestSessionsPerDay,
+    scansRemaining: fullAccess ? -1 : Math.max(0, limits.maxScans - scansUsed),
+    maxSavedStrategies: fullAccess ? -1 : limits.maxSavedStrategies,
+    maxBacktestSessionsPerDay: fullAccess ? -1 : limits.maxBacktestSessionsPerDay,
     backtestSessionsToday: sessionsToday,
     backtestSessionsRemaining: fullAccess
       ? -1
-      : Math.max(0, FREE_PLAN_LIMITS.maxBacktestSessionsPerDay - sessionsToday),
-    maxDrawingTools: fullAccess ? -1 : FREE_PLAN_LIMITS.maxDrawingTools,
+      : Math.max(0, limits.maxBacktestSessionsPerDay - sessionsToday),
+    maxDrawingTools: fullAccess ? -1 : limits.maxDrawingTools,
     drawingToolsUsed,
     drawingToolsRemaining: fullAccess
       ? -1
-      : Math.max(0, FREE_PLAN_LIMITS.maxDrawingTools - drawingToolsUsed),
+      : Math.max(0, limits.maxDrawingTools - drawingToolsUsed),
     allowedFeatures: fullAccess
       ? ['all']
       : ['overview', 'backtesting', 'scanner', 'settings', 'profile', 'subscription'],
   };
 };
 
-// Check if user can scan (unlimited for full-access/paid/trial; max 10 scans on Free Plan)
+// Check if user can scan (unlimited for full-access/paid/trial; admin-configured cap on Free Plan)
 userSchema.methods.canScan = function () {
   if (this.hasFullAccess()) return true;
-  return (this.subscription?.scansUsed || 0) < FREE_PLAN_LIMITS.maxScans;
+  return (this.subscription?.scansUsed || 0) < getFreePlanLimits().maxScans;
 };
 
 // Increment scan count for tracking
@@ -334,7 +354,7 @@ userSchema.methods.useScan = async function () {
   await this.save();
 };
 
-// Record one backtesting session (enforces 10/day cap on Free Plan)
+// Record one backtesting session (enforces admin-configured daily cap on Free Plan)
 userSchema.methods.consumeBacktestSession = async function () {
   const today = getUtcDateKey();
   const existingToolsUsed = Number(this.backtestUsage?.drawingToolsUsed || 0);
@@ -346,7 +366,7 @@ userSchema.methods.consumeBacktestSession = async function () {
     };
   }
 
-  if (!this.hasFullAccess() && this.backtestUsage.sessionsToday >= FREE_PLAN_LIMITS.maxBacktestSessionsPerDay) {
+  if (!this.hasFullAccess() && this.backtestUsage.sessionsToday >= getFreePlanLimits().maxBacktestSessionsPerDay) {
     return { allowed: false, capabilities: this.getPlanCapabilities() };
   }
 
@@ -355,7 +375,7 @@ userSchema.methods.consumeBacktestSession = async function () {
   return { allowed: true, capabilities: this.getPlanCapabilities() };
 };
 
-// Record one chart drawing tool placement (enforces 30 lifetime cumulative cap on Free Plan — never decremented on delete)
+// Record one chart drawing tool placement (enforces admin-configured cumulative cap on Free Plan — never decremented on delete)
 userSchema.methods.consumeDrawingTool = async function () {
   const today = getUtcDateKey();
   if (!this.backtestUsage) {
@@ -363,7 +383,7 @@ userSchema.methods.consumeDrawingTool = async function () {
   }
   const currentUsed = Number(this.backtestUsage.drawingToolsUsed || 0);
 
-  if (!this.hasFullAccess() && currentUsed >= FREE_PLAN_LIMITS.maxDrawingTools) {
+  if (!this.hasFullAccess() && currentUsed >= getFreePlanLimits().maxDrawingTools) {
     return { allowed: false, capabilities: this.getPlanCapabilities() };
   }
 

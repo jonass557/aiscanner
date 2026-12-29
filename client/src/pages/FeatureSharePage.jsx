@@ -35,8 +35,12 @@ export default function FeatureSharePage() {
   const { isAuthenticated, loading, user } = useAuth();
 
   const feature = getFeatureBySlug(slug);
-  const [trialDays, setTrialDays] = useState(7);
-  const [freeTrialEnabled, setFreeTrialEnabled] = useState(true);
+  const [freePlanLimits, setFreePlanLimits] = useState({
+    maxScans: 10,
+    maxSavedStrategies: 1,
+    maxBacktestSessionsPerDay: 10,
+    maxDrawingTools: 30,
+  });
 
   useEffect(() => {
     const ref = (searchParams.get('ref') || '').trim().toUpperCase();
@@ -62,8 +66,9 @@ export default function FeatureSharePage() {
       .getConfig()
       .then(({ data }) => {
         const d = data?.data || {};
-        setFreeTrialEnabled(d.freeTrialEnabled !== false);
-        if (Number(d.freeTrialDays) > 0) setTrialDays(Number(d.freeTrialDays));
+        if (d.freePlanLimits && typeof d.freePlanLimits === 'object') {
+          setFreePlanLimits((prev) => ({ ...prev, ...d.freePlanLimits }));
+        }
       })
       .catch(() => {});
   }, []);
@@ -102,9 +107,8 @@ export default function FeatureSharePage() {
   const refParam = (searchParams.get('ref') || '').trim().toUpperCase();
   const refQuery = refParam ? `&ref=${encodeURIComponent(refParam)}` : '';
   const redirectQuery = encodeURIComponent(feature.dashboardPath);
-  const signupPlan = feature.isFreeIncluded ? 'free' : '1mois';
-  const registerUrl = `/register?plan=${signupPlan}&redirect=${redirectQuery}${refQuery}`;
-  const trialRegisterUrl = `/register?plan=1mois&redirect=${redirectQuery}${refQuery}`;
+  // Every shared feature link strictly signs the visitor up on the Free Plan first (upgrade available anytime later)
+  const registerUrl = `/register?plan=free&source=share&redirect=${redirectQuery}${refQuery}`;
   const loginUrl = `/login?redirect=${redirectQuery}`;
 
   const handleShare = async () => {
@@ -140,21 +144,10 @@ export default function FeatureSharePage() {
                   <Sparkles className="h-3.5 w-3.5" />
                   {feature.badge}
                 </span>
-                {feature.isFreeIncluded ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-[11px] font-bold text-emerald-300">
-                    <Zap className="h-3.5 w-3.5" />
-                    Inclus dans le Plan Gratuit
-                  </span>
-                ) : freeTrialEnabled ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-500/40 bg-cyan-500/15 px-3 py-1 text-[11px] font-bold text-cyan-300">
-                    <Gift className="h-3.5 w-3.5" />
-                    Essai Gratuit {trialDays} {trialDays === 1 ? 'Jour' : 'Jours'} Inclus
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/15 px-3 py-1 text-[11px] font-bold text-amber-300">
-                    Plan Payant
-                  </span>
-                )}
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-[11px] font-bold text-emerald-300">
+                  <Zap className="h-3.5 w-3.5" />
+                  Inscription Plan Gratuit · Upgrade possible à tout moment
+                </span>
               </div>
 
               <button
@@ -201,46 +194,38 @@ export default function FeatureSharePage() {
                 ))}
               </div>
 
-              {feature.freeQuotaNote && (
-                <p className="mt-4 text-xs font-semibold text-emerald-300">{feature.freeQuotaNote}</p>
-              )}
+              {/* Active Admin-Configured Free Plan Conditions */}
+              <div className="mt-5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 text-xs text-emerald-200">
+                <p className="font-bold text-emerald-300">
+                  Conditions du Plan Gratuit (modifiable par l’administrateur) :
+                </p>
+                <p className="mt-1 text-slate-200">
+                  • <strong>{freePlanLimits.maxBacktestSessionsPerDay}</strong> sessions de backtesting / jour ·{' '}
+                  <strong>{freePlanLimits.maxSavedStrategies}</strong> stratégie{freePlanLimits.maxSavedStrategies > 1 ? 's' : ''} enregistrée{freePlanLimits.maxSavedStrategies > 1 ? 's' : ''} ·{' '}
+                  <strong>{freePlanLimits.maxScans}</strong> scans AI Scanner ·{' '}
+                  <strong>{freePlanLimits.maxDrawingTools}</strong> utilisations d’outils de tracé.
+                </p>
+              </div>
 
-              {/* Auth CTA overlay bar */}
-              <div className="mt-7 rounded-2xl border border-cyan-500/35 bg-gradient-to-r from-cyan-950/60 via-slate-900/90 to-indigo-950/60 p-5">
+              {/* Auth CTA overlay bar — strictly Free Plan signup first */}
+              <div className="mt-6 rounded-2xl border border-cyan-500/35 bg-gradient-to-r from-cyan-950/60 via-slate-900/90 to-indigo-950/60 p-5">
                 <p className="text-sm font-bold text-white">
-                  Pour utiliser <span className="text-cyan-300">{feature.title}</span>, inscrivez-vous ou connectez-vous :
+                  Créez votre compte <span className="text-emerald-300">Plan Gratuit</span> pour découvrir{' '}
+                  <span className="text-cyan-300">{feature.title}</span> :
                 </p>
                 <p className="mt-1 text-xs text-slate-300">
-                  {feature.isFreeIncluded
-                    ? 'Vous serez redirigé automatiquement vers cet outil dès votre connexion.'
-                    : freeTrialEnabled
-                    ? `Toutes les fonctionnalités payantes disposent d’un essai gratuit de ${trialDays} jour${trialDays > 1 ? 's' : ''}. Vous serez ramené directement sur cet outil après connexion.`
-                    : 'Vous serez ramené directement sur cet outil dès votre connexion.'}
+                  L’inscription depuis un lien partagé démarre directement sur le <strong>Plan Gratuit</strong>. Vous pourrez passer à un plan payant plus tard depuis votre tableau de bord pour tout débloquer en illimité.
                 </p>
 
                 <div className="mt-4 flex flex-wrap items-center gap-3">
                   <Link
                     to={registerUrl}
-                    className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-500 via-teal-400 to-indigo-600 px-5 py-3 text-sm font-black text-slate-950 shadow-lg shadow-cyan-500/20 hover:brightness-110 transition"
+                    className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-cyan-500 via-teal-400 to-emerald-400 px-5 py-3 text-sm font-black text-slate-950 shadow-lg shadow-cyan-500/20 hover:brightness-110 transition"
                   >
                     <UserPlus className="h-4 w-4" />
-                    {feature.isFreeIncluded
-                      ? 'S’inscrire Gratuitement'
-                      : freeTrialEnabled
-                      ? `Démarrer l’Essai Gratuit (${trialDays}j)`
-                      : 'Créer un compte'}
+                    S’inscrire au Plan Gratuit
                     <ArrowRight className="h-4 w-4" />
                   </Link>
-
-                  {feature.isFreeIncluded && freeTrialEnabled && (
-                    <Link
-                      to={trialRegisterUrl}
-                      className="inline-flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-4 py-3 text-xs font-bold text-emerald-300 hover:bg-emerald-500/25 transition"
-                    >
-                      <Gift className="h-4 w-4" />
-                      Essai Complet ({trialDays}j illimité)
-                    </Link>
-                  )}
 
                   <Link
                     to={loginUrl}

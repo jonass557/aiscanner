@@ -68,6 +68,16 @@ export const SETTING_DEFS = [
   { key: 'features.freeTrialEnabled', path: 'features.freeTrialEnabled', category: 'features', secret: false, type: 'boolean' },
   { key: 'features.freeTrialDays', path: 'features.freeTrialDays', category: 'features', secret: false, type: 'number' },
 
+  // --- Free Plan Conditions (admin-editable quotas) -------------------------
+  { key: 'freePlan.maxScans', path: 'freePlan.maxScans', category: 'features', secret: false, type: 'number' },
+  { key: 'freePlan.maxSavedStrategies', path: 'freePlan.maxSavedStrategies', category: 'features', secret: false, type: 'number' },
+  { key: 'freePlan.maxBacktestSessionsPerDay', path: 'freePlan.maxBacktestSessionsPerDay', category: 'features', secret: false, type: 'number' },
+  { key: 'freePlan.maxDrawingTools', path: 'freePlan.maxDrawingTools', category: 'features', secret: false, type: 'number' },
+
+  // --- SEO (Google & Bing Search Console verification) ----------------------
+  { key: 'seo.googleSiteVerification', path: 'seo.googleSiteVerification', category: 'features', secret: false },
+  { key: 'seo.bingSiteVerification', path: 'seo.bingSiteVerification', category: 'features', secret: false },
+
   // --- Contact & Support ----------------------------------------------------
   { key: 'contact.whatsappUrl', path: 'contact.whatsappUrl', category: 'features', secret: false },
 

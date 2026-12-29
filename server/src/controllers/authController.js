@@ -1,6 +1,6 @@
 import { asyncHandler, ApiError } from '../utils/ApiError.js';
 import { sendSuccess } from '../utils/response.js';
-import User from '../models/User.js';
+import User, { getFreePlanLimits } from '../models/User.js';
 import Plan from '../models/Plan.js';
 import Payment from '../models/Payment.js';
 import PartnershipConfig from '../models/PartnershipConfig.js';
@@ -36,6 +36,7 @@ export const register = asyncHandler(async (req, res) => {
     lastName,
     phone,
     plan: requestedPlan,
+    source: signupSource,
     deviceFingerprint: rawFp,
     orderId,
     referralCode: reqRef,
@@ -105,8 +106,11 @@ export const register = asyncHandler(async (req, res) => {
   }
 
   const isPaidSubscriber = Boolean(paidOrder && paidOrder.status === 'approved');
+  const isSharedFeatureSignup = String(signupSource || '').trim().toLowerCase() === 'share';
   const isFreePlanRequest =
-    !isPaidSubscriber && String(requestedPlan || '').trim().toLowerCase() === 'free';
+    !isPaidSubscriber &&
+    (isSharedFeatureSignup || String(requestedPlan || '').trim().toLowerCase() === 'free');
+  const liveFreeLimits = getFreePlanLimits();
 
   const clientIp = (req.headers['x-forwarded-for'] || req.socket?.remoteAddress || req.ip || '').split(',')[0].trim();
   const deviceFingerprint = (rawFp || '').trim();
@@ -216,7 +220,7 @@ export const register = asyncHandler(async (req, res) => {
       status: 'active',
       startDate: new Date(),
       endDate: isPaidSubscriber ? paidSubEndsAt : (trialEnabled ? trialEndsAt : null),
-      scansPerMonth: isPaidSubscriber || trialEnabled ? -1 : 10,
+      scansPerMonth: isPaidSubscriber || trialEnabled ? -1 : liveFreeLimits.maxScans,
       scansUsed: 0,
     },
     trial: {

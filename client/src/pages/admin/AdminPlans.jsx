@@ -37,6 +37,13 @@ export default function AdminPlans() {
   const [freeTrialEnabled, setFreeTrialEnabled] = useState(true);
   const [freeTrialDays, setFreeTrialDays] = useState(7);
   const [togglingTrial, setTogglingTrial] = useState(false);
+  const [freePlanLimits, setFreePlanLimits] = useState({
+    maxScans: 10,
+    maxSavedStrategies: 1,
+    maxBacktestSessionsPerDay: 10,
+    maxDrawingTools: 30,
+  });
+  const [savingFreeLimits, setSavingFreeLimits] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -50,18 +57,49 @@ export default function AdminPlans() {
       const settingsList = Array.isArray(rawSettings)
         ? rawSettings
         : Object.values(rawSettings || {}).flat();
-      const ft = settingsList.find((s) => s?.key === 'features.freeTrialEnabled');
+      const findVal = (key) => settingsList.find((s) => s?.key === key)?.value;
+      const ft = findVal('features.freeTrialEnabled');
       if (ft !== undefined) {
-        setFreeTrialEnabled(ft.value !== false && ft.value !== 'false');
+        setFreeTrialEnabled(ft !== false && ft !== 'false');
       }
-      const ftd = settingsList.find((s) => s?.key === 'features.freeTrialDays');
-      if (ftd !== undefined && Number(ftd.value) > 0) {
-        setFreeTrialDays(Number(ftd.value));
+      const ftd = findVal('features.freeTrialDays');
+      if (ftd !== undefined && Number(ftd) > 0) {
+        setFreeTrialDays(Number(ftd));
       }
+      setFreePlanLimits({
+        maxScans: findVal('freePlan.maxScans') != null ? Number(findVal('freePlan.maxScans')) : 10,
+        maxSavedStrategies: findVal('freePlan.maxSavedStrategies') != null ? Number(findVal('freePlan.maxSavedStrategies')) : 1,
+        maxBacktestSessionsPerDay: findVal('freePlan.maxBacktestSessionsPerDay') != null ? Number(findVal('freePlan.maxBacktestSessionsPerDay')) : 10,
+        maxDrawingTools: findVal('freePlan.maxDrawingTools') != null ? Number(findVal('freePlan.maxDrawingTools')) : 30,
+      });
     } catch (err) {
       toast.error(getErrorMessage(err));
     } finally {
       setLoading(false);
+    }
+  };
+
+  const saveFreePlanConditions = async () => {
+    setSavingFreeLimits(true);
+    try {
+      const payload = {
+        maxScans: Math.max(0, Math.floor(Number(freePlanLimits.maxScans) || 0)),
+        maxSavedStrategies: Math.max(0, Math.floor(Number(freePlanLimits.maxSavedStrategies) || 0)),
+        maxBacktestSessionsPerDay: Math.max(0, Math.floor(Number(freePlanLimits.maxBacktestSessionsPerDay) || 0)),
+        maxDrawingTools: Math.max(0, Math.floor(Number(freePlanLimits.maxDrawingTools) || 0)),
+      };
+      await adminApi.updateSettings([
+        { key: 'freePlan.maxScans', value: payload.maxScans },
+        { key: 'freePlan.maxSavedStrategies', value: payload.maxSavedStrategies },
+        { key: 'freePlan.maxBacktestSessionsPerDay', value: payload.maxBacktestSessionsPerDay },
+        { key: 'freePlan.maxDrawingTools', value: payload.maxDrawingTools },
+      ]);
+      setFreePlanLimits(payload);
+      toast.success('Conditions d’utilisation du Plan Gratuit mises à jour avec effet immédiat !');
+    } catch (err) {
+      toast.error(getErrorMessage(err));
+    } finally {
+      setSavingFreeLimits(false);
     }
   };
 
@@ -251,6 +289,83 @@ export default function AdminPlans() {
               ? 'Désactiver le Free Trial'
               : 'Activer le Free Trial'}
           </button>
+        </div>
+      </div>
+
+      {/* Admin-Editable Free Plan Conditions */}
+      <div className="rounded-2xl border border-cyan-500/30 bg-slate-900/90 p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-black uppercase tracking-wider text-cyan-300">
+              Conditions d’utilisation du Plan Gratuit (Free Plan)
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-400">
+              Appliquées immédiatement à tous les utilisateurs inscrits au Plan Gratuit (notamment via les liens partagés).
+            </p>
+          </div>
+          <Button onClick={saveFreePlanConditions} loading={savingFreeLimits}>
+            <Check className="h-4 w-4" /> Enregistrer les conditions Free Plan
+          </Button>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="rounded-xl border border-slate-800 bg-slate-950 p-3">
+            <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+              Scans AI Scanner max
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={1000}
+              value={freePlanLimits.maxScans}
+              onChange={(e) => setFreePlanLimits((p) => ({ ...p, maxScans: e.target.value }))}
+              className={inputCls}
+            />
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-950 p-3">
+            <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+              Sessions Backtest / jour
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={500}
+              value={freePlanLimits.maxBacktestSessionsPerDay}
+              onChange={(e) =>
+                setFreePlanLimits((p) => ({ ...p, maxBacktestSessionsPerDay: e.target.value }))
+              }
+              className={inputCls}
+            />
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-950 p-3">
+            <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+              Stratégies enregistrées max
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={100}
+              value={freePlanLimits.maxSavedStrategies}
+              onChange={(e) =>
+                setFreePlanLimits((p) => ({ ...p, maxSavedStrategies: e.target.value }))
+              }
+              className={inputCls}
+            />
+          </div>
+          <div className="rounded-xl border border-slate-800 bg-slate-950 p-3">
+            <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">
+              Outils de tracé graphique max
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={5000}
+              value={freePlanLimits.maxDrawingTools}
+              onChange={(e) =>
+                setFreePlanLimits((p) => ({ ...p, maxDrawingTools: e.target.value }))
+              }
+              className={inputCls}
+            />
+          </div>
         </div>
       </div>
 

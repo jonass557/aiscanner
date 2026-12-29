@@ -13,6 +13,7 @@ import { useTheme } from '../context/ThemeContext.jsx';
 import Badge from '../components/ui/Badge.jsx';
 import VoiceAssistantButton from '../components/voice/VoiceAssistantButton.jsx';
 import UpgradeGate from '../components/common/UpgradeGate.jsx';
+import AppInstallPrompt from '../components/common/AppInstallPrompt.jsx';
 import { getFeatureByPath, isPathAllowedOnFreePlan, shareFeatureLink } from '../utils/featureCatalog.js';
 
 const NAV_ITEMS = [
@@ -393,6 +394,7 @@ export default function DashboardLayout() {
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            <AppInstallPrompt compactTrigger />
             {currentFeature && (
               <button
                 type="button"
@@ -434,6 +436,7 @@ export default function DashboardLayout() {
         )}
 
         <main className={`flex-1 w-full max-w-full ${isBacktesting ? 'p-0 overflow-hidden' : 'p-3 sm:p-5 lg:p-6'}`}>
+          {!isBacktesting && <AppInstallPrompt />}
           {blockedForFreePlan ? (
             <UpgradeGate featurePath={location.pathname} />
           ) : (

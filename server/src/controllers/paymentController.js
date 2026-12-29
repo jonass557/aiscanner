@@ -3,7 +3,7 @@ import { sendSuccess } from '../utils/response.js';
 import Payment from '../models/Payment.js';
 import PayoutTransaction from '../models/PayoutTransaction.js';
 import PartnershipConfig from '../models/PartnershipConfig.js';
-import User from '../models/User.js';
+import User, { getFreePlanLimits } from '../models/User.js';
 import { getPlanById, getPublicPlans } from '../services/planService.js';
 import {
   getProvider,
@@ -163,6 +163,7 @@ export const getPaymentConfig = asyncHandler(async (req, res) => {
       activeProvider,
       freeTrialEnabled: config.features?.freeTrialEnabled !== false,
       freeTrialDays: Math.max(1, Number(config.features?.freeTrialDays || 7)),
+      freePlanLimits: getFreePlanLimits(),
       plans: (Array.isArray(activePlans) ? activePlans : []).map((p) => ({
         id: p.id,
         name: p.name,

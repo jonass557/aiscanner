@@ -1,21 +1,26 @@
 {
-  "name": "AIScanner — AI Chart Scanner & Backtesting Replay",
+  "name": "AIScanner — AI Chart Scanner, Orderflow & Backtesting ×15",
   "short_name": "AIScanner",
-  "description": "Analyse IA de graphiques de trading, Multi-Chart Layout et Backtesting & Replay ×8 (Forex, Or, Crypto, Deriv).",
-  "start_url": "/",
+  "description": "Analyse IA de graphiques de trading, Orderbook, Liquidity Heatmap, Footprint, Volume Profile et Backtesting & Replay ×15 (Forex, Or, Crypto, Deriv).",
+  "start_url": "/dashboard",
+  "scope": "/",
   "display": "standalone",
+  "orientation": "any",
   "background_color": "#090d16",
   "theme_color": "#090d16",
+  "categories": ["finance", "business", "productivity"],
   "icons": [
     {
       "src": "/aiscanner-logo.jpg",
       "sizes": "192x192",
-      "type": "image/jpeg"
+      "type": "image/jpeg",
+      "purpose": "any maskable"
     },
     {
       "src": "/aiscanner-logo.jpg",
       "sizes": "512x512",
-      "type": "image/jpeg"
+      "type": "image/jpeg",
+      "purpose": "any maskable"
     }
   ]
 }

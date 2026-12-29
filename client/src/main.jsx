@@ -9,6 +9,26 @@ import { ThemeProvider } from './context/ThemeContext.jsx';
 import { LanguageProvider } from './context/LanguageContext.jsx';
 import './index.css';
 
+// Capture native PWA install prompt early (even before user enters /dashboard)
+if (typeof window !== 'undefined') {
+  window.__deferredPwaPrompt = null;
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    window.__deferredPwaPrompt = e;
+    window.dispatchEvent(new CustomEvent('aiscanner:pwa-prompt-ready'));
+  });
+  window.addEventListener('appinstalled', () => {
+    window.__deferredPwaPrompt = null;
+    window.dispatchEvent(new CustomEvent('aiscanner:pwa-installed'));
+  });
+
+  if ('serviceWorker' in navigator && import.meta.env.PROD) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    });
+  }
+}
+
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <BrowserRouter>

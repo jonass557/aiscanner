@@ -206,6 +206,20 @@ const config = {
     freeTrialEnabled: process.env.FREE_TRIAL_ENABLED !== 'false',
     freeTrialDays: Math.max(1, parseInt(process.env.FREE_TRIAL_DAYS, 10) || 7),
   },
+
+  // Admin-editable Free Plan usage conditions (overridden at runtime from Setting collection)
+  freePlan: {
+    maxScans: Math.max(0, parseInt(process.env.FREE_PLAN_MAX_SCANS, 10) || 10),
+    maxSavedStrategies: Math.max(0, parseInt(process.env.FREE_PLAN_MAX_STRATEGIES, 10) || 1),
+    maxBacktestSessionsPerDay: Math.max(0, parseInt(process.env.FREE_PLAN_MAX_BACKTEST_SESSIONS, 10) || 10),
+    maxDrawingTools: Math.max(0, parseInt(process.env.FREE_PLAN_MAX_DRAWING_TOOLS, 10) || 30),
+  },
+
+  // Google & Bing Search Console verification meta tags (editable in Admin Dashboard)
+  seo: {
+    googleSiteVerification: process.env.GOOGLE_SITE_VERIFICATION || '',
+    bingSiteVerification: process.env.BING_SITE_VERIFICATION || '',
+  },
 };
 
 export default config;

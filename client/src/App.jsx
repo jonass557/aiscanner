@@ -3,6 +3,7 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import ProtectedRoute from './components/ProtectedRoute.jsx';
 import Spinner from './components/ui/Spinner.jsx';
 import PageTracker from './components/common/PageTracker.jsx';
+import RouteSeo from './components/common/RouteSeo.jsx';
 import WhatsAppButton from './components/common/WhatsAppButton.jsx';
 
 // Landing + auth are eager (small, first-paint critical for marketing & smooth auth transitions).
@@ -128,6 +129,7 @@ export default function App() {
         <Route path="/404" element={<NotFound />} />
         <Route path="*" element={<Navigate to="/404" replace />} />
       </Routes>
+      <RouteSeo />
       <PageTracker />
       <WhatsAppButton />
     </Suspense>
