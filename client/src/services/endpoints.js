@@ -153,6 +153,7 @@ export const adminApi = {
   user: (id) => api.get(`/admin/users/${id}`),
   updateUser: (id, payload) => api.patch(`/admin/users/${id}`, payload),
   verifyUserEmail: (id) => api.post(`/admin/users/${id}/verify-email`),
+  sendUserEmail: (id, payload) => api.post(`/admin/users/${id}/send-email`, payload),
   broadcastEmail: (payload) => api.post('/admin/users/broadcast-email', payload, { timeout: 180000 }),
   broadcastHistory: () => api.get('/admin/users/broadcast-history'),
   deleteUser: (id) => api.delete(`/admin/users/${id}`),
@@ -230,7 +231,8 @@ export const downloadBlob = (blob, filename) => {
 
 export const analyticsApi = {
   track: (payload) => api.post('/analytics/track', payload).catch(() => null),
-  adminAnalytics: () => api.get('/analytics/admin'),
+  heartbeat: (payload) => api.post('/analytics/heartbeat', payload).catch(() => null),
+  adminAnalytics: (params) => api.get('/analytics/admin', { params }),
 };
 
 export const reviewApi = {

@@ -15,6 +15,7 @@ router.post('/users/broadcast-email', adminController.broadcastEmailToUsers);
 router.get('/users/:id', adminController.getUser);
 router.patch('/users/:id', adminController.updateUser);
 router.post('/users/:id/verify-email', adminController.verifyUserEmail);
+router.post('/users/:id/send-email', adminController.sendEmailToUser);
 router.delete('/users/:id', adminController.deleteUser);
 router.get('/logs', adminController.listLogs);
 router.get('/ai-config', adminController.getAIConfig);

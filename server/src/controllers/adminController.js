@@ -9,7 +9,10 @@ import { logAdmin } from '../services/logService.js';
 import config from '../config/index.js';
 import * as settingsService from '../services/settings/settingsService.js';
 import { normalizeGeminiModel } from '../services/ai/GeminiProvider.js';
-import { sendAdminBroadcastEmail } from '../services/emailService.js';
+import {
+  sendAdminBroadcastEmail,
+  sendAccountActivatedByAdminEmail,
+} from '../services/emailService.js';
 
 /**
  * GET /admin/stats
@@ -115,6 +118,9 @@ export const listUsers = asyncHandler(async (req, res) => {
   if (req.query.role) filter.role = req.query.role;
   if (req.query.isVerified === 'true') filter.isVerified = true;
   else if (req.query.isVerified === 'false') filter.isVerified = { $ne: true };
+  if (req.query.online === 'true') {
+    filter.lastSeenAt = { $gte: new Date(Date.now() - 5 * 60 * 1000) };
+  }
 
   const [users, total] = await Promise.all([
     User.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
@@ -224,6 +230,7 @@ export const updateUser = asyncHandler(async (req, res) => {
     // Grant credits by reducing scansUsed (never below 0).
     user.subscription.scansUsed = Math.max(0, user.subscription.scansUsed - addCredits);
   }
+  const wasVerifiedBefore = Boolean(user.isVerified);
   if (typeof isVerified === 'boolean') {
     user.isVerified = isVerified;
     if (isVerified) {
@@ -277,6 +284,12 @@ export const updateUser = asyncHandler(async (req, res) => {
   }
 
   await user.save();
+
+  // Auto-notify user by email when admin flips isVerified from false -> true
+  if (!wasVerifiedBefore && user.isVerified) {
+    sendAccountActivatedByAdminEmail(user).catch(() => {});
+  }
+
   await logAdmin('update_user', {
     message: `Admin updated user ${user.email}`,
     userId: req.user._id,
@@ -319,18 +332,73 @@ export const verifyUserEmail = asyncHandler(async (req, res) => {
 
   await user.save();
 
+  let emailNotified = false;
+  let emailError = null;
+  if (!wasVerified && user.email) {
+    const mailRes = await sendAccountActivatedByAdminEmail(user);
+    if (mailRes && !mailRes.error) {
+      emailNotified = true;
+    } else {
+      emailError = mailRes?.error || 'Impossible d’envoyer l’e-mail de notification';
+    }
+  }
+
   await logAdmin('verify_user_email', {
-    message: `Admin manually verified email for ${user.email}`,
+    message: `Admin manually verified email for ${user.email}${emailNotified ? ' (notification envoyée)' : ''}`,
     userId: req.user._id,
-    metadata: { targetUser: user._id, email: user.email, wasVerified },
+    metadata: { targetUser: user._id, email: user.email, wasVerified, emailNotified, emailError },
     ip: req.ip,
   });
 
   return sendSuccess(res, {
     message: wasVerified
       ? 'Cet email était déjà vérifié.'
-      : `Email activé avec succès pour ${user.email}. L'utilisateur peut se connecter immédiatement.`,
-    data: { user },
+      : emailNotified
+      ? `Email activé pour ${user.email} et notification de connexion envoyée automatiquement !`
+      : `Email activé pour ${user.email} (l'utilisateur peut se connecter, mais la notification email a échoué : ${emailError}).`,
+    data: { user, emailNotified, emailError },
+  });
+});
+
+/**
+ * POST /admin/users/:id/send-email
+ * Sends a direct email from the Admin Dashboard to a specific registered user's email address.
+ */
+export const sendEmailToUser = asyncHandler(async (req, res) => {
+  const user = await User.findById(req.params.id).select('email firstName lastName isVerified');
+  if (!user) throw ApiError.notFound('Utilisateur introuvable.');
+  if (!user.email) throw ApiError.badRequest("Cet utilisateur n'a pas d'adresse email enregistrée.");
+
+  const { subject, title, content, ctaText = '', ctaUrl = '' } = req.body || {};
+  const cleanSubject = String(subject || '').trim();
+  const cleanTitle = String(title || cleanSubject).trim();
+  const cleanContent = String(content || '').trim();
+
+  if (!cleanSubject) throw ApiError.badRequest("L'objet de l'email est obligatoire.");
+  if (!cleanContent) throw ApiError.badRequest('Le message est obligatoire.');
+
+  const result = await sendAdminBroadcastEmail(user, {
+    subject: cleanSubject,
+    title: cleanTitle,
+    content: cleanContent,
+    ctaText,
+    ctaUrl,
+  });
+
+  if (result?.error) {
+    throw ApiError.internal(`Échec de l'envoi de l'email à ${user.email} : ${result.error}`);
+  }
+
+  await logAdmin('send_user_email', {
+    message: `Email direct envoyé à ${user.email} : "${cleanSubject}"`,
+    userId: req.user._id,
+    metadata: { targetUser: user._id, email: user.email, subject: cleanSubject },
+    ip: req.ip,
+  });
+
+  return sendSuccess(res, {
+    message: `Email envoyé avec succès à ${user.email}.`,
+    data: { email: user.email, sent: true },
   });
 });
 
@@ -338,6 +406,7 @@ const buildBroadcastAudienceFilter = (audience) => {
   const now = new Date();
   const base = { email: { $exists: true, $ne: '' } };
   if (audience === 'verified') return { ...base, isVerified: true };
+  if (audience === 'unverified') return { ...base, isVerified: { $ne: true } };
   if (audience === 'paid') {
     return {
       ...base,
@@ -374,9 +443,10 @@ const buildBroadcastAudienceFilter = (audience) => {
  * Returns live recipient counts per audience + last 15 broadcast email campaigns.
  */
 export const listBroadcastHistory = asyncHandler(async (_req, res) => {
-  const [allCount, verifiedCount, paidCount, freeCount, history] = await Promise.all([
+  const [allCount, verifiedCount, unverifiedCount, paidCount, freeCount, history] = await Promise.all([
     User.countDocuments(buildBroadcastAudienceFilter('all')),
     User.countDocuments(buildBroadcastAudienceFilter('verified')),
+    User.countDocuments(buildBroadcastAudienceFilter('unverified')),
     User.countDocuments(buildBroadcastAudienceFilter('paid')),
     User.countDocuments(buildBroadcastAudienceFilter('free')),
     Log.find({ action: 'broadcast_email' }).sort({ createdAt: -1 }).limit(15).lean(),
@@ -387,6 +457,7 @@ export const listBroadcastHistory = asyncHandler(async (_req, res) => {
       counts: {
         all: allCount,
         verified: verifiedCount,
+        unverified: unverifiedCount,
         paid: paidCount,
         free: freeCount,
       },

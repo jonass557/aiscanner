@@ -18,6 +18,8 @@ import {
   MailCheck,
   MailWarning,
   Send,
+  Mail,
+  Radio,
 } from 'lucide-react';
 import Button from '../../components/ui/Button.jsx';
 import Badge from '../../components/ui/Badge.jsx';
@@ -25,6 +27,7 @@ import Spinner from '../../components/ui/Spinner.jsx';
 import Modal from '../../components/ui/Modal.jsx';
 import Input from '../../components/ui/Input.jsx';
 import BroadcastEmailModal from '../../components/admin/BroadcastEmailModal.jsx';
+import DirectUserEmailModal from '../../components/admin/DirectUserEmailModal.jsx';
 import { useAuth } from '../../context/AuthContext.jsx';
 import { adminApi } from '../../services/endpoints.js';
 import { getErrorMessage } from '../../services/api.js';
@@ -38,7 +41,7 @@ export default function AdminUsers() {
   const [meta, setMeta] = useState({ page: 1, totalPages: 1, total: 0 });
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [emailFilter, setEmailFilter] = useState('all'); // 'all' | 'unverified'
+  const [emailFilter, setEmailFilter] = useState('all'); // 'all' | 'unverified' | 'online'
   const [page, setPage] = useState(1);
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState({});
@@ -46,6 +49,7 @@ export default function AdminUsers() {
   const [verifyingId, setVerifyingId] = useState(null);
   const [toDelete, setToDelete] = useState(null);
   const [broadcastOpen, setBroadcastOpen] = useState(false);
+  const [emailTargetUser, setEmailTargetUser] = useState(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -55,6 +59,7 @@ export default function AdminUsers() {
         limit: 15,
         search: search || undefined,
         isVerified: emailFilter === 'unverified' ? 'false' : undefined,
+        online: emailFilter === 'online' ? 'true' : undefined,
       });
       setUsers(data.data.users || []);
       setMeta(data.meta || { page: 1, totalPages: 1, total: 0 });
@@ -274,6 +279,21 @@ export default function AdminUsers() {
             <MailWarning className="h-3.5 w-3.5" />
             <span>Non vérifiés (OTP)</span>
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              setPage(1);
+              setEmailFilter('online');
+            }}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition ${
+              emailFilter === 'online'
+                ? 'border-emerald-500 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                : 'border-slate-200 dark:border-slate-700 text-slate-500 hover:text-emerald-500'
+            }`}
+          >
+            <Radio className="h-3.5 w-3.5" />
+            <span>En ligne</span>
+          </button>
         </div>
       </div>
 
@@ -300,14 +320,24 @@ export default function AdminUsers() {
                   const trialEndMs = u.trial?.endsAt ? new Date(u.trial.endsAt).getTime() : 0;
                   const isTrialActive = Boolean(u.trial?.isActive && trialEndMs > now);
                   const remainingDays = trialEndMs > now ? Math.ceil((trialEndMs - now) / (1000 * 60 * 60 * 24)) : 0;
+                  const isOnline = Boolean(u.lastSeenAt && now - new Date(u.lastSeenAt).getTime() <= 5 * 60 * 1000);
 
                   return (
                     <tr key={u._id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30">
                       <td className="px-4 py-3">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <span className="font-semibold text-slate-900 dark:text-white">
                             {u.firstName ? `${u.firstName} ${u.lastName || ''}` : '—'}
                           </span>
+                          {isOnline && (
+                            <span
+                              className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-500/35 px-2 py-0.5 text-[9px] font-bold text-emerald-400"
+                              title={u.lastActiveFeature ? `Actif sur : ${u.lastActiveFeature}` : 'En ligne'}
+                            >
+                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                              En ligne{u.lastActiveFeature ? ` · ${u.lastActiveFeature}` : ''}
+                            </span>
+                          )}
                           {u.referral?.enabled && (
                             <span className="inline-flex items-center rounded-full bg-cyan-500/10 px-2 py-0.5 text-[9px] font-bold text-cyan-400 border border-cyan-500/20">
                               Partenaire ({u.referral.commissionRate || 20}%)
@@ -387,6 +417,14 @@ export default function AdminUsers() {
 
                       <td className="px-4 py-3 text-right">
                         <div className="flex flex-wrap items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setEmailTargetUser(u)}
+                            className="px-2.5 py-1.5 rounded-lg border border-indigo-500/35 bg-indigo-500/15 text-indigo-400 hover:bg-indigo-500/25 text-[11px] font-bold flex items-center gap-1 transition"
+                            title={`Envoyer un email directement à ${u.email}`}
+                          >
+                            <Mail className="h-3 w-3" /> Email
+                          </button>
                           {!u.isVerified && (
                             <button
                               type="button"
@@ -708,6 +746,13 @@ export default function AdminUsers() {
         open={broadcastOpen}
         onClose={() => setBroadcastOpen(false)}
         adminEmail={currentAdmin?.email || ''}
+      />
+
+      {/* Direct Individual User Email Modal */}
+      <DirectUserEmailModal
+        user={emailTargetUser}
+        open={Boolean(emailTargetUser)}
+        onClose={() => setEmailTargetUser(null)}
       />
     </div>
   );

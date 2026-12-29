@@ -353,3 +353,42 @@ export const sendAdminBroadcastEmail = async (
     ),
   });
 };
+
+/**
+ * Automatic notification sent to a user as soon as the Admin manually activates/verifies their email.
+ */
+export const sendAccountActivatedByAdminEmail = async (user) => {
+  if (!user?.email) return { error: 'Missing recipient email' };
+  const esc = (v = '') =>
+    String(v)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+  const greetingName = user?.firstName ? ` ${esc(user.firstName)}` : '';
+  const loginUrl = `${String(config.frontendUrl || '').replace(/\/$/, '')}/login?email=${encodeURIComponent(user.email)}`;
+  const bodyHtml = `
+    <p style="margin:0 0 12px; color:#111827; font-weight:600;">Bonjour${greetingName},</p>
+    <p style="margin:0 0 12px; color:#374151; line-height:1.65;">
+      Bonne nouvelle ! Votre adresse e-mail (<strong>${esc(user.email)}</strong>) vient d'être <strong>activée et validée</strong> par l'équipe <strong>AI Chart Scanner</strong>.
+    </p>
+    <p style="margin:0 0 12px; color:#374151; line-height:1.65;">
+      Vous n'avez plus besoin de code OTP : vous pouvez dès maintenant vous connecter avec votre adresse e-mail et votre mot de passe pour accéder directement à votre tableau de bord (Backtesting &amp; Replay ×15, AI Chart Scanner, Graphiques Live).
+    </p>
+    <div style="margin:16px 0; padding:12px 16px; border-radius:10px; background:#ecfdf5; border:1px solid #a7f3d0; color:#065f46; font-size:13px;">
+      <strong>Statut de votre compte :</strong> Email vérifié &amp; Accès Dashboard prêt ✅
+    </div>
+  `;
+
+  return send({
+    to: user.email,
+    subject: '✅ Votre compte AI Chart Scanner est activé — Connectez-vous !',
+    html: baseTemplate(
+      'Votre compte est maintenant actif !',
+      bodyHtml,
+      'Me connecter à mon Dashboard',
+      loginUrl
+    ),
+  });
+};

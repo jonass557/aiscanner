@@ -1,13 +1,21 @@
 import { useEffect, useRef } from 'react';
 import { useLocation } from 'react-router-dom';
 import { analyticsApi } from '../../services/endpoints.js';
+import { useAuth } from '../../context/AuthContext.jsx';
 
 /**
- * Lightweight silent analytics tracker + affiliate referral query capture (?ref=CODE).
+ * Lightweight silent analytics tracker, live online-presence heartbeat (every 45s),
+ * and affiliate referral query capture (?ref=CODE).
  */
 export default function PageTracker() {
   const location = useLocation();
-  const lastTracked = useRef(null);
+  const { user } = useAuth();
+  const lastTrackedKey = useRef(null);
+  const pathRef = useRef(location.pathname);
+
+  useEffect(() => {
+    pathRef.current = location.pathname;
+  }, [location.pathname]);
 
   useEffect(() => {
     const params = new URLSearchParams(location.search);
@@ -21,18 +29,40 @@ export default function PageTracker() {
     }
   }, [location.search]);
 
+  // Track every route visit (re-fires once when user auth finishes hydrating so userId is captured)
   useEffect(() => {
     const currentPath = location.pathname;
-    if (lastTracked.current === currentPath) return;
-    lastTracked.current = currentPath;
+    const key = `${user?._id || 'anon'}:${currentPath}`;
+    if (lastTrackedKey.current === key) return;
+    lastTrackedKey.current = key;
 
-    // Small delay to let title or state settle, non-blocking
     const timer = setTimeout(() => {
       analyticsApi.track({ path: currentPath }).catch(() => {});
     }, 300);
 
     return () => clearTimeout(timer);
-  }, [location.pathname]);
+  }, [location.pathname, user?._id]);
+
+  // Live online presence heartbeat while authenticated & tab visible (every 45s)
+  useEffect(() => {
+    if (!user?._id) return undefined;
+
+    const ping = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      analyticsApi.heartbeat({ path: pathRef.current }).catch(() => {});
+    };
+
+    const intervalId = setInterval(ping, 45000);
+    const onVisibility = () => {
+      if (!document.hidden) ping();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+
+    return () => {
+      clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [user?._id]);
 
   return null;
 }

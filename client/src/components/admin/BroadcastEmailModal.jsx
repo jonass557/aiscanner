@@ -77,7 +77,7 @@ export default function BroadcastEmailModal({ open, onClose, adminEmail = '' }) 
   const [testEmail, setTestEmail] = useState(adminEmail || '');
   const [showPreview, setShowPreview] = useState(false);
 
-  const [counts, setCounts] = useState({ all: 0, verified: 0, paid: 0, free: 0 });
+  const [counts, setCounts] = useState({ all: 0, verified: 0, unverified: 0, paid: 0, free: 0 });
   const [history, setHistory] = useState([]);
   const [loadingMeta, setLoadingMeta] = useState(false);
   const [sending, setSending] = useState(false);
@@ -88,7 +88,7 @@ export default function BroadcastEmailModal({ open, onClose, adminEmail = '' }) 
     setLoadingMeta(true);
     try {
       const { data } = await adminApi.broadcastHistory();
-      setCounts(data?.data?.counts || { all: 0, verified: 0, paid: 0, free: 0 });
+      setCounts(data?.data?.counts || { all: 0, verified: 0, unverified: 0, paid: 0, free: 0 });
       setHistory(data?.data?.history || []);
     } catch {
       // keep existing
@@ -155,6 +155,8 @@ export default function BroadcastEmailModal({ open, onClose, adminEmail = '' }) 
         ? `TOUS les utilisateurs inscrits (${selectedCount})`
         : audience === 'verified'
         ? `les utilisateurs avec email vérifié (${selectedCount})`
+        : audience === 'unverified'
+        ? `les utilisateurs avec email NON vérifié (${selectedCount})`
         : audience === 'paid'
         ? `les abonnés payants / essai actif (${selectedCount})`
         : `les utilisateurs du plan gratuit (${selectedCount})`;
@@ -222,9 +224,10 @@ export default function BroadcastEmailModal({ open, onClose, adminEmail = '' }) 
             <Users className="inline h-3.5 w-3.5 mr-1" />
             Destinataires ({loadingMeta ? '…' : `${selectedCount} utilisateur(s)`})
           </label>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
             {[
               { id: 'all', label: 'Tous les inscrits', count: counts.all },
+              { id: 'unverified', label: 'Non vérifiés (OTP)', count: counts.unverified ?? 0 },
               { id: 'verified', label: 'Emails vérifiés', count: counts.verified },
               { id: 'paid', label: 'Payants / Essai', count: counts.paid },
               { id: 'free', label: 'Plan Gratuit', count: counts.free },

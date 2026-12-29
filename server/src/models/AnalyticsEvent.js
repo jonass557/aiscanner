@@ -14,6 +14,7 @@ const analyticsEventSchema = new mongoose.Schema(
 );
 
 analyticsEventSchema.index({ createdAt: -1 });
+analyticsEventSchema.index({ userId: 1, createdAt: -1 });
 analyticsEventSchema.index({ featureName: 1, createdAt: -1 });
 analyticsEventSchema.index({ path: 1, createdAt: -1 });
 

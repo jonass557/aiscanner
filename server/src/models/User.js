@@ -143,6 +143,12 @@ const userSchema = new mongoose.Schema(
     registrationIp: { type: String, default: '' },
     deviceFingerprint: { type: String, default: '' },
 
+    // Live presence & online tracking (updated via PageTracker & heartbeat)
+    lastSeenAt: { type: Date, default: null },
+    lastActivePath: { type: String, default: '' },
+    lastActiveFeature: { type: String, default: '' },
+    lastDeviceType: { type: String, default: 'desktop' },
+
     // Free-trial tracking (per-user custom days, expiration & anti-abuse)
     trial: {
       startedAt: Date,
@@ -200,6 +206,7 @@ userSchema.index({ 'subscription.plan': 1 });
 userSchema.index({ createdAt: -1 });
 userSchema.index({ registrationIp: 1 });
 userSchema.index({ deviceFingerprint: 1 });
+userSchema.index({ lastSeenAt: -1 });
 
 export const FREE_PLAN_LIMITS = {
   maxScans: 10,
