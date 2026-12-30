@@ -373,7 +373,8 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
           base2 = { x: rect0.width, y: y0 };
         }
       } else if (init.type === 'vertical') {
-        const x0 = chartInstanceRef.current?.timeScale().timeToCoordinate(toUnixSec(init.time) || init.time);
+        const refP = currentPrice || selectedPair?.base || 1;
+        const x0 = getCoords(init.time, refP)?.x ?? chartInstanceRef.current?.timeScale().timeToCoordinate(toUnixSec(init.time) || init.time);
         if (x0 != null) {
           base1 = { x: x0, y: 0 };
           base2 = { x: x0, y: rect0.height };
@@ -925,7 +926,7 @@ const BacktestDrawingsSvg = memo(function BacktestDrawingsSvg({
             }
 
             if (d.type === 'vertical') {
-              const x = chartInstanceRef.current?.timeScale().timeToCoordinate(toUnixSec(d.time) || d.time);
+              const x = getCoords(d.time, currentPrice || selectedPair?.base || 1)?.x ?? chartInstanceRef.current?.timeScale().timeToCoordinate(toUnixSec(d.time) || d.time);
               if (x == null) return null;
             
 

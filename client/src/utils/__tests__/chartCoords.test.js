@@ -4,6 +4,7 @@ import {
   inferBarIntervalSec,
   timeToLogical,
   logicalToTime,
+  logicalToExactCoordinate,
   normalizePositionTimes,
   loadReplayStateForSymbol,
   saveReplayStateForSymbol,
@@ -143,5 +144,38 @@ describe('chartCoords — drawing anchor invariance across refresh, weekends & t
     expect(toUnixSec(1797500000000)).toBe(1797500000);
     expect(toUnixSec({ year: 2026, month: 12, day: 18 })).toBe(Date.UTC(2026, 11, 18) / 1000);
     expect(toUnixSec('2026-12-18T00:00:00Z')).toBe(Date.UTC(2026, 11, 18) / 1000);
+  });
+
+  it('never collapses fractional logical indices to x=0 under Lightweight Charts v5 integer-only logicalToCoordinate', () => {
+    // Exact replica of Lightweight Charts v5 `_internal_indexToCoordinate`:
+    // non-integer logical indices silently return 0!
+    const baseIndex = 4372;
+    const rightOffset = 5;
+    const width = 900;
+    const barSpacing = 6;
+    const lwcV5TimeScale = {
+      logicalToCoordinate(idx) {
+        if (!Number.isInteger(idx)) return 0;
+        const deltaFromRight = baseIndex + rightOffset - idx;
+        return width - (deltaFromRight + 0.5) * barSpacing - 1;
+      },
+    };
+
+    const exactFormula = (idx) => width - (baseIndex + rightOffset - idx + 0.5) * barSpacing - 1;
+
+    // Confirm raw Lightweight Charts returns 0 for fractional indices (the root bug!)
+    expect(lwcV5TimeScale.logicalToCoordinate(4349.5)).toBe(0);
+    expect(lwcV5TimeScale.logicalToCoordinate(4262.5)).toBe(0);
+
+    // Confirm logicalToExactCoordinate matches exact sub-pixel math for every fractional & integer index
+    for (const lg of [4222.5, 4262.5, 4303.5, 4349.5, 4371, 4372, 4380.25, -4.75]) {
+      const x = logicalToExactCoordinate(lwcV5TimeScale, lg);
+      expect(x).toBeCloseTo(exactFormula(lg), 5);
+    }
+
+    // Long Position (4349.5 -> 4372) stays ~22.5 bars wide (~135px), NEVER stretched to x=0 (~860px)!
+    const longStartX = logicalToExactCoordinate(lwcV5TimeScale, 4349.5);
+    const longEndX = logicalToExactCoordinate(lwcV5TimeScale, 4372);
+    expect(longEndX - longStartX).toBeCloseTo(22.5 * barSpacing, 5);
   });
 });

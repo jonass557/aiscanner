@@ -158,6 +158,31 @@ export function logicalToTime(logical, bars, barSec = 3600) {
 }
 
 /**
+ * Exact continuous wrapper around Lightweight Charts v5 `timeScale.logicalToCoordinate()`.
+ *
+ * CRITICAL: Lightweight Charts v5 internally checks `if (!Number.isInteger(index)) return 0;`
+ * inside `_internal_indexToCoordinate`, which silently collapses ANY fractional logical index
+ * (such as sub-bar timestamps, NY-vs-UTC 4h alignment, or cross-timeframe drawings) to x = 0px!
+ *
+ * By evaluating `logicalToCoordinate` strictly at integer neighbors `lo = Math.floor(logical)`
+ * and `lo + 1`, then linearly interpolating by `frac = logical - lo`, this guarantees exact
+ * sub-pixel positioning across all zooms, refreshes, providers, and timeframes.
+ */
+export function logicalToExactCoordinate(timeScale, logical) {
+  if (!timeScale || typeof timeScale.logicalToCoordinate !== 'function' || !Number.isFinite(logical)) {
+    return null;
+  }
+  const lo = Math.floor(logical);
+  const frac = logical - lo;
+  const xLo = timeScale.logicalToCoordinate(lo);
+  if (xLo == null || !Number.isFinite(xLo)) return null;
+  if (Math.abs(frac) < 1e-6) return xLo;
+  const xHi = timeScale.logicalToCoordinate(lo + 1);
+  if (xHi == null || !Number.isFinite(xHi)) return xLo;
+  return xLo + frac * (xHi - xLo);
+}
+
+/**
  * Guarantee Long/Short position start & end timestamps remain strictly ordered
  * and never collapse or invert during drags or timeframe switches.
  */

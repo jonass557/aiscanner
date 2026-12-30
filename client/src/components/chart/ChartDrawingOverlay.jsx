@@ -11,6 +11,7 @@ import {
   attachChartSyncPrimitive,
   simulatePositionExecution,
 } from '../../utils/drawingTextLayout.jsx';
+import { inferBarIntervalSec, timeToLogical, logicalToExactCoordinate } from '../../utils/chartCoords.js';
 
 /**
  * Interactive SVG drawing overlay for LiveChart (supports all TradingView sidebar tools:
@@ -157,26 +158,10 @@ export default function ChartDrawingOverlay({
       const sec = Number(pt.time);
       let x = null;
       if (candles.length > 0 && Number.isFinite(sec)) {
-        const maxIdx = candles.length - 1;
-        const tfSec = candles.length >= 2 ? Math.max(60, Math.min(Number(candles[1].time) - Number(candles[0].time), 86400)) : 3600;
-        const firstT = Number(candles[0].time);
-        const lastT = Number(candles[maxIdx].time);
-        if (sec >= lastT) x = ts.logicalToCoordinate(maxIdx + (sec - lastT) / tfSec);
-        else if (sec <= firstT) x = ts.logicalToCoordinate((sec - firstT) / tfSec);
-        else {
-          let lo = 0;
-          let hi = maxIdx;
-          while (lo + 1 < hi) {
-            const mid = (lo + hi) >> 1;
-            if (Number(candles[mid].time) <= sec) lo = mid;
-            else hi = mid;
-          }
-          const tLo = Number(candles[lo].time);
-          const tHi = Number(candles[hi].time);
-          const rawSpan = tHi > tLo ? tHi - tLo : tfSec;
-          const effSpan = rawSpan > tfSec * 2 ? tfSec : rawSpan;
-          const frac = Math.max(0, Math.min(1, (sec - tLo) / effSpan));
-          x = ts.logicalToCoordinate(lo + frac);
+        const tfSec = inferBarIntervalSec(candles, timeframe);
+        const logical = timeToLogical(sec, candles, tfSec);
+        if (logical != null && Number.isFinite(logical)) {
+          x = logicalToExactCoordinate(ts, logical);
         }
       } else if (Number.isInteger(sec)) {
         x = ts.timeToCoordinate(sec);

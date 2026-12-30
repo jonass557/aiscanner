@@ -107,6 +107,7 @@ import {
   inferBarIntervalSec,
   timeToLogical,
   logicalToTime,
+  logicalToExactCoordinate,
   normalizePositionTimes,
   loadReplayStateForSymbol,
   saveReplayStateForSymbol,
@@ -3277,7 +3278,7 @@ export default function Backtesting({ guestPreview = false, sharedAnalysis = nul
         const barSec = inferBarIntervalSec(bars, timeframeRef.current);
         const logical = timeToLogical(sec, bars, barSec);
         if (logical != null && Number.isFinite(logical)) {
-          x = ts.logicalToCoordinate(logical);
+          x = logicalToExactCoordinate(ts, logical);
         }
       } else if (Number.isInteger(sec)) {
         x = ts.timeToCoordinate(sec);

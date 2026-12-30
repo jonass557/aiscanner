@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useState } from 'react';
 import { attachChartSyncPrimitive } from '../../utils/drawingTextLayout.jsx';
-import { inferBarIntervalSec, timeToLogical } from '../../utils/chartCoords.js';
+import { inferBarIntervalSec, timeToLogical, logicalToExactCoordinate } from '../../utils/chartCoords.js';
 import {
   computeCandleVolumeSeries,
   computeLiquidityHeatmap,
@@ -143,7 +143,7 @@ const OrderflowOverlay = memo(function OrderflowOverlay({
       const c = visibleCandles[i];
       if (!c) continue;
       const logical = timeToLogical(c.time, visibleCandles, barSec);
-      const cx = ts.logicalToCoordinate(logical ?? i);
+      const cx = logicalToExactCoordinate(ts, logical ?? i);
       if (cx == null || cx < -30 || cx > plotW + 20) continue;
       const topY = series.priceToCoordinate(c.high);
       const botY = series.priceToCoordinate(c.low);
